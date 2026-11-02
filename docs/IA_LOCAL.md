@@ -185,3 +185,23 @@ No generar EXE ni reiniciar la aplicación del usuario sin una petición posteri
 - Gemini: OAuth, reservado para una fase posterior: https://ai.google.dev/gemini-api/docs/oauth
 
 Verificar estas capacidades al implementar: versiones de navegador, modelos, cuotas y condiciones pueden cambiar.
+
+## 11. Consultas de valoraciones: decisión y comprobación del proveedor
+
+Actualización del 3 de noviembre de 2026. Esta sección precisa el alcance anterior: consultar o actualizar valoraciones y metadatos adicionales únicamente cuando la pregunta lo solicite explícitamente. No enriquecer el catálogo al arrancar, importar, abrir una tarjeta o hacer una búsqueda normal. Una petición explícita permite resolver sus datos necesarios, con límites y reutilización de la copia local; no requiere otra confirmación por cada llamada.
+
+Orden de resolución: datos ya guardados → API del proveedor cuando falten → fuente externa solo si el usuario solicita explícitamente esa fuente o información externa. Una nota solicitada sin fuente se resuelve con la del proveedor; no activa OMDb, IMDb, TMDB ni búsquedas web. «Busca Matrix» no consulta valoraciones; «películas con más de un 7» sí solicita valoraciones del proveedor. «Nota en IMDb» requiere una fuente identificada de IMDb; no sustituirla silenciosamente por otra. Si no existe conexión con esa fuente, explicar la limitación y ofrecer la nota del proveedor.
+
+Comprobación real realizada mediante JSON, sin abrir vídeo, modificar datos de usuario ni imprimir enlaces o credenciales:
+
+- El catálogo SQLite actual no tiene columnas de valoración. El importador M3U y los contratos actuales tampoco conservan estos campos.
+- get_series devolvió 4.889 entradas: todas con rating no vacío. La primera muestra tenía rating='8' y rating_5based='4'; get_series_info confirmó esos campos para esa muestra.
+- get_vod_streams devolvió 14.671 entradas: todas con rating no vacío, pero las tres primeras muestras tenían rating='0' y rating_5based=0. Un campo presente no demuestra una valoración útil.
+- get_vod_info de una película devolvió campos de sinopsis, género, reparto, dirección, fecha y rating; en esa muestra rating estaba vacío. No se comprobó la cobertura de cada campo en todo el catálogo.
+- La presencia de tmdb_id en respuestas no acredita el origen de rating. No etiquetar esas notas como IMDb ni TMDB. Mostrar «Valoración del proveedor», conservando valor original y escala cuando esté confirmada. Ceros, cadenas vacías y valores inválidos no se interpretan automáticamente como valoraciones reales; definir disponibilidad con muestras y reglas explícitas.
+
+Añadir a la fase de metadatos un adaptador del proveedor y almacenamiento de notas con procedencia, escala, fecha y estado de disponibilidad. Vincular por identificador de proveedor y catálogo, no solo por título. Las series locales se agrupan por nombre mientras la API usa series_id: resolver y comprobar esa correspondencia, desambiguando si hace falta. No usar identificadores de episodio como identificadores de serie.
+
+Las listas del proveedor pueden contener miles de entradas: si no hay endpoint de búsqueda puntual adecuado, una pregunta explícita puede necesitar una descarga de listado para resolver identificadores o valoraciones. Deduplicar esa petición, guardar solo campos necesarios, respetar límites y no repetirla por cada candidato o pregunta. No prometer que las recomendaciones cubren toda la biblioteca si los metadatos son parciales.
+
+Validación adicional: búsqueda normal sin tráfico de metadatos; pregunta explícita con consulta acotada; repetición con caché sin otra descarga; cero/vacío sin nota inventada; notas del proveedor sin etiqueta IMDb; petición de IMDb sin proveedor externo configurado; lista cambiada invalidando asociaciones; instrucciones incrustadas sin activar consultas externas.
