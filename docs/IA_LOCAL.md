@@ -205,3 +205,29 @@ Añadir a la fase de metadatos un adaptador del proveedor y almacenamiento de no
 Las listas del proveedor pueden contener miles de entradas: si no hay endpoint de búsqueda puntual adecuado, una pregunta explícita puede necesitar una descarga de listado para resolver identificadores o valoraciones. Deduplicar esa petición, guardar solo campos necesarios, respetar límites y no repetirla por cada candidato o pregunta. No prometer que las recomendaciones cubren toda la biblioteca si los metadatos son parciales.
 
 Validación adicional: búsqueda normal sin tráfico de metadatos; pregunta explícita con consulta acotada; repetición con caché sin otra descarga; cero/vacío sin nota inventada; notas del proveedor sin etiqueta IMDb; petición de IMDb sin proveedor externo configurado; lista cambiada invalidando asociaciones; instrucciones incrustadas sin activar consultas externas.
+
+## 12. Alcance restringido, brevedad y ubicación del chat
+
+Decisión del usuario: ambos modos de IA se limitan a Localcast: catálogo, películas/series, fichas y valoraciones solicitadas, canales/EPG, favoritos y ayuda sobre funciones reales de la aplicación. Ante consultas ajenas responder brevemente «Solo puedo ayudarte con el catálogo, la programación y el uso de Localcast». Esta limitación también se aplica al modo básico.
+
+Aplicar instrucciones de sistema y una lista de intenciones permitidas validada en el backend. Una instrucción al modelo no es una barrera suficiente: rechazar operaciones desconocidas, no proporcionar ejecución de código ni acceso arbitrario a red/archivos, y validar las respuestas. La interpretación fuera de tema puede consumir una llamada, pero no habilita acciones. No prometer inmunidad absoluta a desvíos conversacionales; probarlos y limitar su efecto.
+
+Respuestas: una a tres frases y objetivo máximo de 60 palabras, excluyendo tarjetas y referencias exigidas por la fuente. Un máximo inicial de cinco tarjetas visibles, con Ver más. Solicitar respuestas cortas y limitar tokens de salida de cada adaptador sin truncar JSON ni citas; validar completitud y usar respuesta controlada ante fallos. No mostrar razonamiento interno. Para ayuda más extensa, ofrecer un enlace a documentación en lugar de alargar la conversación.
+
+Ubicación definitiva: columna derecha, debajo de Tu emisión, integrado en el diseño existente; sustituye la propuesta de un acceso separado como ubicación principal. Extraer un contenedor de columna derecha para emisión y chat: la emisión actual tiene reglas de altura/scroll que deben ajustarse para que no desplace el chat fuera de alcance. Mantener controles de emisión accesibles, chat plegable, historial con scroll propio y entrada visible. Al expandir controles o con poca altura, permitir scroll de columna sin superponer controles. En pantallas estrechas, mantener orden emisión → chat y panel plegable sin desbordamiento horizontal. Probar teclado, foco, 320 px y emisión activa.
+
+## 13. Consulta opcional de valoraciones mediante Google Search
+
+Es posible usar Gemini API con la herramienta google_search para una petición explícita como «Busca en Google la nota IMDb de esta película», sin configurar una API de IMDb/OMDb. Esta es una excepción acotada a la política general sin búsquedas web, no un buscador general del asistente. Mantenerla desactivada para cualquier otra consulta.
+
+El modelo local de Chrome no incluye por sí mismo acceso a Google Search. En modo Chrome, ofrecer configurar/usar Gemini para esta función, sin cambiar a nube silenciosamente; si no está conectado, mostrar la limitación. No automatizar el panel de Gemini de Chrome ni extraer resultados de Google mediante scraping como sustituto.
+
+Implementar como operación separada de servidor, nunca entregar google_search al intérprete general. Autorizar únicamente tras una intención explícita de consulta externa, vinculada a una película o serie identificada y visible del catálogo. Construir consulta acotada con título, año, tipo y fuente solicitada; sin datos privados. Una petición puede generar varias búsquedas del proveedor: limitar llamadas desde Localcast no garantiza una sola búsqueda facturable.
+
+Mostrar únicamente una nota respaldada por las fuentes devueltas para la obra correcta, con enlace, origen y fecha de consulta. Si no se puede verificar, responder «No he podido confirmar esa valoración». No utilizar memoria del modelo como nota actual ni presentar un resultado de otra fuente como IMDb. Conservar los elementos de atribución y sugerencias de búsqueda que exijan las condiciones de Google; su presentación obligatoria puede ocupar más espacio que el texto breve.
+
+Antes de activar la operación, verificar disponibilidad, cuotas y facturación de grounding para el modelo/proyecto seleccionado. No asumir que tener Gemini gratuito incluye búsquedas gratuitas. Ante función no habilitada, cuota o presupuesto insuficiente, informar sin cambiar de modelo/plan ni activar facturación. Cachear resultados verificables respetando condiciones de fuente y fecha; no volver a consultar si la copia sigue vigente salvo petición explícita de actualización.
+
+Añadir pruebas de rechazo fuera de tema y de instrucciones incrustadas; brevedad; ausencia de búsquedas externas ante consultas normales o notas del proveedor; grounding solo para la petición explícita y obra correcta; citas ausentes/incorrectas; fallos de cuota; modo Chrome sin conexión a Gemini; ubicación y scroll del chat durante reproducción.
+
+Referencia de búsqueda: https://ai.google.dev/gemini-api/docs/google-search
