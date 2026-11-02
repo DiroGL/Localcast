@@ -1,0 +1,197 @@
+export type StreamPhase =
+  'idle' | 'probing' | 'preparing' | 'live' | 'reconnecting' | 'stopping' | 'error';
+export type SourceMode = 'auto' | 'live' | 'vod';
+export type Encoder = 'auto' | 'libx264' | 'h264_nvenc' | 'h264_qsv' | 'h264_amf';
+export type Category = 'tv' | 'series' | 'movies';
+export type CatalogSort = 'name-asc' | 'name-desc' | 'source' | 'recent' | 'year';
+export const CATEGORY_LABELS: Record<Category, string> = {
+  tv: 'TV',
+  series: 'Series',
+  movies: 'Películas',
+};
+
+export interface Channel {
+  id: string;
+  name: string;
+  group: string;
+  favorite: boolean;
+  kind: SourceMode;
+  category?: Category;
+  logo?: string | null;
+  seriesId?: string | null;
+  seriesName?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  episodeTitle?: string | null;
+  year?: number | null;
+  catchup?: { channelId: string; start: number; end: number; timezone: string };
+}
+export interface CatchupChannel extends Channel {
+  days: number;
+}
+export interface CatchupProgramme extends Channel {
+  catchup: NonNullable<Channel['catchup']>;
+  description: string;
+}
+export interface CatchupGuide {
+  channel: CatchupChannel;
+  programmes: CatchupProgramme[];
+  timezone: string;
+  now: number;
+}
+export interface PrivateChannel extends Channel {
+  url: string;
+  userAgent?: string;
+  referer?: string;
+}
+export interface Group {
+  name: string;
+  count: number;
+  category?: Category;
+}
+export interface CatalogStats {
+  total: number;
+  groups: number;
+  favorites: number;
+  importedAt: string | null;
+  source: string | null;
+  invalid: number;
+  categories: Record<Category, number>;
+  episodes: number;
+}
+export interface CatalogPage {
+  items: Channel[];
+  total: number;
+  page: number;
+  pages: number;
+}
+export interface SeriesCard {
+  itemType: 'series';
+  id: string;
+  favorite: boolean;
+  name: string;
+  group: string;
+  category: 'series';
+  logo: string | null;
+  year: number | null;
+  episodeCount: number;
+  seasonCount: number;
+}
+export type LibraryItem = (Channel & { itemType: 'channel' }) | SeriesCard;
+export interface LibraryPage {
+  items: LibraryItem[];
+  total: number;
+  page: number;
+  pages: number;
+  globalSearch: boolean;
+}
+export interface Season {
+  number: number;
+  count: number;
+}
+export interface SeriesDetail extends SeriesCard {
+  seasons: Season[];
+}
+export interface NetworkOption {
+  name: string;
+  address: string;
+  netmask: string;
+  cidr: string;
+}
+export interface Settings {
+  hideAdult: boolean;
+  networkAddress: string;
+  encoder: Encoder;
+  maxHeight: number;
+  sourceMode: SourceMode;
+  preset: 'balanced' | 'quality';
+}
+export interface Variant {
+  name: string;
+  width: number;
+  height: number;
+  bitrate: number;
+}
+export interface StreamState {
+  phase: StreamPhase;
+  generation: string | null;
+  channel: Channel | null;
+  variants: Variant[];
+  startedAt: string | null;
+  message: string;
+  encoder: string | null;
+  speed: number | null;
+  playback: PlaybackState | null;
+}
+export interface MediaTrack {
+  index: number;
+  label: string;
+  language: string;
+  codec: string;
+  default: boolean;
+  supported: boolean;
+  bitmap?: boolean;
+}
+export interface PlaybackState {
+  compatible?: boolean;
+  duration: number | null;
+  position: number;
+  offset: number;
+  seekable: boolean;
+  audioTracks: MediaTrack[];
+  subtitleTracks: MediaTrack[];
+  audio: number | null;
+  subtitle: number | null;
+  paused: boolean;
+  encodedUntil: number;
+}
+export interface PlaybackControl {
+  compatible?: boolean;
+  generation?: string;
+  seek?: number;
+  audio?: number | null;
+  subtitle?: number | null;
+  paused?: boolean;
+}
+export interface FirewallState {
+  connected: boolean;
+  enabled: boolean;
+  verified: boolean;
+  message: string;
+  network?: { address: string; subnet: string; interfaceAlias: string };
+  networks?: { address: string; subnet: string; interfaceAlias: string }[];
+}
+export interface ViewerLink {
+  name: string;
+  address: string;
+  url: string;
+}
+export interface AppStatus {
+  stream: StreamState;
+  local: StreamState;
+  firewall: FirewallState;
+  viewers: number;
+  viewerUrl: string | null;
+  viewerUrls: ViewerLink[];
+  importing: boolean;
+  importError: string | null;
+  testMode: boolean;
+}
+export interface MediaInfo {
+  available: boolean;
+  ffmpeg: boolean;
+  ffprobe: boolean;
+  encoders: Encoder[];
+  cpu: string;
+  cores: number;
+  error?: string;
+}
+export const PHASE_LABELS: Record<StreamPhase, string> = {
+  idle: 'Sin emisión',
+  probing: 'Analizando fuente',
+  preparing: 'Preparando emisión',
+  live: 'En directo',
+  reconnecting: 'Reconectando',
+  stopping: 'Deteniendo',
+  error: 'Emisión detenida',
+};

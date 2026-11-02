@@ -1,0 +1,110 @@
+/* Cinema cards: large artwork, a dark fade and prominent titles. */
+.catalog-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 18px;
+  align-items: start;
+}
+.catalog-grid .channel-card {
+  height: 412px;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 16px;
+  border-color: #34403c;
+  background: #121a18;
+  isolation: isolate;
+}
+.catalog-grid .channel-card:hover {
+  border-color: #a0bfae;
+  background: #18231e;
+}
+.catalog-grid .channel-card.playing {
+  border-color: #9ee3b4;
+  box-shadow: 0 0 0 1px #9ee3b4;
+}
+.catalog-grid .card-top {
+  position: relative;
+  height: auto;
+  min-height: 110px;
+  flex: 1;
+  margin: 0;
+  align-items: flex-start;
+  padding: 14px;
+}
+.catalog-grid .catalog-image {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 15px 15px 0 0;
+  background: radial-gradient(ellipse at 70% 15%, #4c6561, #253b37 50%, #182321);
+  color: #bed4ca;
+}
+.catalog-grid .catalog-image > svg {
+  width: 64px;
+  height: 64px;
+  opacity: 0.65;
+}
+.catalog-grid .catalog-image img {
+  object-fit: cover;
+  border-radius: 0;
+  background: transparent;
+}
+.catalog-grid .catalog-image.tv img {
+  object-fit: contain;
+  padding: 50px 36px 70px;
+}
+.catalog-grid .content-badge,
+.catalog-grid .collection-badge,
+.catalog-grid .favorite-button {
+  position: relative;
+  z-index: 2;
+  color: #f2f7f3;
+  background: #101a16dc;
+  border: 1px solid #ffffff24;
+  backdrop-filter: blur(8px);
+}
+.catalog-grid .favorite-button.is-favorite {
+  color: #f6d47d;
+}
+.catalog-grid .card-content {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+  margin-top: -90px;
+  padding: 65px 18px 18px;
+  border-radius: 0 0 15px 15px;
+  background: linear-gradient(transparent, #121a18 70px);
+}
+.catalog-grid .channel-card h3 {
+  -webkit-line-clamp: 2;
+  font-size: 23px;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.7px;
+  color: #f5f8f6;
+  text-shadow: 0 2px 14px #0008;
+}
+.catalog-grid .card-group {
+  color: #afc0b7;
+  margin-bottom: 18px;
+}
+.catalog-grid .card-bottom {
+  width: 100%;
+  border-color: #ffffff18;
+}
+.catalog-grid .play-button {
+  min-height: 42px;
+  border-radius: 8px;
+}
+.catalog-grid .watch-progress {
+  line-height: 1.4;
+}
+@media (max-width: 600px) {
+  .catalog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

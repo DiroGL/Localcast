@@ -1,0 +1,205 @@
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, rm, rename, open, readFile, writeFile } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import { parsePlaylist } from '../../../packages/catalog/src/m3u.js';
+
+export const MAX_PLAYLIST_BYTES = 512 * 1024 * 1024;
+export const MAX_PLAYLIST_URL_LENGTH = 65536;
+
+function downloadUrl(value: string) {
+  if (!value || value.length > MAX_PLAYLIST_URL_LENGTH)
+    throw new Error('Pega un enlace HTTP/HTTPS de hasta 65.536 caracteres.');
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('El enlace no es válido. Pega la dirección completa HTTP/HTTPS.');
+  }
+  if (!['http:', 'https:'].includes(url.protocol))
+    throw new Error('El enlace debe empezar por http:// o https://.');
+  if (url.username || url.password)
+    throw new Error('Utiliza un enlace sin usuario ni contraseña delante del servidor.');
+  return url;
+}
+
+export class PlaylistStore {
+  constructor(
+    readonly originalRoot: string,
+    readonly uploadedRoot: string,
+  ) {}
+
+  async list() {
+    const names = new Set<string>();
+    for (const folder of [this.originalRoot, this.uploadedRoot]) {
+      const entries = await readdir(folder, { withFileTypes: true }).catch((error) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      for (const entry of entries)
+        if (entry.isFile() && /\.m3u$/i.test(entry.name)) names.add(entry.name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }
+
+  path(name: string) {
+    const uploaded = this.uploadedPath(name);
+    return existsSync(uploaded) ? uploaded : resolve(this.originalRoot, name);
+  }
+
+  private uploadedPath(name: string) {
+    if (name !== basename(name) || /[\\/:\x00-\x1f]/.test(name) || !/\.m3u$/i.test(name))
+      throw new Error('Selecciona un archivo M3U de tus listas guardadas.');
+    return resolve(this.uploadedRoot, name);
+  }
+
+  async download(link: string, cancellation?: AbortSignal) {
+    const filename = await this.fetchPlaylist(link, cancellation);
+    const destination = this.uploadedPath(filename);
+    const metadata = destination + '.source.json';
+    const temporary = metadata + '.tmp';
+    try {
+      await writeFile(temporary, JSON.stringify({ url: link.trim() }), { mode: 0o600, flag: 'wx' });
+      await rename(temporary, metadata);
+      return filename;
+    } catch {
+      await rm(destination, { force: true });
+      throw new Error('No se pudo guardar el enlace de la lista. Vuelve a intentarlo.');
+    } finally {
+      await rm(temporary, { force: true });
+    }
+  }
+
+  async source(filename: string): Promise<string | null> {
+    const destination = this.uploadedPath(filename);
+    // Original files and local uploads have no remote source and are only reimported.
+    if (!existsSync(destination)) return null;
+    let source: { url: string };
+    try {
+      source = JSON.parse(await readFile(destination + '.source.json', 'utf8'));
+      if (!source || typeof source.url !== 'string') throw new Error();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw new Error('No se pudo leer el enlace guardado de esta lista.');
+    }
+    return source.url;
+  }
+
+  async refresh(filename: string, cancellation?: AbortSignal) {
+    const link = await this.source(filename);
+    return link === null ? filename : this.fetchPlaylist(link, cancellation, filename);
+  }
+
+  private async fetchPlaylist(link: string, cancellation?: AbortSignal, filename?: string) {
+    let url = downloadUrl(link.trim());
+    const controller = new AbortController();
+    const timeout = AbortSignal.timeout(5 * 60 * 1000);
+    const signal = AbortSignal.any([
+      controller.signal,
+      timeout,
+      ...(cancellation ? [cancellation] : []),
+    ]);
+    const connectionError = () =>
+      new Error(
+        timeout.aborted
+          ? 'La descarga ha superado los 5 minutos. Vuelve a intentarlo.'
+          : cancellation?.aborted
+            ? 'Se ha cancelado la descarga de la lista.'
+            : 'No se pudo descargar la lista. Comprueba el enlace y la conexión.',
+      );
+    try {
+      for (let redirects = 0; ; redirects++) {
+        const response = await fetch(url, { redirect: 'manual', signal }).catch(() => {
+          // Provider URLs may contain credentials: never return fetch errors or the URL.
+          throw connectionError();
+        });
+        if ([301, 302, 303, 307, 308].includes(response.status)) {
+          await response.body?.cancel();
+          if (redirects >= 5) throw new Error('El enlace tiene demasiadas redirecciones.');
+          const location = response.headers.get('location');
+          if (!location) throw new Error('El servidor no ha indicado el destino de la descarga.');
+          let next: string;
+          try {
+            next = new URL(location, url).href;
+          } catch {
+            throw new Error('El servidor ha devuelto una redirección no válida.');
+          }
+          url = downloadUrl(next);
+          continue;
+        }
+        if (!response.ok)
+          throw new Error(`No se pudo descargar la lista (HTTP ${response.status}).`);
+        if (Number(response.headers.get('content-length') ?? 0) > MAX_PLAYLIST_BYTES)
+          throw new Error('La lista supera el máximo de 512 MB.');
+        if (!response.body) throw new Error('El servidor ha devuelto una lista vacía.');
+        const stream = response.body;
+        async function* chunks() {
+          try {
+            for await (const chunk of stream) yield chunk;
+          } catch {
+            throw connectionError();
+          }
+        }
+        // The endpoint need not end in .m3u. Reuse streaming limits, validation and cleanup;
+        // keep provider names, query parameters and credentials out of saved filenames.
+        return filename
+          ? await this.receive(chunks(), filename)
+          : await this.upload(chunks(), 'enlace.m3u');
+      }
+    } finally {
+      controller.abort();
+    }
+  }
+
+  async upload(source: AsyncIterable<Uint8Array>, originalName: string) {
+    if (!/\.m3u$/i.test(originalName) || /[\\/\x00-\x1f]/.test(originalName))
+      throw new Error('Selecciona un archivo con extensión .m3u.');
+    const stem = originalName
+      .slice(0, -4)
+      .replace(/[^\p{L}\p{N} ._-]/gu, '_')
+      .slice(0, 80);
+    const filename = `Lista-${stem || 'importada'}-${randomUUID().slice(0, 8)}.m3u`;
+    return this.receive(source, filename);
+  }
+
+  private async receive(source: AsyncIterable<Uint8Array>, filename: string) {
+    await mkdir(this.uploadedRoot, { recursive: true });
+    const destination = this.uploadedPath(filename);
+    const temporary = destination + '.tmp';
+    try {
+      async function* bounded() {
+        let bytes = 0;
+        for await (const chunk of source) {
+          bytes += chunk.byteLength;
+          if (bytes > MAX_PLAYLIST_BYTES) throw new Error('La lista supera el máximo de 512 MB.');
+          yield chunk;
+        }
+      }
+      // Finish opening the file before consuming input, so an immediately rejected
+      // upload cannot recreate it after the cleanup has already run.
+      const target = await open(temporary, 'wx', 0o600);
+      try {
+        await pipeline(bounded(), target.createWriteStream());
+      } finally {
+        await target.close();
+      }
+      let valid = false;
+      for await (const entry of parsePlaylist(temporary)) {
+        if (entry) {
+          valid = true;
+          break;
+        }
+      }
+      if (!valid)
+        throw new Error(
+          'La lista no contiene entradas HTTP/HTTPS válidas. Se conserva el catálogo anterior.',
+        );
+      // Publish only after a complete upload and validation; partial files never appear in the UI.
+      await rename(temporary, destination);
+      return filename;
+    } finally {
+      await rm(temporary, { force: true });
+    }
+  }
+}

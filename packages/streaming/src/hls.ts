@@ -1,0 +1,275 @@
+import type { Encoder, PrivateChannel, Settings, Variant } from '../../shared/src/index.js';
+import { inputArgs, type Probe } from './media.js';
+import { archiveDate } from '../../shared/src/catchup.js';
+
+export function sourceVariant(probe: Probe): Variant {
+  if (![probe.width, probe.height].every((n) => Number.isFinite(n) && n >= 2))
+    throw new Error('La resolución de la fuente no es válida.');
+  return {
+    name: `${probe.height}p`,
+    width: probe.width,
+    height: probe.height,
+    bitrate: probe.bitrate ?? 0,
+  };
+}
+
+export function makeVariants(probe: Probe, maxHeight: number): Variant[] {
+  if (![probe.width, probe.height, maxHeight].every((n) => Number.isFinite(n) && n >= 2))
+    throw new Error('La resolución de la fuente no es válida.');
+  const cap = Math.floor(Math.min(probe.height, maxHeight) / 2) * 2;
+  return [cap, ...[1080, 720, 480, 360].filter((height) => height < cap)]
+    .slice(0, 3)
+    .map((height) => ({
+      name: `${height}p`,
+      height,
+      width: Math.max(2, Math.floor(((probe.width / probe.height) * height) / 2) * 2),
+      bitrate:
+        height >= 1080
+          ? 5500000
+          : height >= 720
+            ? 3000000
+            : height >= 576
+              ? 2000000
+              : height >= 480
+                ? 1400000
+                : height >= 360
+                  ? 800000
+                  : 400000,
+    }));
+}
+
+export function buildHlsArgs(options: {
+  channel?: PrivateChannel;
+  demo?: boolean;
+  probe: Probe;
+  settings: Settings;
+  variants: Variant[];
+  encoder: Encoder;
+  output: string;
+  offset?: number;
+  audio?: number | null;
+  subtitle?: number | null;
+  sourceQuality?: boolean;
+  compatible?: boolean;
+}): string[] {
+  const { channel, demo, probe, settings, variants, encoder, output, sourceQuality } = options;
+  const args = [
+    '-hide_banner',
+    '-loglevel',
+    'warning',
+    '-y',
+    '-stats_period',
+    '1',
+    '-progress',
+    'pipe:1',
+  ];
+  if (demo)
+    args.push(
+      '-re',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=1280x720:rate=25',
+      '-re',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=48000',
+    );
+  else {
+    const mode = channel!.catchup
+      ? 'vod'
+      : settings.sourceMode === 'auto'
+        ? channel!.kind
+        : settings.sourceMode;
+    // Prime only the short HLS startup buffer, then read at playback speed.
+    // No burst catch-up after a pause and no multi-minute prefetch.
+    if (sourceQuality || mode === 'vod' || (mode !== 'live' && probe.duration))
+      args.push(
+        '-re',
+        '-readrate_initial_burst',
+        mode === 'vod' || (mode !== 'live' && probe.duration) ? '3' : '0',
+        '-readrate_catchup',
+        '1',
+      );
+    let input = channel!.url;
+    let seek = options.offset ?? 0;
+    if (channel!.catchup) {
+      const archive = channel!.catchup;
+      const start = archive.start + seek;
+      const minute = Math.floor(start / 60) * 60;
+      const url = new URL(input);
+      const parts = url.pathname.split('/');
+      parts[parts.length - 3] = String(Math.ceil((archive.end - minute) / 60));
+      parts[parts.length - 2] = archiveDate(minute, archive.timezone);
+      url.pathname = parts.join('/');
+      input = url.href;
+      // Seek at the provider first, so a long jump never downloads all earlier video.
+      seek = start - minute;
+    }
+    if (seek) args.push('-ss', String(seek));
+    args.push(
+      ...inputArgs(channel!),
+      '-reconnect',
+      '1',
+      '-reconnect_streamed',
+      '1',
+      '-reconnect_delay_max',
+      '2',
+      '-i',
+      input,
+    );
+    if (channel!.catchup)
+      args.push(
+        '-t',
+        String(channel!.catchup.end - channel!.catchup.start - (options.offset ?? 0)),
+      );
+  }
+  const fps = Math.min(60, probe.fps);
+  const bitmap = probe.subtitleTracks?.find(
+    (track) => track.index === options.subtitle && track.bitmap,
+  );
+  if (sourceQuality && !demo && !bitmap && !options.compatible) {
+    // Repackage the original compressed video: no scaler, frame-rate conversion or encoder.
+    args.push('-map', '0:v:0', '-c:v:0', 'copy');
+    // With stream copy this only supplies BANDWIDTH metadata for FFmpeg's master
+    // playlist (some sources omit bit_rate). It does not constrain video packets.
+    args.push('-b:v:0', String(probe.bitrate || variants[0].bitrate || 8_000_000));
+  } else {
+    const source = bitmap ? '[subbed]' : '[0:v:0]';
+    const deinterlace = probe.interlaced ? 'bwdif=mode=send_frame,' : '';
+    const filters = variants.map((variant, i) =>
+      sourceQuality
+        ? `[v${i}]${options.compatible ? 'format=yuv420p' : 'null'}[out${i}]`
+        : `[v${i}]scale=${variant.width}:${variant.height}:flags=lanczos,setsar=1,format=yuv420p,fps=${fps}[out${i}]`,
+    );
+    if (variants.length > 1)
+      filters.unshift(
+        `${source}${deinterlace}split=${variants.length}${variants.map((_, i) => `[v${i}]`).join('')}`,
+      );
+    else filters[0] = filters[0].replace('[v0]', `${source}${deinterlace}`);
+    if (bitmap) filters.unshift(`[0:v:0][0:${bitmap.index}]overlay=eof_action=pass[subbed]`);
+    args.push('-filter_complex_threads', '2', '-filter_complex', filters.join(';'));
+    variants.forEach((variant, i) => {
+      if (sourceQuality) {
+        // Compatibility and bitmap subtitles retain source resolution and cadence.
+        args.push(
+          '-map',
+          `[out${i}]`,
+          `-c:v:${i}`,
+          encoder,
+          `-crf:v:${i}`,
+          '18',
+          `-preset:v:${i}`,
+          'veryfast',
+          `-threads:v:${i}`,
+          '2',
+        );
+        if (options.compatible) args.push(`-force_key_frames:v:${i}`, 'expr:gte(t,n_forced*2)');
+        return;
+      }
+      args.push(
+        '-map',
+        `[out${i}]`,
+        `-c:v:${i}`,
+        encoder,
+        `-b:v:${i}`,
+        String(variant.bitrate),
+        `-maxrate:v:${i}`,
+        String(Math.round(variant.bitrate * 1.15)),
+        `-bufsize:v:${i}`,
+        String(variant.bitrate * 2),
+        `-g:v:${i}`,
+        String(Math.round(fps * 2)),
+        `-keyint_min:v:${i}`,
+        String(Math.round(fps * 2)),
+        `-force_key_frames:v:${i}`,
+        'expr:gte(t,n_forced*2)',
+      );
+      if (encoder === 'libx264')
+        args.push(
+          `-preset:v:${i}`,
+          settings.preset === 'quality' ? 'fast' : 'veryfast',
+          `-sc_threshold:v:${i}`,
+          '0',
+          `-threads:v:${i}`,
+          '2',
+        );
+      if (encoder === 'h264_nvenc') args.push(`-preset:v:${i}`, 'p4', `-forced-idr:v:${i}`, '1');
+      if (encoder === 'h264_qsv') args.push(`-preset:v:${i}`, 'veryfast');
+    });
+  }
+  const audios = probe.audioTracks?.length
+    ? probe.audioTracks
+    : probe.audio || demo
+      ? [{ index: 0, language: 'und', default: true }]
+      : [];
+  audios.forEach((track, i) => {
+    args.push('-map', demo ? '1:a:0' : probe.audioTracks?.length ? `0:${track.index}` : '0:a:0');
+    if (sourceQuality && 'codec' in track && track.codec === 'aac') {
+      // MPEG-TS/ADTS AAC must lose its transport headers before entering fMP4.
+      // HLS's inner MP4 muxer does not reliably auto-insert this filter.
+      // It also accepts AAC that already uses AudioSpecificConfig (MP4/Matroska).
+      args.push(`-c:a:${i}`, 'copy', `-bsf:a:${i}`, 'aac_adtstoasc');
+      return;
+    }
+    args.push(`-c:a:${i}`, 'aac', `-b:a:${i}`, '128k', `-ac:a:${i}`, '2', `-ar:a:${i}`, '48000');
+  });
+  const map = [
+    ...variants.map(
+      (variant, i) => `v:${i}${audios.length ? ',agroup:audio' : ''},name:${variant.name}`,
+    ),
+    ...audios.map(
+      (track, i) =>
+        `a:${i},agroup:audio,name:audio${track.index},language:${/^[a-zA-Z0-9-]+$/.test(track.language) ? track.language : 'und'}${i === 0 ? ',default:yes' : ''}`,
+    ),
+  ];
+  if (sourceQuality)
+    args.push('-hls_playlist_type', 'event', '-hls_fmp4_init_filename', 'init_%v.mp4.tmp');
+  args.push(
+    '-max_muxing_queue_size',
+    '2048',
+    '-f',
+    'hls',
+    '-hls_time',
+    '2',
+    '-hls_list_size',
+    sourceQuality ? '0' : '6',
+    '-hls_delete_threshold',
+    '4',
+    '-hls_flags',
+    `${sourceQuality ? '' : 'delete_segments+'}independent_segments+temp_file`,
+    '-hls_segment_type',
+    sourceQuality ? 'fmp4' : 'mpegts',
+    '-master_pl_name',
+    'master.m3u8.tmp',
+    '-var_stream_map',
+    map.join(' '),
+    '-hls_segment_filename',
+    `${output}/%v/segment_%06d.${sourceQuality ? 'm4s' : 'ts'}.tmp`,
+    `${output}/%v/index.m3u8.tmp`,
+  );
+  for (const track of probe.subtitleTracks?.filter((track) => track.supported && !track.bitmap) ??
+    []) {
+    args.push(
+      '-map',
+      `0:${track.index}`,
+      '-c:s',
+      'webvtt',
+      '-f',
+      'segment',
+      '-segment_time',
+      '2',
+      '-segment_list_size',
+      sourceQuality ? '0' : '6',
+      '-segment_list',
+      `${output}/sub${track.index}/index.m3u8.tmp`,
+      '-segment_list_type',
+      'm3u8',
+      '-segment_format',
+      'webvtt',
+      `${output}/sub${track.index}/segment_%06d.vtt.tmp`,
+    );
+  }
+  return args;
+}

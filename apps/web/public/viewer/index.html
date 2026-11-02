@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101513" />
+    <link rel="icon" type="image/png" href="__LOCALCAST_LOGO__" />
+    <title>Localcast — Tu emisión, en casa</title>
+    <link rel="stylesheet" href="/viewer/viewer.css" />
+    <script src="/viewer/viewer.js" defer></script>
+  </head>
+  <body>
+    <header class="viewer-header">
+      <a class="brand" href="/ver"
+        ><img src="__LOCALCAST_LOGO__" alt="" width="32" height="32" />localcast.</a
+      ><span class="network-badge">EMISIÓN LOCAL</span>
+    </header>
+    <main class="viewer-main">
+      <div class="viewer-title">
+        <div>
+          <p class="eyebrow">COMPARTIENDO EL MOMENTO</p>
+          <h1 id="content-title">Localcast</h1>
+        </div>
+        <span id="signal-label" class="status-pill">CONECTANDO</span>
+      </div>
+      <div id="player-surface" class="player-surface controls-visible" tabindex="0">
+        <div id="video-container" class="video-container managed-player live-player">
+          <video
+            id="video"
+            playsinline
+            webkit-playsinline
+            preload="none"
+            aria-label="Emisión compartida"
+          ></video>
+          <div id="video-overlay" class="video-overlay">
+            <button id="start-play" class="viewer-play" aria-label="Reproducir emisión" hidden>
+              ▶
+            </button>
+            <h2 id="overlay-title">Conectando con el servidor…</h2>
+            <p id="viewer-message" role="status">
+              La página está preparada. Esperando la información de la emisión.
+            </p>
+          </div>
+          <div id="player-chrome" class="player-chrome" hidden>
+            <div class="player-buttons">
+              <button
+                id="live-button"
+                class="player-live"
+                aria-label="Ir al directo"
+                title="Resincronizar con la emisión"
+              >
+                ● EN DIRECTO
+              </button>
+              <div class="player-volume">
+                <button id="mute-button" aria-label="Silenciar">♫</button
+                ><input
+                  id="volume"
+                  type="range"
+                  aria-label="Volumen"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value="1"
+                />
+              </div>
+              <button id="fullscreen" aria-label="Pantalla completa">⛶</button>
+            </div>
+          </div>
+        </div>
+        <div id="player-details" class="viewer-controls player-details" hidden>
+          <span id="player-info">Emisión sincronizada</span
+          ><label for="quality"
+            >Calidad
+            <select id="quality">
+              <option value="-1">Automática</option>
+            </select></label
+          >
+        </div>
+      </div>
+      <p class="viewer-note">
+        El administrador elige el contenido, audio y subtítulos. La calidad se adapta a tu conexión.
+      </p>
+      <noscript
+        ><p class="notice">
+          Activa JavaScript en el navegador para conectar con la emisión. La página no necesita
+          ninguna aplicación externa.
+        </p></noscript
+      >
+      <p id="browser-error" class="notice" hidden></p>
+      <button id="retry" class="retry-button" hidden>Volver a intentar</button>
+    </main>
+    <footer class="viewer-footer">HECHO PARA COMPARTIR, CERCA. <span>localcast.</span></footer>
+  </body>
+</html>

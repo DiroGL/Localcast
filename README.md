@@ -1,0 +1,106 @@
+# Localcast
+
+Para generar un único ejecutable que puedas compartir, abre **Crear-EXE.cmd**. El resultado es **release/Localcast.exe**: extrae sus componentes, abre el navegador y conserva los datos entre versiones. Consulta [cómo generar y actualizar el ejecutable](docs/EMPAQUETADO.md).
+
+Al ejecutarlo se crea una copia instalada para tu usuario, con accesos **Localcast** y **Desinstalar Localcast** en el menú Inicio y una entrada en **Aplicaciones instaladas** de Windows. El desinstalador pide confirmación antes de borrar listas y ajustes, limpia únicamente los archivos y reglas propios e intenta retirar los datos de Localcast del navegador predeterminado.
+
+Emisor de vídeo para Windows, para tu LAN y redes VPN como Hamachi. Admite perfiles Público, Privado y Dominio. Lee tu M3U y permite elegir qué ven todos los dispositivos, con calidad automática o manual. Puedes **Ver yo** en un reproductor privado o **Emitir** para los espectadores. La emisión por sí sola no muestra vídeo ni reproduce sonido en el ordenador servidor.
+
+## Primer uso
+
+1. Necesitas Node.js 22.13 o posterior; se recomienda una versión LTS. Puedes importar tu M3U desde cualquier carpeta en **Ajustes → Seleccionar archivo M3U**, o pegar su enlace en **Enlace de la lista M3U → Descargar e importar**. Las listas que ya estén en la carpeta del proyecto también siguen disponibles.
+2. Ejecuta `Preparar.cmd` una vez si las dependencias y la compilación no están preparadas. Guarda todo en este proyecto y no modifica el firewall.
+3. Abre `Iniciar.cmd` con permisos normales. La aplicación se abre sin pedir administrador; el aviso de Windows aparece al pulsar **Emitir** por primera vez en la sesión.
+4. En Ajustes, elige **Todas mis redes · LAN + Hamachi/VPN** para emitir por varias interfaces a la vez, o selecciona solo una. Activa Hamachi antes de iniciar la emisión. Empieza con 720p y codificador Automático.
+5. Explora **TV**, **Series** o **Películas**. En Series, abre la serie, la temporada y después el episodio. El botón de reproducción es **Ver yo**, que abre el reproductor solo en este ordenador. El icono de antena es **Emitir**, que comparte el contenido con tu red.
+6. Cuando la emisión esté lista, copia el enlace de la red correspondiente. Para un espectador de Hamachi utiliza el enlace con la IP de Hamachi, no la IP de Ethernet.
+7. Usa **Detener emisión** para cerrar el acceso o el botón de encendido de la esquina superior para salir por completo.
+
+Al cerrar la última pestaña del panel, Localcast espera **12 segundos** y se apaga por completo: detiene la reproducción y la emisión, cierra las conexiones y retira su regla temporal. Recargar o volver a abrir el panel durante ese margen cancela el apagado. Minimizar, cambiar de pestaña o cerrar un espectador no apaga el servidor. Puedes mantener varios paneles abiertos; solo cuenta el cierre del último. Tras el apagado, abre `Iniciar.cmd` para volver a usarlo. Si cancelas el permiso de emisión, puedes volver a pulsar **Emitir** sin reiniciar.
+
+La selección de M3U guarda una copia en `data/playlists/`, sin modificar el archivo original. Admite listas de hasta 512 MB y valida que tengan entradas HTTP/HTTPS antes de sustituir el catálogo. Una carga inválida o interrumpida conserva la biblioteca anterior. Importar no abre fuentes ni descarga vídeos. Catálogo, favoritos y ajustes se conservan entre aperturas; posiciones y vistos siguen guardándose en el navegador habitual.
+
+La opción **Descargar e importar** acepta enlaces HTTP/HTTPS de hasta 65.536 caracteres, aunque no terminen en `.m3u`, y sigue hasta cinco redirecciones. Descarga únicamente la lista en el ordenador servidor, guarda una copia local y la importa automáticamente con el mismo límite de 512 MB. El enlace queda guardado junto a esa lista, también al cerrar la aplicación. **Actualizar catálogo** vuelve a descargarlo y reemplaza el mismo archivo después de validarlo, sin crear otra lista. Si falla la descarga o la validación, se conservan el archivo y el catálogo anteriores. Para listas importadas desde un archivo local, el botón vuelve a leer ese archivo. Las listas descargadas antes de incorporar el guardado de enlaces necesitan volver a importarse desde su enlace una vez.
+
+No necesitas cambiar el perfil de Windows a Privado. La regla de emisión funciona en todos los perfiles, sin alterar el perfil de ninguna interfaz.
+
+Si la lista activa tiene un enlace guardado, Localcast la descarga y actualiza **una vez al arrancar la aplicación**. Abrir otra pestaña o recargar el navegador no inicia otra descarga. Si falla, puedes seguir usando el catálogo guardado y reintentar con **Actualizar catálogo**. Las demás listas guardadas no se descargan al iniciar.
+
+## Permisos y red
+
+El panel escucha únicamente en `127.0.0.1:3000`. El acceso de espectadores utiliza el puerto **TCP 3001** en cada IPv4 seleccionada y solo se abre durante la emisión. El puerto 3000 sirve para administrar; para ver se utiliza `/ver` en el puerto 3001.
+
+Node.js, FFmpeg y el navegador funcionan con permisos normales. Al pulsar **Emitir** o **Emitir prueba**, se solicita UAC si el auxiliar aún no está conectado. El auxiliar PowerShell elevado gestiona su propia regla temporal para el puerto 3001, con perfil **Any**, limitada a las direcciones, interfaces y subredes seleccionadas y al ejecutable de Node.js. La regla se retira al finalizar. El auxiliar permanece disponible hasta cerrar la aplicación para no repetir UAC entre emisiones, con el puerto cerrado cuando no se emite. No se instala como servicio permanente, no se guardan contraseñas de Windows y no se abren puertos en el router.
+
+Si rechazas UAC, el catálogo y **Ver yo** siguen funcionando; **Emitir** permite volver a solicitar permiso. Si detienes la preparación mientras aparece el aviso, aceptarlo después no inicia ninguna emisión. Las reglas de otras aplicaciones se conservan. Además del firewall, cada servidor comprueba la dirección del espectador y solo admite conexiones de la subred de su interfaz. Así una autorización general preexistente de Node.js no amplía el contenido a otras redes.
+
+El auxiliar retira su regla al detener, terminar el contenido, salir o detectar que el servidor murió. También limpia el antiguo bloqueo de perfiles públicos si existe de una versión anterior. Si desaparece el auxiliar, el servidor cierra el acceso y detiene la señal. Un cierre forzado del auxiliar o un apagón puede dejar reglas pendientes: el siguiente arranque autorizado las comprueba y retira.
+
+## Hamachi
+
+Conecta el servidor y los espectadores a la misma red de Hamachi y comprueba que estén en línea. Con **Todas mis redes** la misma emisión se ofrece a la vez por la LAN y por la interfaz de Hamachi. El panel muestra ambos enlaces y un botón para copiar cada uno. No necesitas redirigir puertos del router para acceder por el túnel de Hamachi.
+
+En este ordenador se detectaron Ethernet `192.168.1.140` y Hamachi `25.27.183.33`. Mientras estén asignadas esas direcciones, los enlaces serán `http://192.168.1.140:3001/ver` y `http://25.27.183.33:3001/ver`. Utiliza siempre los enlaces actuales del panel si cambia alguna IP.
+
+FFmpeg se ejecuta dentro de un trabajo de Windows supervisado por un pequeño ejecutable local de `windows/media/`, también sin elevación. Si se termina el servidor por la fuerza, el supervisor cierra el trabajo y Windows termina FFmpeg para que no siga recibiendo la fuente. Se compila en `tools/media-host/` con las herramientas .NET incluidas en Windows.
+
+## Calidad y contenido
+
+- Una única ingesta lógica se comparte entre todos los espectadores; las fuentes HLS pueden realizar varias peticiones a sus fragmentos.
+- Las variantes se generan una vez para todos. Se utiliza H.264/AAC y una lista HLS adaptativa.
+- Automático prueba si un codificador de GPU funciona antes de usarlo; si no, utiliza CPU. Que FFmpeg incluya un codificador no significa que tu GPU lo admita.
+- La resolución máxima inicial de **Emitir** es 720p. Puedes elegir hasta 1080p; no se amplía una fuente de menor resolución. **Ver yo** utiliza la calidad original de la fuente, sin ese límite, y conserva el vídeo sin recodificarlo. Si el navegador rechaza el formato, cambia automáticamente a H.264 conservando resolución y cadencia; el reproductor indica la conversión. Los cortes de red no activan ese cambio. Los subtítulos de imagen también requieren procesar el vídeo, manteniendo su resolución.
+- Cada espectador dispone de calidad automática y manual cuando utiliza hls.js. En reproducción HLS nativa la adaptación depende del navegador.
+- El modo actual genera las variantes mediante recodificación. Puede perder algo de detalle respecto al original; no promete retransmisión sin pérdidas.
+- Películas y episodios se emiten como un directo compartido. Quien entra después se incorpora al punto actual. Los espectadores no tienen pausa ni barra de tiempo; el administrador controla la posición y puede pausar películas o episodios. No hay grabación permanente ni reproducción desde el principio por espectador.
+- En el reproductor local y en el panel de emisión puedes seleccionar el audio y los subtítulos disponibles. Las películas y episodios con duración conocida también permiten saltos de ±30 segundos o elegir una posición. Los controles de emisión cambian el contenido para todos. Consulta [los controles y sus límites](docs/REPRODUCCION.md).
+- El contenido termina sin repetirse automáticamente. Los cambios producen una nueva emisión que el reproductor carga sin recargar toda la página.
+- FFmpeg hace reintentos breves de conexión. Si deja de llegar vídeo o se supera el tiempo de preparación, se detiene la emisión y se cierra el acceso.
+- El búfer HLS se elimina y tiene controles de antigüedad y tamaño. No es una videoteca grabada.
+- Tanto Ver yo como Emitir reciben las películas a velocidad de reproducción, sin precarga de minutos. Pausar detiene también la recepción; se mantienen adelantar, retroceder, posición y pistas. Solo queda el margen técnico corto de HLS. Los directos no se pueden pausar.
+- El navegador del espectador puede pedir una pulsación para reproducir con sonido.
+
+## Organización y desarrollo
+
+Para continuar el trabajo con otro agente, empieza por [el contexto resumido del proyecto](docs/CONTEXTO_AGENTE.md).
+
+Consulta [la biblioteca y su búsqueda global](docs/BIBLIOTECA.md), [la estructura](docs/ESTRUCTURA.md), [el plan](PLAN_IMPLEMENTACION.md) y [la validación](docs/VALIDACION.md).
+
+La pestaña **Catch up** permite elegir un canal en diferido, consultar sus programas por fecha y usar **Emitir / Ver yo**. Si falta la guía, puedes seleccionar fecha, hora y duración manualmente. Requiere que el proveedor anuncie archivo en su API compatible con Xtream. Consulta [la documentación de la API y Catch up](docs/PROVEEDOR_API.md).
+
+Para el consumo de Internet, las imágenes y OneDrive, consulta [rendimiento y tráfico](docs/RENDIMIENTO.md).
+
+Para televisores LG, navegadores antiguos y permisos de red del móvil, consulta [compatibilidad del visor](docs/COMPATIBILIDAD.md).
+
+```powershell
+npm ci
+npm run setup:media
+npm run build
+npm run import
+npm run check
+npm test
+```
+
+`npm start` y `Iniciar.cmd` arrancan el servidor normal; el propio servidor solicita el auxiliar al pulsar **Emitir**. Las dependencias y herramientas no se instalan globalmente. La base de datos, el M3U, los fragmentos, los ajustes y los registros quedan excluidos de Git.
+
+La carta de ajuste de Ajustes permite probar imagen y sonido sin abrir fuentes de la lista. En uso normal también necesita permiso del auxiliar porque se comparte en la LAN.
+
+Para pruebas de desarrollo existe `LOCALCAST_TEST=1`: el acceso de espectadores queda forzado a loopback y el firewall nunca se modifica. No sirve para compartir con otros dispositivos. El lanzador de uso normal elimina esa variable.
+
+En pruebas, el apagado al cerrar el panel está desactivado por defecto para permitir varias pruebas consecutivas; `LOCALCAST_AUTO_EXIT=1` lo activa. En desarrollo puede desactivarse con `LOCALCAST_AUTO_EXIT=0`. No se utilizan temporizadores de actividad del navegador: se supervisan las conexiones del panel. El servidor espera a que se conecte el primer panel antes de vigilar su cierre.
+
+`LOCALCAST_STORAGE_DIR` permite separar `data/` y `runtime/` de los archivos de la aplicación. El EXE utiliza `%LOCALAPPDATA%\Localcast`; el proyecto conserva sus ubicaciones actuales por defecto. Los datos de desarrollo no se trasladan automáticamente al perfil del ejecutable. Consulta [el empaquetado](docs/EMPAQUETADO.md).
+
+## Resolución de problemas
+
+- **Permiso pendiente o cancelado:** pulsa **Emitir** y acepta el aviso de Windows. No necesitas reiniciar.
+- **Hamachi no aparece:** actívalo antes de emitir y recarga el panel. En Ajustes selecciona Todas mis redes o la interfaz Hamachi.
+- **Puerto 3001 cerrado:** es normal cuando no hay emisión. Selecciona contenido o usa Emitir prueba y espera a que el panel muestre los enlaces.
+- **Perfil Público:** está admitido. No se necesita cambiar el perfil de la red.
+- **No se abre el panel:** comprueba `runtime/logs/server-error.log` y que el puerto 3000 esté libre.
+- **No se puede emitir:** comprueba que las herramientas aparezcan disponibles, que la fuente funcione y que la configuración del proveedor permita recibirla.
+- **Codificación por debajo de 1× o cortes:** reduce la resolución máxima o utiliza Automático. La CPU/GPU debe producir vídeo a velocidad de reproducción.
+- **Otros dispositivos no conectan:** comprueba que usen el enlace correcto de LAN o Hamachi, que Hamachi esté en línea y que no sea una Wi-Fi de invitados con aislamiento entre clientes. Una regla explícita de bloqueo de Windows o del antivirus puede impedir la conexión incluso con una autorización de Localcast.
+- **La aplicación se movió o cambió la IP:** cierra la sesión, abre de nuevo y guarda la interfaz correcta en Ajustes. Se recomienda reservar la IP en el router.
+
+El software es gratuito. Los costes del proveedor de contenido, electricidad o conexión son independientes. No se utiliza alojamiento externo.

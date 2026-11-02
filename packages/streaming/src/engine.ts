@@ -1,0 +1,663 @@
+import { EventEmitter } from 'node:events';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { mkdir, readdir, rm, stat, readFile, open } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type {
+  Encoder,
+  PrivateChannel,
+  Settings,
+  StreamState,
+  PlaybackControl,
+} from '../../shared/src/index.js';
+import { mediaPaths, probe, type Probe } from './media.js';
+import { makeVariants, sourceVariant, buildHlsArgs } from './hls.js';
+import { capture, redact } from './process.js';
+import { mp4DecodeTime, mp4Timescale, removeMp4Edits, retimeMp4Fragment } from './mp4.js';
+import {
+  addSubtitleGroups,
+  playlistSegments,
+  mediaStorageName,
+  publicPlaylist,
+  addProgramDateTime,
+} from './playlists.js';
+
+export const idleState = (): StreamState => ({
+  phase: 'idle',
+  generation: null,
+  channel: null,
+  variants: [],
+  startedAt: null,
+  message: 'Selecciona contenido para comenzar.',
+  encoder: null,
+  speed: null,
+  playback: null,
+});
+export interface PlaybackOptions {
+  compatible?: boolean;
+  probe?: Probe;
+  encoder?: Encoder;
+  offset?: number;
+  audio?: number | null;
+  subtitle?: number | null;
+  paused?: boolean;
+}
+
+export class StreamEngine extends EventEmitter {
+  state: StreamState = idleState();
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private abort: AbortController | null = null;
+  private sweep: NodeJS.Timeout | null = null;
+  private stopping = false;
+  private progressAt = 0;
+  private endTimer: NodeJS.Timeout | null = null;
+  private sourceInfo: Probe | null = null;
+  private held = false;
+  private encodingEnded = false;
+  private tick: NodeJS.Timeout | null = null;
+  private clockAt = 0;
+  private checking = false;
+  private playlistClocks = new Map<string, { start: number; shift: number; scale: number }>();
+  constructor(
+    readonly root: string,
+    readonly hlsRoot: string,
+    readonly localOnly = false,
+  ) {
+    super();
+  }
+  private update(patch: Partial<StreamState>) {
+    this.state = { ...this.state, ...patch };
+    this.emit('state', this.state);
+  }
+  cancel() {
+    if (this.endTimer) {
+      clearTimeout(this.endTimer);
+      this.endTimer = null;
+    }
+    this.abort?.abort();
+    if (this.child && !this.child.killed) this.child.stdin.write('q\n', () => {});
+  }
+  control(input: PlaybackControl): PlaybackOptions {
+    const playback = this.state.playback;
+    if (this.state.phase !== 'live' || !playback || !this.sourceInfo)
+      throw new Error('Espera a que termine de preparar la reproducción.');
+    if (
+      input.compatible !== undefined &&
+      (!this.localOnly || input.compatible !== true || input.generation !== this.state.generation)
+    )
+      throw new Error(
+        'El modo compatible solo se puede activar para la reproducción local actual.',
+      );
+    if (input.seek !== undefined && (!playback.seekable || !Number.isFinite(input.seek)))
+      throw new Error('Esta fuente no permite cambiar de posición.');
+    if (input.paused !== undefined && (typeof input.paused !== 'boolean' || !playback.seekable))
+      throw new Error('Los canales en directo no se pueden pausar.');
+    for (const [key, tracks] of [
+      ['audio', playback.audioTracks],
+      ['subtitle', playback.subtitleTracks],
+    ] as const) {
+      if (
+        input[key] !== undefined &&
+        input[key] !== null &&
+        !tracks.some((track) => track.index === input[key] && track.supported)
+      )
+        throw new Error('La pista seleccionada no está disponible o no es compatible.');
+    }
+    return {
+      compatible: playback.compatible || input.compatible === true,
+      probe: this.sourceInfo,
+      ...(this.state.encoder && this.state.encoder !== 'copy'
+        ? { encoder: this.state.encoder as Encoder }
+        : {}),
+      offset: playback.seekable
+        ? Math.max(
+            0,
+            Math.min(
+              input.seek ?? playback.position,
+              Math.max(0, (playback.duration ?? Infinity) - 2),
+            ),
+          )
+        : 0,
+      audio: input.audio === undefined ? playback.audio : input.audio,
+      subtitle: input.subtitle === undefined ? playback.subtitle : input.subtitle,
+      paused: input.paused === undefined ? playback.paused : input.paused,
+    };
+  }
+  changePlayback(input: PlaybackControl): boolean {
+    const options = this.control(input);
+    const playback = this.state.playback!;
+    const oldBitmap = playback.subtitleTracks.find(
+      (track) => track.index === playback.subtitle,
+    )?.bitmap;
+    const nextBitmap = playback.subtitleTracks.find(
+      (track) => track.index === options.subtitle,
+    )?.bitmap;
+    if (
+      options.compatible !== Boolean(playback.compatible) ||
+      input.seek !== undefined ||
+      (options.subtitle !== playback.subtitle && (oldBitmap || nextBitmap))
+    )
+      return false;
+    this.clockAt = Date.now();
+    this.update({
+      playback: {
+        ...playback,
+        audio: options.audio ?? null,
+        subtitle: options.subtitle ?? null,
+        paused: options.paused ?? false,
+      },
+    });
+    this.hold(Boolean(this.state.playback?.paused));
+    return true;
+  }
+  reportLocal(generation: string, position: number, paused: boolean) {
+    const playback = this.state.playback;
+    if (
+      !this.localOnly ||
+      generation !== this.state.generation ||
+      !playback ||
+      this.state.phase !== 'live'
+    )
+      return;
+    if (!Number.isFinite(position) || typeof paused !== 'boolean')
+      throw new Error('Posición no válida.');
+    this.update({
+      playback: {
+        ...playback,
+        position: Math.max(playback.offset, Math.min(position, playback.encodedUntil)),
+        paused: playback.seekable ? paused : false,
+      },
+    });
+    this.hold(Boolean(this.state.playback?.paused));
+  }
+  async playlist(name: string, _local = false) {
+    const path = resolve(this.hlsRoot, this.state.generation!, mediaStorageName(name));
+    let original: string;
+    try {
+      original = publicPlaylist(await readFile(path, 'utf8'));
+    } catch (error) {
+      if (name.startsWith('sub'))
+        original = '#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n';
+      else throw error;
+    }
+    const playback = this.state.playback;
+    if (name === 'master.m3u8') return addSubtitleGroups(original, playback?.subtitleTracks ?? []);
+    const clock = this.playlistClocks.get(name.split('/')[0]);
+    if (this.localOnly && clock !== undefined) return addProgramDateTime(original, clock.start);
+    return original;
+  }
+  async localFragment(name: string) {
+    const bytes = await readFile(
+      resolve(this.hlsRoot, this.state.generation!, mediaStorageName(name)),
+    );
+    const clock = this.playlistClocks.get(name.split('/')[0]);
+    if (!this.localOnly || !clock) throw new Error('La pista no está preparada.');
+    if (name.endsWith('.mp4')) removeMp4Edits(bytes);
+    else retimeMp4Fragment(bytes, clock.scale, clock.shift);
+    return bytes;
+  }
+  private async readPlaylistClock(output: string, track: string) {
+    const folder = resolve(output, track);
+    const list = publicPlaylist(
+      await readFile(resolve(folder, mediaStorageName('index.m3u8')), 'utf8'),
+    );
+    const init = /#EXT-X-MAP:URI="([a-zA-Z0-9_-]+\.mp4)"/.exec(list)?.[1];
+    const segments = playlistSegments(list);
+    const first = segments[0];
+    if (!init || !first) throw new Error('La pista todavía no está preparada.');
+    const file = await open(resolve(folder, mediaStorageName(first.uri)), 'r');
+    try {
+      // The movie/fragment headers are small; no media payload needs to be copied.
+      const header = Buffer.alloc(128 * 1024);
+      const { bytesRead } = await file.read(header, 0, header.length, 0);
+      const initBytes = await readFile(resolve(folder, mediaStorageName(init)));
+      const fragment = header.subarray(0, bytesRead);
+      const raw = mp4DecodeTime(initBytes, fragment);
+      const start = mp4DecodeTime(initBytes, fragment, true);
+      const scale = mp4Timescale(initBytes);
+      if (raw === null || start === null || scale === null)
+        throw new Error('No se pudo leer el reloj de la pista.');
+      this.playlistClocks.set(track, { start, shift: start - raw, scale });
+      return segments.reduce((end, segment) => Math.max(end, segment.start + segment.duration), 0);
+    } finally {
+      await file.close();
+    }
+  }
+  async stop(immediate = false) {
+    this.stopping = true;
+    await Promise.all(this.listeners('before-stop').map((listener) => Promise.resolve(listener())));
+    if (this.tick) {
+      clearInterval(this.tick);
+      this.tick = null;
+    }
+    this.hold(false);
+    if (this.endTimer) {
+      clearTimeout(this.endTimer);
+      this.endTimer = null;
+    }
+    this.abort?.abort();
+    if (this.sweep) {
+      clearInterval(this.sweep);
+      this.sweep = null;
+    }
+    const child = this.child;
+    if (child && child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((done) => {
+        const timer = setTimeout(() => {
+          child.kill();
+        }, 2500);
+        const hard = setTimeout(done, 4500);
+        child.once('close', () => {
+          clearTimeout(timer);
+          clearTimeout(hard);
+          done();
+        });
+        // Replacement output is discarded. Killing our supervisor closes its
+        // Windows job and the owned FFmpeg immediately, including blocked reads.
+        if (immediate) child.kill();
+        else child.stdin.write('q\n', () => {});
+      });
+    }
+    this.child = null;
+    this.playlistClocks.clear();
+    this.encodingEnded = false;
+    this.abort = null;
+    await this.clearOutput();
+    this.state = idleState();
+    if (!immediate) this.emit('state', this.state);
+    this.stopping = false;
+  }
+  async clearOutput() {
+    await mkdir(this.hlsRoot, { recursive: true });
+    for (const item of await readdir(this.hlsRoot, { withFileTypes: true })) {
+      if (/^[0-9a-f-]{36}$/.test(item.name) && item.isDirectory())
+        await rm(resolve(this.hlsRoot, item.name), {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+          retryDelay: 100,
+        });
+    }
+  }
+  private async chooseEncoder(
+    setting: Encoder,
+    signal: AbortSignal,
+    sample: { width: number; height: number },
+  ): Promise<Encoder> {
+    if (setting !== 'auto') return setting;
+    for (const encoder of ['h264_nvenc', 'h264_qsv', 'h264_amf'] as Encoder[]) {
+      try {
+        await capture(
+          mediaPaths(this.root).ffmpeg,
+          [
+            '-v',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            `color=size=${sample.width}x${sample.height}:rate=1`,
+            '-frames:v',
+            '1',
+            '-c:v',
+            encoder,
+            '-f',
+            'null',
+            '-',
+          ],
+          { timeout: 5000, signal },
+        );
+        return encoder;
+      } catch {
+        if (signal.aborted) throw new Error('Operación cancelada.');
+      }
+    }
+    return 'libx264';
+  }
+  async start(
+    channel: PrivateChannel,
+    settings: Settings,
+    demo = false,
+    options: PlaybackOptions = {},
+  ): Promise<void> {
+    const controller = new AbortController();
+    this.abort = controller;
+    const signal = controller.signal;
+    const { url: _url, userAgent: _agent, referer: _referer, ...safe } = channel;
+    this.update({
+      ...idleState(),
+      phase: 'probing',
+      channel: safe,
+      message: 'Analizando la fuente seleccionada…',
+    });
+    const probed: Probe =
+      options.probe ??
+      (demo
+        ? {
+            width: 1280,
+            height: 720,
+            fps: 25,
+            audio: true,
+            duration: null,
+            interlaced: false,
+            audioTracks: [
+              {
+                index: 0,
+                label: 'Tono de prueba',
+                language: 'und',
+                codec: 'pcm',
+                default: true,
+                supported: true,
+              },
+            ],
+          }
+        : await probe(this.root, channel, signal));
+    const info = channel.catchup
+      ? { ...probed, duration: channel.catchup.end - channel.catchup.start }
+      : probed;
+    this.sourceInfo = info;
+    const audioTracks = info.audioTracks ?? [];
+    const audio =
+      options.audio === undefined
+        ? ((audioTracks.find((t) => t.default) ?? audioTracks[0])?.index ??
+          (info.audio ? undefined : null))
+        : options.audio;
+    const subtitle = options.subtitle ?? null;
+    const seekable = Boolean(
+      info.duration &&
+      (channel.catchup || settings.sourceMode !== 'live') &&
+      channel.kind !== 'live' &&
+      !demo,
+    );
+    const offset = seekable
+      ? Math.max(0, Math.min(options.offset ?? 0, Math.max(0, (info.duration ?? 0) - 2)))
+      : 0;
+    this.held = false;
+    this.encodingEnded = false;
+    this.update({
+      playback: {
+        compatible: this.localOnly && Boolean(options.compatible),
+        duration: info.duration,
+        offset,
+        position: offset,
+        seekable,
+        audioTracks,
+        subtitleTracks: info.subtitleTracks ?? [],
+        audio: audio ?? null,
+        subtitle,
+        paused: options.paused ?? false,
+        encodedUntil: offset,
+      },
+    });
+    if (signal.aborted) throw new Error('Operación cancelada.');
+    const variants = this.localOnly
+      ? [sourceVariant(info)]
+      : makeVariants(info, settings.maxHeight);
+    const bitmap = info.subtitleTracks?.some((track) => track.index === subtitle && track.bitmap);
+    const copyVideo = this.localOnly && !demo && !bitmap && !options.compatible;
+    const encoder = this.localOnly
+      ? 'libx264'
+      : settings.encoder === 'auto' && options.encoder
+        ? options.encoder
+        : await this.chooseEncoder(settings.encoder, signal, variants[variants.length - 1]);
+    const generation = randomUUID();
+    const output = resolve(this.hlsRoot, generation).replace(/\\/g, '/');
+    await mkdir(output, { recursive: true });
+    for (const variant of variants) await mkdir(resolve(output, variant.name), { recursive: true });
+    for (const track of audioTracks)
+      await mkdir(resolve(output, `audio${track.index}`), { recursive: true });
+    if (!audioTracks.length && info.audio)
+      await mkdir(resolve(output, 'audio0'), { recursive: true });
+    for (const track of info.subtitleTracks?.filter((t) => t.supported && !t.bitmap) ?? [])
+      await mkdir(resolve(output, `sub${track.index}`), { recursive: true });
+    this.update({
+      phase: 'preparing',
+      generation,
+      variants,
+      encoder: copyVideo ? 'copy' : encoder,
+      message: 'Preparando la señal para reproducir…',
+    });
+    const args = buildHlsArgs({
+      channel,
+      demo,
+      probe: info,
+      settings,
+      variants,
+      encoder,
+      output,
+      offset,
+      audio,
+      subtitle,
+      sourceQuality: this.localOnly,
+      compatible: this.localOnly && options.compatible,
+    });
+    const paths = mediaPaths(this.root);
+    const child = spawn(
+      process.platform === 'win32' ? paths.host : paths.ffmpeg,
+      process.platform === 'win32' ? [String(process.pid), paths.ffmpeg, ...args] : args,
+      {
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    );
+    this.child = child;
+    let exited = false,
+      failed = '',
+      diagnostic = '',
+      progressBuffer = '',
+      lastOutputTime = -1;
+    this.progressAt = Date.now();
+    child.stdin.on('error', () => {});
+    child.stderr.on('data', (chunk) => {
+      diagnostic = (diagnostic + redact(chunk.toString())).slice(-5000);
+    });
+    child.stdout.on('data', (chunk) => {
+      progressBuffer += chunk.toString();
+      const lines = progressBuffer.split(/\r?\n/);
+      progressBuffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('out_time_us=')) {
+          const outputTime = Number(line.slice(12));
+          if (Number.isFinite(outputTime) && outputTime > lastOutputTime) {
+            this.progressAt = Date.now();
+            lastOutputTime = outputTime;
+            if (this.state.playback)
+              this.state = {
+                ...this.state,
+                playback: {
+                  ...this.state.playback,
+                  encodedUntil: Math.min(
+                    info.duration ?? Infinity,
+                    offset + Math.max(0, outputTime / 1_000_000),
+                  ),
+                  ...(!seekable && !this.localOnly
+                    ? { position: offset + Math.max(0, outputTime / 1_000_000 - 4) }
+                    : {}),
+                },
+              };
+          }
+        }
+        if (line.startsWith('speed=')) {
+          const speed = parseFloat(line.slice(6));
+          this.update({ speed: Number.isFinite(speed) ? speed : null });
+        }
+      }
+    });
+    child.once('error', () => {
+      failed = 'No se pudo iniciar FFmpeg. Ejecuta Preparar.cmd.';
+      exited = true;
+    });
+    child.once('close', (code) => {
+      exited = true;
+      this.encodingEnded = code === 0;
+      if (code !== 0) failed = `La fuente no pudo emitirse (${code}). ${diagnostic.slice(-450)}`;
+      if (!this.stopping && this.state.phase === 'live') this.finishOutput(failed || null);
+    });
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline) {
+      if (signal.aborted) throw new Error('Operación cancelada.');
+      try {
+        const ready = await Promise.all([
+          stat(resolve(output, mediaStorageName('master.m3u8'))),
+          ...variants.map((v) => stat(resolve(output, v.name, mediaStorageName('index.m3u8')))),
+        ]);
+        if (ready.every((s) => s.size > 0)) {
+          if (this.localOnly) {
+            const tracks = [
+              ...variants.map((v) => v.name),
+              ...audioTracks.map((t) => `audio${t.index}`),
+            ];
+            if (!audioTracks.length && info.audio) tracks.push('audio0');
+            const ends = await Promise.all(
+              tracks.map((track) => this.readPlaylistClock(output, track)),
+            );
+            const origin = Math.min(
+              0,
+              ...[...this.playlistClocks.values()].map((clock) => clock.start),
+            );
+            for (const clock of this.playlistClocks.values()) {
+              clock.start -= origin;
+              clock.shift -= origin;
+            }
+            // A fast start can publish HLS before FFmpeg's next one-second
+            // progress report. Use completed fragments for the initial bound,
+            // so immediately pausing still permits reporting the played position.
+            const prepared =
+              offset +
+              Math.min(...ends.map((end, i) => end + this.playlistClocks.get(tracks[i])!.start));
+            this.state.playback!.encodedUntil = Math.max(
+              this.state.playback!.encodedUntil,
+              Math.min(info.duration ?? Infinity, prepared),
+            );
+          }
+          break;
+        }
+      } catch {
+        /* HLS is still preparing. */
+      }
+      if (exited)
+        throw new Error(failed || 'El contenido terminó antes de poder iniciar la emisión.');
+      await delay(200);
+    }
+    if (Date.now() >= deadline)
+      throw new Error(
+        'La fuente no produjo vídeo a tiempo. Comprueba el enlace o reduce la calidad.',
+      );
+    if (signal.aborted) throw new Error('Operación cancelada.');
+    this.update({
+      phase: 'live',
+      startedAt: new Date().toISOString(),
+      message: 'Emisión compartida activa en las redes seleccionadas.',
+    });
+    this.clockAt = Date.now();
+    this.hold(Boolean(this.state.playback?.paused));
+    this.tick = setInterval(() => this.advanceClock(), 500);
+    this.tick.unref();
+    this.sweep = setInterval(() => void this.checkOutput(output), 1500);
+    this.sweep.unref();
+    if (exited) this.finishOutput(failed || null);
+  }
+  private finishOutput(error: string | null) {
+    if (error) {
+      this.emit('ended', { error });
+      return;
+    }
+    if (this.state.playback?.seekable) return;
+    // Leave final segments available while the players drain their HLS buffer.
+    if (!this.endTimer)
+      this.endTimer = setTimeout(() => {
+        this.endTimer = null;
+        this.emit('ended', { error: null });
+      }, 12000);
+    this.endTimer.unref();
+  }
+  private async checkOutput(output: string) {
+    if (this.state.phase !== 'live' || this.checking) return;
+    if (!this.held && !this.encodingEnded && Date.now() - this.progressAt > 25000) {
+      this.emit('ended', { error: 'La fuente dejó de enviar datos. Emisión detenida.' });
+      return;
+    }
+    this.checking = true;
+    try {
+      let bytes = 0;
+      for (const directory of await readdir(output, { withFileTypes: true })) {
+        if (!directory.isDirectory()) continue;
+        const folder = resolve(output, directory.name);
+        const segments = playlistSegments(
+          publicPlaylist(
+            await readFile(resolve(folder, mediaStorageName('index.m3u8')), 'utf8').catch(() => ''),
+          ),
+        );
+        const retained = new Set(segments.map((segment) => mediaStorageName(segment.uri)));
+        const played = this.localOnly
+          ? this.state.playback!.position - this.state.playback!.offset - 8
+          : -Infinity;
+        const consumed = new Set(
+          segments
+            .filter((segment) => segment.start + segment.duration < played)
+            .map((segment) => mediaStorageName(segment.uri)),
+        );
+        for (const name of await readdir(folder)) {
+          const file = resolve(folder, name);
+          const info = await stat(file).catch(() => null);
+          if (!info) continue;
+          if (
+            /\.(?:ts|vtt|m4s)(?:\.tmp)?$/.test(name) &&
+            (consumed.has(name) || (!retained.has(name) && Date.now() - info.mtimeMs > 30000))
+          )
+            await rm(file, { force: true });
+          else bytes += info.size;
+        }
+      }
+      if (bytes > 512 * 1024 * 1024)
+        this.emit('ended', {
+          error: 'Se alcanzó el límite de espacio temporal. Emisión detenida.',
+        });
+    } catch {
+      /* Concurrent segment rotation can remove a file while checking it. */
+    } finally {
+      this.checking = false;
+    }
+  }
+  private hold(value: boolean) {
+    if (value === this.held || !this.child || this.encodingEnded) return;
+    this.held = value;
+    this.progressAt = Date.now();
+    if (process.platform === 'win32')
+      this.child.stdin.write(value ? 'pause\n' : 'resume\n', () => {});
+    else this.child.kill(value ? 'SIGSTOP' : 'SIGCONT');
+  }
+  private advanceClock() {
+    const now = Date.now(),
+      elapsed = (now - this.clockAt) / 1000;
+    this.clockAt = now;
+    const playback = this.state.playback;
+    if (!playback || this.state.phase !== 'live') return;
+    if (playback.seekable && !this.localOnly && !playback.paused)
+      this.state = {
+        ...this.state,
+        playback: {
+          ...playback,
+          position: Math.min(
+            playback.duration ?? Infinity,
+            Math.max(playback.offset, playback.encodedUntil - (this.encodingEnded ? 0 : 2)),
+            playback.position + elapsed,
+          ),
+        },
+      };
+    if (
+      playback.seekable &&
+      this.encodingEnded &&
+      !playback.paused &&
+      playback.duration &&
+      playback.position >= playback.duration - 0.3 &&
+      !this.endTimer
+    )
+      this.endTimer = setTimeout(
+        () => this.emit('ended', { error: null }),
+        this.localOnly ? 1500 : 6000,
+      );
+    this.emit('state', this.state);
+  }
+}

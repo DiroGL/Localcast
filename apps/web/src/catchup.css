@@ -1,0 +1,181 @@
+.category-tabs .category-tab-catchup {
+  --tab-accent: #9adce8;
+}
+.catchup-sidebar {
+  margin: 42px 10px 0;
+  color: #acc5b8;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.catchup-sidebar > svg {
+  color: #9adce8;
+}
+.catchup-sidebar h2 {
+  color: #e1ece6;
+  font-size: 15px;
+  margin-top: 15px;
+}
+.catchup-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(235px, 100%), 1fr));
+  gap: 20px;
+}
+.catchup-channel-grid .card-bottom > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.catchup-channel-grid .card-top {
+  pointer-events: none;
+}
+.catchup-manual {
+  margin: 24px 0;
+  padding: 18px;
+  border: 1px solid #304b3e;
+  border-radius: 12px;
+  background: #112019;
+}
+.catchup-manual summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: #dceee3;
+}
+.catchup-manual p {
+  font-size: 12px;
+  color: #a8bfb2;
+  line-height: 1.6;
+}
+.catchup-manual-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-top: 15px;
+}
+.catchup-manual-fields label {
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+  min-width: 0;
+}
+.catchup-manual-fields input {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  color-scheme: dark;
+}
+.catchup-manual-fields input[type='number'] {
+  width: 135px;
+}
+.catchup-browser .results-heading {
+  flex-wrap: wrap;
+  gap: 15px;
+}
+.catchup-programmes {
+  display: grid;
+  gap: 12px;
+}
+.catchup-programme {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 20px;
+  border: 1px solid #2a4138;
+  border-radius: 12px;
+  background: linear-gradient(120deg, #162c21, #101c16);
+}
+.catchup-programme-time {
+  display: grid;
+  gap: 8px;
+  flex: 0 0 170px;
+  font-size: 12px;
+  color: #a8c2b3;
+}
+.catchup-programme-time strong {
+  color: #bde2d1;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.catchup-programme-info {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.catchup-programme-info h3 {
+  margin: 0;
+  color: #eef5f1;
+  font-size: 17px;
+}
+.catchup-programme-info p {
+  color: #abc1b4;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.catchup-programme-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (min-width: 851px) and (max-width: 1450px) {
+  .category-tabs button {
+    padding-left: 5px;
+    padding-right: 5px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .category-count {
+    min-width: 0;
+    padding: 3px;
+  }
+  .topbar-navigation {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
+@media (max-width: 1250px) {
+  .catchup-programme {
+    flex-wrap: wrap;
+  }
+  .catchup-programme-time {
+    flex: 0 0 155px;
+  }
+  .catchup-programme-actions {
+    margin-left: auto;
+  }
+}
+@media (max-width: 600px) {
+  .category-tabs button {
+    padding: 5px 3px;
+    gap: 3px;
+    font-size: 10px;
+  }
+  .category-tabs .category-count {
+    display: none;
+  }
+  .catchup-programme {
+    align-items: stretch;
+    padding: 16px;
+    gap: 12px;
+  }
+  .catchup-programme-time {
+    flex-basis: 100%;
+  }
+  .catchup-programme-info {
+    flex-basis: 100%;
+  }
+  .catchup-programme-actions {
+    width: 100%;
+    margin: 0;
+  }
+  .catchup-programme-actions button {
+    flex: 1;
+  }
+  .catchup-manual-fields label {
+    width: 100%;
+  }
+}

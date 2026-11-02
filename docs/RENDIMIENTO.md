@@ -1,0 +1,41 @@
+# Rendimiento y tráfico de red
+
+El indicador superior distingue **Emitiendo**, **Reproducción local** y **Sin reproducción**. Una emisión sigue recibiendo la fuente aunque cierres la pestaña del panel o no haya espectadores. Para terminarla usa **Detener emisión**; el reproductor privado tiene su propia parada. Pausar una película detiene también la recepción y codificación de ese modo, sin seguir preparando contenido futuro.
+
+## Qué conexiones esperar
+
+El límite de emisión sigue siendo 1080p. El ordenador prepara una escalera común de vídeo H.264 y audio AAC; cada reproductor moderno escoge su calidad según ancho de banda, tamaño y rendimiento. No se crea un codificador por espectador. La salida compatible de la LG antigua copia una variante ya preparada y el audio seleccionado dentro de segmentos conjuntos; tiene su propio margen de búfer.
+
+Ver yo no utiliza ese límite ni la escalera de calidades: conserva el vídeo original en fragmentos MP4 y lee a velocidad normal, también en directo. No ejecuta un codificador de vídeo salvo que se integren subtítulos de imagen. El navegador reproduce la calidad Fuente sin adaptarla al tamaño de la ventana ni saltar al borde del directo si hay una espera. La lista de metadatos crece para conservar la línea temporal; los archivos de vídeo ya consumidos se eliminan, dejando unos ocho segundos detrás del punto reproducido.
+
+- **Fuente de vídeo:** FFmpeg recibe contenido cuando hay una emisión o reproducción local activa. Ambos modos son independientes.
+- **Espectadores:** el servidor envía vídeo por la LAN o VPN. Es tráfico de red, pero no necesariamente Internet.
+- **Panel:** la API y sus avisos de estado utilizan la dirección de loopback del propio ordenador. No descargan vídeos al explorar el catálogo.
+- **Logos y carátulas:** el navegador descarga las imágenes del archivo cuando son necesarias. Las de TMDB usan miniaturas de 185 píxeles en lugar de imágenes grandes; los SVG mantienen su formato original. Solo se solicitan las tarjetas visibles o muy próximas, con prioridad baja. No se descarga toda la biblioteca.
+- **OneDrive:** sincroniza los archivos normales que estén dentro de su carpeta, independientemente del estado de Localcast. Puede tener trabajo pendiente aunque la aplicación esté cerrada.
+
+Los búferes de emisión y reproducción privada se guardan como archivos `.tmp`, incluidas las listas. OneDrive excluye estos temporales de la sincronización, según las [restricciones oficiales de Microsoft](https://support.microsoft.com/en-us/onedrive/restrictions-and-limitations-in-onedrive-and-sharepoint). El servidor traduce los enlaces habituales del reproductor a esos archivos internos. Se conserva la limpieza al detener y los límites de tiempo y tamaño. No se han cambiado ajustes globales de OneDrive ni movido el proyecto.
+
+El catálogo, los ajustes, el código y los demás archivos normales del proyecto conservan la configuración de sincronización que ya tengan en OneDrive. `.gitignore` controla Git y no excluye archivos de OneDrive.
+
+## Fluidez del directo
+
+La señal se anuncia al estar disponible su primera lista HLS, sin acumular cuatro segmentos. Las listas conservan seis segmentos de unos dos segundos y un margen adicional para solicitudes atrasadas. La salida compatible para TV también entrega su primera lista con un segmento. Los reproductores modernos y el visor TV mantienen como objetivo unos cuatro segundos detrás del borde, con cuatro segundos de carga por delante y dos por detrás. Son márgenes técnicos de HLS; se ha eliminado la precarga prolongada.
+
+Para reducir la espera al arrancar o saltar en VOD/Catch up, FFmpeg prepara inicialmente un máximo temporal de tres segundos antes de seguir a velocidad normal. Se conserva `readrate_catchup=1`, de forma que una pausa no activa una ráfaga de recuperación. Los saltos dentro del búfer del navegador no reinician la fuente. El elemento de vídeo y el controlador HLS permanecen preparados en el panel y el visor moderno; una parada libera los búferes sin destruir el reproductor.
+
+La sincronización automática tolera pequeñas diferencias y no inicia otro salto mientras se está buscando una posición o faltan datos. El botón **En directo** sigue permitiendo solicitar una resincronización. Una desconexión breve del canal de estado no desmonta inmediatamente el vídeo que ya está en el búfer. Esto no puede ocultar cortes de la fuente más largos que el margen disponible ni corregir fotogramas ausentes en el original.
+
+Para diagnosticar un bloqueo se envía cada cinco segundos un informe pequeño al propio servidor con el modo de reproducción, tiempo, búfer, fotogramas y saltos. Se mantiene solo en memoria, con un máximo de dieciséis entradas, y el panel de diagnóstico por loopback muestra las recibidas en los últimos dos minutos. No contiene enlaces originales, no se envía a Internet y no inicia conexiones cuando no hay reproducción compartida.
+
+El tamaño de imágenes se adapta siguiendo el [formato de URLs de TMDB](https://github.com/TmdbAPI/TMDB/blob/master/docs/documentation/image_basics.mdx). Otros proveedores mantienen las URLs del archivo y su tamaño depende de ellos.
+
+## Comprobación del 30 de octubre de 2026
+
+La primera lectura encontró una emisión activa, un espectador y FFmpeg en ejecución. Abrir el panel de TV en un navegador nuevo no añadió peticiones externas durante 14 segundos. En Películas se midieron 2.515.366 bytes de imágenes al abrir y cero bytes adicionales en los siguientes siete segundos. Tras reducir las imágenes y limitar su carga se midieron 1.046.311 bytes y de nuevo cero bytes adicionales en el segundo intervalo; después se amplió la reducción a los formatos de recorte de TMDB.
+
+Estas medidas corresponden a las imágenes del navegador, no a todo el tráfico del ordenador ni al de FFmpeg. Son una carga inicial, no una tasa sostenida. No se observaron solicitudes externas del panel de otro tipo.
+
+Después de que el usuario detuviera la aplicación se confirmó que el servidor había terminado, no quedaba ningún proceso multimedia del proyecto y no había errores registrados. OneDrive seguía ejecutándose. Esto permite descartar una recepción de vídeo de Localcast en ese momento, pero no atribuir automáticamente a OneDrive todo el tráfico del ordenador.
+
+Las pruebas del navegador comprueban el catálogo realmente inactivo, la ausencia de acciones de reproducción al navegar, la carga de miniaturas cercanas, la ocultación y reaparición de controles, el volumen y el botón de directo. Las pruebas con FFmpeg comprueban que los archivos HLS son temporales y que las URLs públicas conservan su formato y tipo de contenido.

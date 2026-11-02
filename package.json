@@ -1,0 +1,43 @@
+{
+  "name": "localcast-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Emisión compartida de vídeo exclusivamente en red local",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && vite build --config apps/web/vite.config.ts",
+    "build:viewer": "node scripts/build-viewer.mjs",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json",
+    "start": "node --disable-warning=ExperimentalWarning dist/apps/server/src/index.js",
+    "dev": "tsx apps/server/src/index.ts",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "playwright test",
+    "test:firewall": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/firewall.test.ps1",
+    "format": "prettier --write apps packages scripts tests package.json tsconfig.json playwright.config.ts README.md PLAN_IMPLEMENTACION.md docs",
+    "setup:media": "node scripts/setup-media.mjs",
+    "import": "node --disable-warning=ExperimentalWarning dist/scripts/import-catalog.js",
+    "package:windows": "npm run check && npm run setup:media && npm run build && node scripts/package-windows.mjs"
+  },
+  "dependencies": {
+    "core-js": "^3.51.0",
+    "flag-icons": "^7.6.0",
+    "hls.js": "^1.6.13",
+    "lucide-react": "^0.468.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.6.2",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.0"
+  }
+}

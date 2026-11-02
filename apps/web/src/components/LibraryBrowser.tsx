@@ -1,0 +1,546 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Search,
+  ChevronRight,
+  ChevronLeft,
+  Import,
+  X,
+  LoaderCircle,
+  AlertCircle,
+  ArrowLeft,
+  Star,
+} from 'lucide-react';
+import type {
+  Category,
+  CatalogStats,
+  CatalogSort,
+  LibraryPage,
+  CatalogPage,
+  SeriesDetail,
+  SeriesCard,
+  Channel,
+} from '../../../../packages/shared/src/index.js';
+import { CATEGORY_LABELS } from '../../../../packages/shared/src/index.js';
+import { get } from '../lib/api.js';
+import { number, folderLabel } from '../lib/text.js';
+import { CatalogImage } from './CatalogImage.js';
+import { ChannelCard } from './ChannelCard.js';
+import { useCatalogLayout } from '../lib/use-catalog-layout.js';
+
+export interface LibraryLocation {
+  category: Category;
+  group: string;
+  seriesId?: string;
+  season?: number;
+}
+function seasonLabel(number: number) {
+  return number === -1 ? 'Sin temporada' : number === 0 ? 'Especiales' : `Temporada ${number}`;
+}
+function initialSort(): CatalogSort {
+  try {
+    const stored = localStorage.getItem('localcast-catalog-sort');
+    if (stored && ['name-asc', 'name-desc', 'source', 'recent', 'year'].includes(stored))
+      return stored as CatalogSort;
+  } catch {}
+  return 'name-asc';
+}
+interface Props {
+  location: LibraryLocation;
+  favorites: boolean;
+  stats: CatalogStats | null;
+  revision: number;
+  importing: boolean;
+  importError: string | null;
+  disabled: boolean;
+  localDisabled: boolean;
+  selectedId: string | null;
+  live: boolean;
+  onNavigate: (location: LibraryLocation) => void;
+  onEmit: (channel: Channel) => void;
+  onWatch: (channel: Channel) => void;
+  onFavorite: (item: Pick<Channel, 'id' | 'favorite'>) => void;
+  onSettings: () => void;
+}
+export function LibraryBrowser(props: Props) {
+  const { location, favorites, revision, onNavigate } = props;
+  const [query, setQuery] = useState(''),
+    [search, setSearch] = useState(''),
+    [sort, setSort] = useState<CatalogSort>(initialSort);
+  const { root, columns, pageSize, page, setPage } = useCatalogLayout();
+  const [data, setData] = useState<LibraryPage | null>(null),
+    [series, setSeries] = useState<SeriesDetail | null>(null),
+    [error, setError] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const global = Boolean(search.trim());
+  const seasonsView =
+    !global && !favorites && Boolean(location.seriesId) && location.season === undefined;
+  const episodesView =
+    !global && !favorites && Boolean(location.seriesId) && location.season !== undefined;
+  const rootTitle = favorites ? 'Favoritos' : CATEGORY_LABELS[location.category];
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(query);
+      setPage(1);
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [query]);
+  useEffect(() => {
+    setQuery('');
+    setSearch('');
+    setPage(1);
+  }, [location.category, location.group, location.seriesId, location.season, favorites]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('localcast-catalog-sort', sort);
+    } catch {}
+  }, [sort]);
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (
+        event.key === '/' &&
+        !(event.target instanceof HTMLInputElement) &&
+        !(event.target instanceof HTMLTextAreaElement)
+      ) {
+        event.preventDefault();
+        input.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+  useEffect(() => {
+    setSeries(null);
+    if (!location.seriesId) return;
+    const abort = new AbortController();
+    get<SeriesDetail>(`/api/series/${location.seriesId}`, abort.signal)
+      .then(setSeries)
+      .catch((error) => {
+        if (error.name !== 'AbortError') setError(error.message);
+      });
+    return () => abort.abort();
+  }, [location.seriesId, revision]);
+  useEffect(() => {
+    setError('');
+    setData(null);
+    if (seasonsView || !pageSize) return;
+    const abort = new AbortController();
+    const params = new URLSearchParams({
+      q: search,
+      page: String(page),
+      limit: String(pageSize),
+      sort,
+      favorites: favorites ? '1' : '0',
+    });
+    if (!favorites) params.set('category', location.category);
+    if (location.group) params.set('group', location.group);
+    if (location.seriesId) params.set('series', location.seriesId);
+    if (location.season !== undefined) params.set('season', String(location.season));
+    const path = episodesView ? '/api/catalog' : '/api/library';
+    get<LibraryPage | CatalogPage>(`${path}?${params}`, abort.signal)
+      .then((result) => {
+        if (result.page > result.pages) {
+          setPage(result.pages);
+          return;
+        }
+        if (episodesView)
+          setData({
+            ...result,
+            items: (result as CatalogPage).items.map((item) => ({
+              ...item,
+              itemType: 'channel' as const,
+            })),
+            globalSearch: false,
+          });
+        else setData(result as LibraryPage);
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') setError(error.message);
+      });
+    return () => abort.abort();
+  }, [
+    location.category,
+    location.group,
+    location.seriesId,
+    location.season,
+    favorites,
+    search,
+    page,
+    pageSize,
+    setPage,
+    sort,
+    revision,
+    seasonsView,
+    episodesView,
+  ]);
+  const title = global
+    ? 'Resultados en todo el catálogo'
+    : location.seriesId
+      ? (series?.name ?? 'Cargando serie…')
+      : location.group
+        ? folderLabel(location.group)
+        : rootTitle;
+  const subtitle = global
+    ? 'Buscando en TV, Series y Películas, en todas sus carpetas.'
+    : episodesView
+      ? seasonLabel(location.season!)
+      : seasonsView
+        ? 'Elige una temporada para ver sus episodios.'
+        : favorites
+          ? 'Tus canales, películas y series completas guardadas.'
+          : location.category === 'series'
+            ? 'Abre una serie y elige su temporada y episodio.'
+            : location.category === 'movies'
+              ? 'Todas tus películas, organizadas por carpetas.'
+              : 'Canales en directo, organizados por país y temática.';
+  const goRoot = () => onNavigate({ category: location.category, group: '' });
+  const clearSearch = () => {
+    setQuery('');
+    setSearch('');
+    setPage(1);
+  };
+  const displayedSeasons = [...(series?.seasons ?? [])].sort((a, b) =>
+    a.number === -1
+      ? 1
+      : b.number === -1
+        ? -1
+        : (a.number - b.number) * (sort === 'name-desc' ? -1 : 1),
+  );
+  return (
+    <div className="library-browser" ref={root}>
+      <div className="page-heading library-hero">
+        <div>
+          <h1>{title}</h1>
+          <p>{subtitle}</p>
+        </div>
+        <div className="heading-actions">
+          {series && location.seriesId && !global && !favorites && (
+            <button className="secondary compact" onClick={() => props.onFavorite(series)}>
+              <Star size={16} fill={series.favorite ? 'currentColor' : 'none'} />
+              {series.favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'}
+            </button>
+          )}
+          <button
+            className="secondary compact"
+            onClick={props.onSettings}
+            title="Importar o actualizar lista"
+          >
+            <Import size={16} />
+            <span>Gestionar lista</span>
+          </button>
+        </div>
+      </div>
+      {props.importing && (
+        <div className="notice">
+          <LoaderCircle size={17} className="spin" />
+          <span>Organizando el catálogo y sus temporadas…</span>
+        </div>
+      )}
+      {props.importError && (
+        <div className="notice error">
+          <AlertCircle size={17} />
+          <span>{props.importError}</span>
+        </div>
+      )}
+      <div className="catalog-tools">
+        <label className="main-search">
+          <Search size={19} />
+          <input
+            ref={input}
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="¿Qué quieres ver hoy?"
+            aria-label="Buscar contenido"
+          />
+          <kbd>/</kbd>
+        </label>
+      </div>
+      <div className="library-toolbar">
+        <div className="library-path">
+          {global ? (
+            <>
+              <Search size={14} />
+              <span>Todo el catálogo</span>
+              <button className="text-button" onClick={clearSearch}>
+                <X size={13} />
+                Limpiar búsqueda
+              </button>
+            </>
+          ) : (
+            <>
+              {(location.group || location.seriesId) && (
+                <button onClick={goRoot}>{rootTitle}</button>
+              )}
+              {location.group && (
+                <>
+                  <ChevronRight size={12} />
+                  <button
+                    onClick={() =>
+                      onNavigate({ category: location.category, group: location.group })
+                    }
+                  >
+                    {folderLabel(location.group)}
+                  </button>
+                </>
+              )}
+              {location.seriesId && (
+                <>
+                  <ChevronRight size={12} />
+                  <button onClick={() => onNavigate({ ...location, season: undefined })}>
+                    {series?.name ?? 'Serie'}
+                  </button>
+                </>
+              )}
+              {location.season !== undefined && (
+                <>
+                  <ChevronRight size={12} />
+                  <span>{seasonLabel(location.season)}</span>
+                </>
+              )}
+            </>
+          )}
+        </div>
+        <label className="content-sort">
+          Ordenar
+          <select
+            aria-label="Ordenar contenido"
+            value={seasonsView && sort !== 'name-desc' ? 'name-asc' : sort}
+            onChange={(event) => {
+              setSort(event.target.value as CatalogSort);
+              setPage(1);
+            }}
+          >
+            <option value="name-asc">
+              {episodesView
+                ? 'Episodio: menor a mayor'
+                : seasonsView
+                  ? 'Temporada: menor a mayor'
+                  : 'Nombre: A–Z'}
+            </option>
+            <option value="name-desc">
+              {episodesView
+                ? 'Episodio: mayor a menor'
+                : seasonsView
+                  ? 'Temporada: mayor a menor'
+                  : 'Nombre: Z–A'}
+            </option>
+            {!seasonsView && (
+              <>
+                <option value="source">Orden de la lista</option>
+                <option value="recent">Últimos de la lista</option>
+                <option value="year">Año más reciente</option>
+              </>
+            )}
+          </select>
+        </label>
+      </div>
+      {error ? (
+        <div className="notice error">
+          <AlertCircle size={17} />
+          <span>{error}</span>
+        </div>
+      ) : seasonsView ? (
+        <>
+          <div className="results-heading">
+            <div>
+              <h2>Temporadas</h2>
+              <span>{number(series?.episodeCount ?? 0)} episodios</span>
+            </div>
+            <button
+              className="text-button"
+              onClick={() => onNavigate({ category: location.category, group: location.group })}
+            >
+              <ArrowLeft size={13} />
+              Volver a series
+            </button>
+          </div>
+          {!series ? (
+            <div className="empty-state">
+              <LoaderCircle className="spin" size={30} />
+              <p>Cargando temporadas…</p>
+            </div>
+          ) : (
+            <div className="season-grid">
+              {displayedSeasons.map((season) => (
+                <button
+                  key={season.number}
+                  className="season-card"
+                  onClick={() => onNavigate({ ...location, season: season.number })}
+                >
+                  <span className="season-number">
+                    {season.number < 0 ? '?' : String(season.number).padStart(2, '0')}
+                  </span>
+                  <span>
+                    <strong>{seasonLabel(season.number)}</strong>
+                    <small>{number(season.count)} episodios</small>
+                  </span>
+                  <ChevronRight size={18} />
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="results-heading">
+            <div>
+              <h2>
+                {global
+                  ? 'Resultados de búsqueda'
+                  : episodesView
+                    ? 'Episodios'
+                    : favorites
+                      ? 'Tus favoritos'
+                      : location.category === 'series'
+                        ? 'Series disponibles'
+                        : location.category === 'movies'
+                          ? 'Películas disponibles'
+                          : 'Canales disponibles'}
+              </h2>
+              <span>{number(data?.total ?? 0)} resultados</span>
+            </div>
+            {!global && location.group && !location.seriesId && (
+              <button className="text-button" onClick={goRoot}>
+                <X size={13} />
+                Quitar carpeta
+              </button>
+            )}
+          </div>
+          {!data ? (
+            <div className="empty-state">
+              <LoaderCircle className="spin" size={30} />
+              <p>Cargando biblioteca…</p>
+            </div>
+          ) : !data.items.length ? (
+            <div className="empty-state">
+              <Search size={30} />
+              <h3>Nada por aquí, de momento.</h3>
+              <p>
+                {global
+                  ? 'Prueba otro nombre. La búsqueda incluye todas las categorías y carpetas.'
+                  : favorites
+                    ? 'Marca contenidos con la estrella para guardarlos.'
+                    : props.importing
+                      ? 'Estamos leyendo y organizando tu archivo M3U.'
+                      : 'No hay contenido en esta selección.'}
+              </p>
+              {!props.stats?.total && !props.importing && !global && !favorites && (
+                <button className="primary" onClick={props.onSettings}>
+                  Importar mi lista M3U
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div
+                className="catalog-grid"
+                style={{ gridTemplateColumns: `repeat(${columns || 1}, minmax(0, 1fr))` }}
+              >
+                {data.items.map((item) =>
+                  item.itemType === 'series' ? (
+                    <SeriesCollection
+                      key={item.id}
+                      series={item}
+                      onFavorite={() => props.onFavorite(item)}
+                      onOpen={() =>
+                        onNavigate({
+                          category: 'series',
+                          group: location.category === 'series' && !global ? location.group : '',
+                          seriesId: item.id,
+                        })
+                      }
+                    />
+                  ) : (
+                    <ChannelCard
+                      key={item.id}
+                      channel={item}
+                      selected={item.id === props.selectedId}
+                      live={props.live}
+                      disabled={props.disabled}
+                      localDisabled={props.localDisabled}
+                      onWatch={() => props.onWatch(item)}
+                      onEmit={() => props.onEmit(item)}
+                      onFavorite={() => props.onFavorite(item)}
+                    />
+                  ),
+                )}
+              </div>
+              <div className="pagination">
+                <span>
+                  Página {data.page} de {number(data.pages)}
+                </span>
+                <div>
+                  <button
+                    className="secondary compact"
+                    disabled={page <= 1}
+                    onClick={() => setPage((value) => value - 1)}
+                  >
+                    <ChevronLeft size={15} />
+                    Anterior
+                  </button>
+                  <button
+                    className="secondary compact"
+                    disabled={page >= data.pages}
+                    onClick={() => {
+                      setPage((value) => value + 1);
+                      document
+                        .querySelector('.library-pane')
+                        ?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                  >
+                    Siguiente
+                    <ChevronRight size={15} />
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+function SeriesCollection({
+  series,
+  onOpen,
+  onFavorite,
+}: {
+  series: SeriesCard;
+  onOpen: () => void;
+  onFavorite: () => void;
+}) {
+  return (
+    <article className="channel-card collection-card">
+      <div className="card-top">
+        <CatalogImage url={series.logo} name={series.name} category="series" />
+        <span className="collection-badge">SERIE</span>
+        <button
+          className={`favorite-button ${series.favorite ? 'is-favorite' : ''}`}
+          onClick={onFavorite}
+          aria-label={`${series.favorite ? 'Quitar de' : 'Añadir a'} favoritos: ${series.name}`}
+          title={series.favorite ? 'Quitar serie de favoritos' : 'Añadir serie a favoritos'}
+        >
+          <Star size={19} strokeWidth={1.7} fill={series.favorite ? 'currentColor' : 'none'} />
+        </button>
+      </div>
+      <button
+        className="collection-open card-content"
+        onClick={onOpen}
+        aria-label={`Abrir serie ${series.name}`}
+      >
+        <h3 title={series.name}>{series.name}</h3>
+        <div className="card-group" title={series.group}>
+          {folderLabel(series.group)}
+        </div>
+        <div className="collection-counts">
+          <span>{number(series.seasonCount)} temporadas</span>
+          <span>{number(series.episodeCount)} episodios</span>
+        </div>
+        <div className="card-bottom">
+          <span>Ver temporadas</span>
+          <ChevronRight size={16} />
+        </div>
+      </button>
+    </article>
+  );
+}
