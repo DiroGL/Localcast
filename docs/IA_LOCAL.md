@@ -1,72 +1,187 @@
-# Plan de IA local integrada
+# Plan de implementación del asistente de Localcast
 
-Fecha: 3 de noviembre de 2026. Rama: `ia_integrada`. Propuesta de arquitectura; todavía no se instala ni ejecuta ningún modelo.
+Fecha: 3 de noviembre de 2026. Rama: `ia_integrada`.
+Estado: planificación aprobada en cuanto a enfoque; implementación pendiente.
+Este documento sustituye la propuesta anterior basada en distribuir llama.cpp y Qwen.
 
-## Viabilidad y alcance
+## 1. Objetivo y decisiones
 
-Es viable un asistente de preguntas básicas en español, ejecutado en el ordenador servidor y limitado a los datos disponibles. No requiere entrenar un modelo con la lista ni enviar el catálogo a un servicio externo.
+Ofrecer un chat de consultas sobre el catálogo M3U y la guía del proveedor, con tres modos:
 
-Primera versión: buscar títulos y canales, listar grupos y favoritos, contar contenidos, consultar temporadas/episodios y consultar programas archivados cuya guía esté guardada. Presentar resultados con tarjetas e identificadores locales verificables. No reproducir ni emitir automáticamente.
+1. Búsqueda básica local: siempre disponible, sin cuenta, clave ni modelo.
+2. IA de Chrome: opcional, procesamiento local mediante Prompt API cuando el navegador, idioma y equipo sean compatibles.
+3. Gemini: opcional, conectado mediante una clave que cada usuario obtiene en Google AI Studio y configura una sola vez.
 
-Ejemplos: «¿Tienes Matrix?», «¿Cuántas temporadas de esta serie hay?», «Muéstrame canales de deportes», «¿Qué programas de ayer tienes guardados de La 1?». La última pregunta depende de la guía disponible, su fecha y la retención del proveedor. Si falta información, indicarlo o pedir concretar.
+No incluir un modelo propio en el EXE, exigir inicio de sesión para usar Localcast ni alojar una clave común. OAuth queda fuera de la primera versión: entrar con Google no configura automáticamente un proyecto y su cuota de Gemini.
 
-## Base existente revisada
+El asistente no busca en la web. Gemini sí necesita conexión al servicio de IA; actualizar la guía necesita conexión al proveedor. Son operaciones distintas y deben explicarse por separado.
 
-- `docs/CONTEXTO_AGENTE.md`: contexto y restricciones operativas del proyecto.
-- `packages/catalog/src/index.ts`: SQLite, búsqueda FTS5 por nombre/grupo, biblioteca, series, temporadas, favoritos y filtro de adultos.
-- `packages/catalog/src/m3u.ts` y `metadata.ts`: importación de nombres, grupos, logos y URLs privadas; inferencia de categoría, año y numeración de episodios. Lo inferido no equivale a metadatos editoriales confirmados.
-- `apps/server/src/catchup.ts`: integración Xtream para canales con archivo y guía; sus cachés actuales son temporales en memoria. Consultar sus métodos puede provocar tráfico al proveedor.
-- `packages/shared/src/index.ts`: separación entre Channel público y PrivateChannel con URL.
-- `apps/server/src/index.ts`: administración por loopback y protección de POST mediante token local.
+## 2. Alcance de la primera versión
 
-## Arquitectura propuesta
+- Buscar películas, series y canales por nombre; consultar grupos y favoritos.
+- Contar contenidos, temporadas y episodios usando consultas reales.
+- Preguntar qué están emitiendo, dónde emiten un contenido y qué hay después, únicamente en los canales con cobertura EPG comprobada.
+- Consultar programas pasados con archivo, diferenciándolos de programas actuales y futuros.
+- Resolver ahora, hoy, ayer y esta noche con un intervalo explícito y la zona horaria del proveedor; mostrar la interpretación y pedir precisión cuando sea ambigua.
+- Mostrar tarjetas con título, canal, horario, origen y actualización de la guía, según corresponda.
+- Permitir abrir el contenido con los controles existentes. Emitir o Ver yo requieren una pulsación explícita; el modelo no ejecuta acciones de reproducción.
 
-Panel React → POST local autenticado `/api/assistant/query` → interpretación local → consulta validada al catálogo o guía guardada → respuesta con resultados locales.
+No responder con conocimiento del modelo sobre argumentos, actores o eventos si no constan en los datos locales. No garantizar que una fuente funcione por aparecer en la guía. No abrir vídeo para contestar.
 
-El modelo interpreta la pregunta en una estructura limitada (por ejemplo intención, texto, categoría, serie y fecha). El backend valida esa estructura y ejecuta funciones de lectura permitidas. No aceptar SQL generado, comandos, URLs ni llamadas arbitrarias. Reutilizar la búsqueda y añadir consultas específicas cuando haga falta; contar con SQL, sin pedir al modelo que cuente una muestra paginada.
+## 3. Experiencia de configuración
 
-La respuesta inicial se construye mediante plantillas sobre resultados reales. Una redacción libre posterior sería opcional, nunca la fuente de identificadores, cifras o disponibilidad. JSON válido limita el formato, pero no garantiza que la interpretación sea correcta.
+### Primer acceso al chat
 
-No cargar el M3U completo en el contexto: recuperar pocos resultados, paginar y pedir aclaración ante títulos ambiguos. Sin base vectorial ni embeddings en la primera versión; valorar búsqueda semántica solo si las pruebas muestran una necesidad concreta.
+Añadir un acceso Asistente en el panel de administración, sin alterar las pestañas de la biblioteca. El chat abre directamente en Búsqueda básica, con ejemplos y un botón Elegir IA. No mostrar una pantalla de registro obligatoria.
 
-## Modelo y recursos
+Opciones de configuración: Búsqueda básica, Usar IA de Chrome y Conectar Gemini. Conservar la elección; no cambiar silenciosamente de un modo local a Gemini.
 
-Candidato para el prototipo: Qwen3-1.7B cuantizado aproximadamente a 4 bits, con razonamiento extendido desactivado, ejecutado por llama.cpp. Comparar un modelo de unos 3–4B solo si la precisión en español resulta insuficiente. Es una hipótesis que necesita medición en el equipo objetivo.
+### IA de Chrome
 
-Presupuesto orientativo para 1–2B cuantizado: alrededor de 1–2 GB en disco y 2–4 GB de RAM para el proceso, según archivo, contexto y runtime. No son requisitos medidos. CPU como base; GPU opcional. Empezar con contexto corto, respuestas breves, una consulta simultánea y límite de hilos. Medir conjuntamente con FFmpeg: el vídeo tiene prioridad.
+- Detectar la API y comprobar disponibilidad con las mismas opciones e idioma que tendrá la sesión.
+- Estados: no compatible, disponible para descargar, descargando, listo y error.
+- Ofrecer Activar IA de Chrome mediante una acción del usuario; mostrar progreso si Chrome descarga el modelo.
+- Si no puede usarse, explicar el motivo conocido y permitir seguir con Búsqueda básica o configurar Gemini.
+- Crear la sesión bajo demanda; limitar contexto y destruirla al cerrar/desactivar el asistente para permitir liberar recursos.
+- No solicitar claves ni implementar un inicio de sesión con Google para este modo.
 
-Para integración distribuible, preferir un runtime privado supervisado por Localcast, ligado exclusivamente a loopback, con acceso restringido a la instancia de la aplicación. Arranque bajo demanda y cierre al salir, incluyendo terminación del servidor. Descargar/instalar el modelo como componente opcional con versión, licencia y checksum comprobados, o permitir importación desde archivo. Evitar añadir gigabytes al EXE principal. Tras instalarlo, la inferencia puede funcionar sin conexión.
+### Gemini
 
-## Política de red y datos
+1. Pulsar Conectar Gemini: explicación breve de qué texto se envía y botón Obtener mi clave.
+2. Abrir https://aistudio.google.com/apikey en el navegador. Allí el usuario entra con Google y acepta las condiciones. Google puede preparar una clave/proyecto para usuarios nuevos; cuentas existentes o gestionadas pueden necesitar pasos adicionales.
+3. Volver a Localcast, pegar la clave en un campo oculto y pulsar Comprobar y guardar.
+4. Realizar una petición mínima explícita de validación; guardar solo tras respuesta válida. Mostrar Gemini conectado.
 
-El asistente no busca en la web ni consulta APIs externas de IA. Por defecto tampoco actualiza la API del proveedor: solo usa catálogo local y una futura copia persistente de metadatos ya obtenidos. Mostrar fecha de actualización y ausencia de guía. El arranque actual de Localcast puede actualizar el M3U y Catch up puede consultar al proveedor: esa conducta general es independiente del asistente y no equivale a un modo sin red de toda la aplicación.
+Incluir ayuda corta junto al campo, enlace a cuotas y acciones Sustituir clave y Desconectar. No prometer dos clics exactos: los pasos de Google dependen de la cuenta. No leer automáticamente el portapapeles, automatizar AI Studio ni pedir permisos para administrar proyectos Cloud.
 
-Persistir, si se incorpora guía al asistente, únicamente campos necesarios y saneados, con origen, fecha y caducidad. Invalidar o separar datos por catálogo/proveedor al cambiar lista; revalidar retención al mostrar archivo disponible. No prometer datos actuales con una copia antigua. Mantener las actualizaciones en el flujo explícito existente, fuera de la interpretación del modelo.
+Explicar que gratuito significa sujeto a modelos/cuotas disponibles. Localcast no activa facturación ni puede garantizar coste cero si el usuario conecta una clave de un proyecto con facturación habilitada.
 
-No enviar al modelo URLs originales, claves, tokens, información de cuenta ni cabeceras privadas. Nombres y descripciones se tratan como datos no confiables, nunca como instrucciones. Aplicar el filtro +18 en todas las consultas, contadores y tarjetas, antes de construir la respuesta. Conversación efímera por defecto, límites de tamaño y cancelación; evitar registrar preguntas y contenido privado por rutina.
+## 4. Arquitectura y contratos
 
-## Problemas previsibles
+Flujo común: pregunta → interpretación → validación del servidor → consulta de solo lectura → respuesta y tarjetas verificadas.
 
-- Datos escasos: sin sinopsis o reparto no se pueden responder de forma fundada preguntas sobre argumentos, actores o recomendaciones por trama. La API actual no demuestra que existan esos datos para películas y series.
-- Precisión: modelos pequeños confunden nombres, fechas e intenciones; devolver resultados verificados, desambiguar y responder «no consta» cuando corresponda.
-- Rendimiento: inferencia compite con la reproducción y recodificación; medir RAM, CPU, latencia y continuidad del vídeo en el mismo equipo. No fijar promesas de segundos sin pruebas.
-- Catálogos grandes: consultas globales de guía pueden ser costosas; indexar la copia local y limitar resultados, sin descargar toda la EPG ante cada pregunta.
-- Distribución: tamaño del modelo, compatibilidad del runtime con Windows/CPU, licencias, actualizaciones y limpieza del proceso requieren trabajo adicional.
-- Disponibilidad: tener un canal o un programa en los metadatos no garantiza que la fuente de vídeo funcione. No abrir vídeos para contestar.
+Crear contratos compartidos para modo, intención, filtros, intervalo temporal, aclaración, error y respuesta. Intenciones iniciales: buscar catálogo, consultar serie, contar catálogo, listar favoritos y buscar guía. Usar una unión discriminada con campos permitidos y límites explícitos, validada en ejecución además de TypeScript.
 
-## Fases y criterios de aceptación
+Las tres estrategias generan la misma intención:
 
-1. Preparar un conjunto de preguntas reales en español con respuestas esperadas: búsqueda, temporadas, conteos, ambigüedad, datos ausentes, adultos ocultos y fechas Europe/Madrid. Usar datos sintéticos, sin fuentes reales.
-2. Implementar servicio de consultas de solo lectura y respuestas por plantillas; sin modelo todavía. Contrastar conteos con SQLite y respetar el filtrado existente.
-3. Probar modelo local y salida restringida al esquema de intenciones. Medir acierto, latencia en frío/caliente y pico de RAM; comprobar coexistencia con FFmpeg antes de decidir tamaño y límites.
-4. Añadir panel de asistente, cancelación, estados de carga/error y tarjetas verificables. Sin modelo disponible, conservar la búsqueda convencional.
-5. Incorporar guía persistente si se necesita, con caducidad e invalidación. Verificar ausencia de tráfico externo causado por preguntas, secretos ausentes del contexto y rechazo de instrucciones incrustadas en metadatos.
-6. Resolver instalación opcional, supervisión y cierre del runtime. No generar EXE ni reiniciar la aplicación habitual durante esta planificación.
+- Básica: reglas de español, normalización, sinónimos, fechas y búsqueda textual. No simular una comprensión abierta; ante una consulta desconocida, mostrar ayuda y ofrecer búsqueda por título.
+- Chrome: adapta LanguageModel en el frontend para producir la intención. El backend la trata como entrada no confiable y revalida permisos, filtros e identificadores.
+- Gemini: adapta la API en el backend; recibe la pregunta y contexto mínimo de la conversación, solicita una intención estructurada y la valida antes de consultar datos.
 
-## Referencias técnicas
+Los proveedores no reciben el catálogo completo ni la EPG completa. Mantener referencia local de resultados previos para preguntas como «¿y la segunda temporada?». Enviar solo los nombres públicos imprescindibles cuando haga falta resolver referencias. Una salida JSON válida no garantiza que la intención sea correcta.
 
-- Qwen3-1.7B y modos de ejecución: https://huggingface.co/Qwen/Qwen3-1.7B
-- Servidor llama.cpp: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
-- Restricciones de salida y JSON Schema: https://github.com/ggml-org/llama.cpp/blob/master/grammars/README.md
+Construir las respuestas con plantillas y datos locales en esta versión. SQL calcula conteos sobre todos los registros pertinentes, no sobre una página de resultados. Sin SQL, comandos, URLs, herramientas arbitrarias ni búsquedas web generadas por el modelo.
 
-Estas referencias respaldan capacidades del runtime/modelo, no el rendimiento ni la precisión dentro de Localcast.
+## 5. Catálogo y guía
+
+Reutilizar Catalog, SQLite/FTS5, favoritos y estructura de series. Aplicar hideAdult a consultas, conteos, candidatos y tarjetas, antes de devolver cualquier resultado.
+
+Separar el acceso al proveedor de la consulta del asistente. La integración actual de catchup.ts se centra en archivo y usa cachés en memoria; no basta para prometer una guía completa de emisión actual/futura.
+
+Antes de elegir endpoints nuevos, comprobar con documentación y muestras saneadas qué acciones devuelve realmente el proveedor, su cobertura y su ventana temporal. Cualquier comprobación real será solo de metadatos y sin imprimir credenciales; las pruebas automatizadas usarán proveedor simulado.
+
+Crear almacén EPG persistente con canal local, identificador de proveedor/catálogo no secreto, título, descripción limitada, inicio/fin Unix, zona horaria, marca de archivo, fecha de descarga y cobertura. Índices por canal/intervalo y texto. Migraciones versionadas y limpieza acotada de datos antiguos.
+
+Primera versión: Actualizar guía explícito, con progreso/cancelación, peticiones deduplicadas y concurrencia inicial máxima de dos. No descargar toda la guía al preguntar ni al abrir el chat. Limitar tiempos, bytes y tamaño total almacenado; decidir valores finales tras medir una muestra. Guardar fecha de actualización y errores parciales por canal; conservar la última copia válida si falla una actualización.
+
+Invalidar o separar por lista/proveedor al importar otro catálogo y descartar respuestas de trabajos anteriores. Una guía parcial no permite concluir «no lo emiten»: responder «no aparece en la guía disponible». Revalidar archivo y retención con las reglas actuales de Catch up al ofrecer reproducción.
+
+## 6. API local y protección de credenciales
+
+Rutas propuestas, todas en la administración por loopback:
+
+- GET /api/assistant/status: modo, configuración no secreta y cobertura/fecha de EPG.
+- POST /api/assistant/settings: cambiar modo y preferencias.
+- POST /api/assistant/gemini/connect: validar y guardar clave; nunca devolverla.
+- POST /api/assistant/gemini/disconnect: borrar la clave guardada.
+- POST /api/assistant/query: pregunta para modo básico/Gemini.
+- POST /api/assistant/resolve: intención procedente de Chrome para validación y consulta local.
+- POST /api/assistant/guide/refresh: actualización explícita y acotada de EPG.
+
+Reutilizar validación de origen y X-Localcast-Token en POST. Nada de estas rutas se expone al servidor de espectadores. Separar preferencias no secretas de credenciales.
+
+En Windows, cifrar la clave mediante DPAPI CurrentUser con un auxiliar local de mínimo alcance y sin UAC. Pasar secretos por entrada estándar, nunca argumentos de proceso, variables impresas o registros; guardar únicamente el blob cifrado bajo DATA, con reemplazo atómico. No usar localStorage ni settings.json para la clave. Si el perfil cambia o falla el descifrado, pedir reconectar. Comprobar empaquetado y desinstalación del blob; no incluirlo en el EXE ni Git.
+
+El backend es el único que utiliza la clave. No enviarla a Chrome, bootstrap, SSE, errores ni diagnósticos. Enviar a Gemini únicamente texto necesario, nunca enlaces privados del M3U, credenciales del proveedor o información de cuenta. Limitar y sanear la pregunta/contexto antes de enviarlos; advertir que el texto escrito por el usuario sí saldrá del equipo en este modo.
+
+## 7. Límites y errores
+
+Valores iniciales ajustables durante validación: pregunta de 2.000 caracteres, seis turnos cortos como máximo, diez tarjetas por página, una inferencia simultánea por sesión y timeout externo de 20 segundos. Cancelar cuando el usuario lo solicite; evitar resultados obsoletos al cambiar modo/lista o cerrar el chat.
+
+Gemini: seleccionar un modelo rápido compatible con salida estructurada y nivel gratuito en el momento de implementación. Mantener el identificador configurable, comprobar disponibilidad y no saltar automáticamente a un modelo de pago. Una clave válida no demuestra que exista cuota.
+
+Distinguir clave inválida, permisos, cuota agotada/429, red, timeout, modelo no disponible y respuesta malformada. No hacer bucles de reintentos; respetar Retry-After y ofrecer búsqueda básica. Cancelar una petición no garantiza que el proveedor no haya contabilizado el trabajo ya realizado.
+
+Tratar nombres y descripciones como texto no confiable, sin interpretar HTML ni instrucciones incrustadas. No guardar conversación por defecto. Diagnósticos limitados a tiempos, modo y códigos saneados, sin preguntas, claves ni URLs privadas.
+
+## 8. Archivos previstos
+
+- packages/shared/src/assistant.ts y exportación en index.ts: contratos.
+- packages/catalog/src/index.ts: consultas específicas de búsqueda/conteos, preservando filtros.
+- apps/server/src/assistant/: servicio, interpretación básica, adaptador Gemini y almacén de credenciales.
+- apps/server/src/guide/: adaptación del proveedor y almacén EPG; extraer código común de catchup.ts sin cambiar su comportamiento público.
+- apps/server/src/index.ts: rutas, cancelación y cierre de tareas.
+- apps/web/src/components/AssistantPanel.tsx y AssistantSettings.tsx: chat y asistente de conexión.
+- apps/web/src/lib/assistant-chrome.ts y api.ts: adaptación del navegador y peticiones locales.
+- apps/web/src/App.tsx y estilos: acceso, accesibilidad y diseño adaptable.
+- windows/: auxiliar de protección de credenciales y su inclusión en scripts de empaquetado.
+- tests/: consultas, guía, credenciales, proveedores y flujos de navegador.
+
+Son ubicaciones propuestas: ajustar al código al implementar, sin concentrar toda la lógica nueva en index.ts.
+
+## 9. Fases y puertas de validación
+
+### Fase 1 — Contratos y búsqueda básica
+
+Crear servicio de solo lectura y corpus de al menos 40 consultas en español: títulos, conteos, series, fechas, ambigüedad, errores y datos ausentes. Añadir chat funcional en modo básico. La búsqueda convencional y reproducción deben seguir funcionando.
+
+Salida: corpus con resultados esperados, contratos y chat sin dependencias externas. Todas las cifras e identificadores deben corresponder a consultas reales.
+
+### Fase 2 — Guía consultable
+
+Comprobar cobertura del proveedor, separar datos actuales/futuros de archivo y añadir almacenamiento persistente, actualización manual e índices. Incluir fecha/cobertura en las respuestas.
+
+Salida: preguntas de emisión actual y próxima sobre EPG sintética; límites exactos de inicio/fin, cambio horario Europe/Madrid, cobertura parcial, datos antiguos, cambio de lista y actualización fallida conservando datos.
+
+### Fase 3 — IA de Chrome
+
+Realizar primero una prueba real mínima en Chrome compatible con español. Adaptar disponibilidad, descarga, intención estructurada, cancelación y cierre de sesiones. No hacer depender las pruebas de Edge de una API exclusiva de Chrome.
+
+Salida: flujo automatizado con adaptador simulado y comprobación manual documentada en Chrome real. Medir acierto sobre el corpus, latencia en frío/caliente y recursos mientras FFmpeg reproduce una fuente sintética. Si el soporte no es suficiente, conservar el modo deshabilitado con explicación.
+
+### Fase 4 — Conexión Gemini
+
+Añadir DPAPI y asistente Obtener clave → Pegar → Comprobar y guardar. Integrar interpretación estructurada, límites, cambio de clave y desconexión. No exigir cuenta propia de Localcast.
+
+Salida: API simulada para claves inválidas, errores 429/5xx, red, timeout y JSON incorrecto; comprobar cifrado persistente, ausencia de secretos y que solo este modo envía preguntas al servicio externo. Una comprobación real requiere una clave facilitada/configurada por el usuario, nunca incluida en pruebas.
+
+### Fase 5 — Integración y entrega
+
+Pulir ayuda, estados vacíos, teclado/foco, móvil de 320 px y compatibilidad de navegación. Actualizar README, documentación de datos/red y CONTEXTO_AGENTE con el estado realmente implementado.
+
+Ejecutar npm run check, pruebas selectivas de cada módulo y pruebas de navegador aisladas; ampliar la regresión cuando cambien contratos existentes. Validar construcción con npm run build. Revisar diffs y que el empaquetado no incorpore credenciales ni datos personales.
+
+No generar EXE ni reiniciar la aplicación del usuario sin una petición posterior. Usar proveedores/vídeos sintéticos en pruebas y no modificar el firewall real.
+
+## 10. Criterios globales de entrega
+
+- Sin configuración, el usuario puede consultar el catálogo mediante búsqueda básica.
+- Fallar Chrome o Gemini no impide buscar, reproducir ni emitir.
+- Ninguna inferencia abre vídeo, inicia emisión o cambia ajustes.
+- Ningún resultado elude el filtro de adultos ni la lista activa.
+- Conteos, horarios e identificadores proceden del servidor, nunca de una afirmación del modelo.
+- Se distingue ausencia de coincidencias de falta de cobertura/datos.
+- Gemini solo recibe preguntas tras elección expresa de ese modo; no hay cambio automático a nube.
+- La clave persiste cifrada y no es recuperable desde las respuestas de la API local.
+- Las mediciones informan equipo, navegador, modelo y condiciones; no se prometen segundos ni consumo sin evidencia.
+
+## Referencias para la implementación
+
+- Chrome Prompt API: https://developer.chrome.com/docs/ai/prompt-api
+- Chrome: requisitos, idiomas y disponibilidad: https://developer.chrome.com/docs/ai/get-started
+- Gemini: claves y proyectos: https://ai.google.dev/gemini-api/docs/api-key
+- Gemini: cuotas: https://ai.google.dev/gemini-api/docs/rate-limits
+- Gemini: precios/modelos: https://ai.google.dev/gemini-api/docs/pricing
+- Gemini: OAuth, reservado para una fase posterior: https://ai.google.dev/gemini-api/docs/oauth
+
+Verificar estas capacidades al implementar: versiones de navegador, modelos, cuotas y condiciones pueden cambiar.
