@@ -111,6 +111,10 @@ export class ProviderData {
   guideProgress = { running: false, total: 0, processed: 0, failed: 0 };
   private queryBudget = { bytes: 0, calls: 0 };
   private refreshBudget = new AsyncLocalStorage<{ bytes: number; calls: number }>();
+  private metadataLoads = new Map<string, Promise<any>>();
+  withBudget<T>(task: () => Promise<T>) {
+    return this.refreshBudget.run({ bytes: 0, calls: 0 }, task);
+  }
   beginBudget() {
     const budget = this.refreshBudget.getStore();
     if (budget) {
@@ -548,12 +552,13 @@ export class ProviderData {
       this.db.prepare('SELECT value FROM state WHERE key=?').get(`meta:${cacheId}`)?.value || 0,
     );
     if (cachedAt < this.clock() - 86400000) {
-      const data = await this.api(
-        p,
-        kind === 'series' ? 'get_series' : 'get_vod_streams',
-        {},
-        signal,
-      );
+      let loading = this.metadataLoads.get(cacheId);
+      if (!loading) {
+        loading = this.api(p, kind === 'series' ? 'get_series' : 'get_vod_streams', {}, signal);
+        this.metadataLoads.set(cacheId, loading);
+        void loading.finally(() => this.metadataLoads.delete(cacheId)).catch(() => {});
+      }
+      const data = await loading;
       if (!Array.isArray(data) || data.length > 100000)
         throw new Error('El proveedor no devolvió un catálogo de metadatos válido.');
       signal.throwIfAborted();

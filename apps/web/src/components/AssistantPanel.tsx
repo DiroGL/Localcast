@@ -255,14 +255,14 @@ export function AssistantPanel({
       if (reply.cards.length || reply.total === 0) onResults(reply, q);
       setTurns((old) => [...old, { question: q, reply, page }]);
       setText('');
-      const current = await get<AssistantStatus>('/api/assistant/status', signal).catch(
-        () => fresh,
-      );
-      if (!signal.aborted) {
-        setStatus(current);
-        setModel(current.model);
-        if (current.model !== fresh.model) setNotice(`Modelo alternativo: ${current.model}`);
-      }
+      const completed = sequence.current;
+      void get<AssistantStatus>('/api/assistant/status', signal).then(current => {
+        if (!signal.aborted && completed === sequence.current) {
+          setStatus(current);
+          setModel(current.model);
+          if (current.model !== fresh.model) setNotice(`Modelo alternativo: ${current.model}`);
+        }
+      }).catch(() => {});
     }, 60000);
   const connect = () =>
     void perform(async (signal) => {
@@ -609,35 +609,11 @@ export function AssistantPanel({
                   )}
                 </>
               )}
-              {isCloudProvider(status?.mode) && status.mode !== 'gemini' && (
-                <label className="assistant-auto">
-                  <input
-                    type="checkbox"
-                    disabled={
-                      working ||
-                      !status.connections?.find((c) => c.provider === 'gemini')?.connected
-                    }
-                    checked={status.webProvider === 'gemini'}
-                    onChange={(e) => {
-                      const enabled = e.target.checked;
-                      void perform(async (signal) =>
-                        setStatus(
-                          await api<AssistantStatus>(
-                            'settings',
-                            { mode: status.mode, webProvider: enabled ? 'gemini' : 'none' },
-                            signal,
-                          ),
-                        ),
-                      );
-                    }}
-                  />
-                  Usar Gemini para búsqueda web
-                </label>
-              )}
               <small>
                 Las preguntas se envían al proveedor seleccionado. La guía y el catálogo se
-                consultan localmente. Las búsquedas web requieren Gemini conectado y acceso a Google
-                Search.
+                consultan localmente. Las consultas web usan la conexión seleccionada o una conexión
+                disponible de Gemini/Groq automáticamente. La búsqueda web puede tener cuotas o
+                cargos propios.
               </small>
               <small>
                 La clave se guarda cifrada para tu usuario de Windows. No se comparte con

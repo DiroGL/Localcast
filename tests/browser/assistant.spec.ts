@@ -545,3 +545,32 @@ test('provider selector saves separate connections, labels paid APIs and keeps b
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(assistant.getByLabel('Proveedor del chat')).toBeVisible();
 });
+
+test('movie cards display provider ratings automatically without an assistant question or IMDb request', async ({
+  page,
+}) => {
+  const queries: string[] = [];
+  let batches = 0;
+  page.on('request', (r) => {
+    if (/assistant\/(query|resolve)/.test(r.url())) queries.push(r.url());
+  });
+  await page.route('**/api/assistant/ratings', async (route) => {
+    batches++;
+    const { ids } = route.request().postDataJSON();
+    await route.fulfill({
+      json: { ratings: Object.fromEntries(ids.map((id: string) => [id, '4.35/5 · Proveedor'])) },
+    });
+  });
+  await page.goto(base);
+  const search = page.getByRole('searchbox', { name: 'Buscar contenido' });
+  await search.fill('Matrix');
+  const card = page.locator('.library-pane .channel-card').filter({ hasText: 'Matrix (1999)' });
+  await expect(card.locator('.provider-rating')).toHaveText('★ 4.35/5 · Proveedor');
+  expect(batches).toBeGreaterThan(0);
+  expect(queries).toEqual([]);
+  await search.fill('');
+  await page.getByRole('button', { name: /^Series\s/ }).click();
+  await expect(page.locator('.collection-card .provider-rating').first()).toContainText(
+    'Proveedor',
+  );
+});

@@ -280,7 +280,7 @@ test('ratings require explicit requests, cache provider data and treat zero as m
     assert.equal(providerRating({ rating_5based: '99' }), null);
     assert.match(providerRating({ rating: 8 })!, /escala no indicada/);
     const before = f.requests.length;
-    assert.match((await f.run('Nota IMDb de Matrix')).text, /elige y conecta Gemini/);
+    assert.match((await f.run('Nota IMDb de Matrix')).text, /clave.*Configurar asistente/);
     assert.equal(f.requests.length, before);
   } finally {
     await f.close();
@@ -693,6 +693,76 @@ test('saved newest model migrates to stable Flash-Lite without contacting Google
     await writeFile(preferences, JSON.stringify({ mode: 'gemini', model: 'gemini-custom' }));
     await f.service.initialize();
     assert.equal((await f.service.status()).model, 'gemini-custom');
+  } finally {
+    await f.close();
+  }
+});
+
+test('an explicit IMDb request cannot be downgraded by a model to provider ratings', async () => {
+  const f = await fixture();
+  try {
+    const path = resolve(f.directory, 'magallanes.m3u');
+    await writeFile(
+      path,
+      '#EXTM3U\n#EXTINF:-1 group-title="Películas",Magallanes (2025)\nhttps://provider.invalid/movie/user/pass/445.mp4\n',
+    );
+    await f.catalog.import(path);
+    f.override({ action: 'rating', query: 'Magallanes', category: 'movies', when: 'now' });
+    await f.service.connect(
+      { key: 'synthetic-key-more-than-twenty-characters' },
+      new AbortController().signal,
+    );
+    const question = 'dime la valoracion de magallanes en imdb';
+    assert.equal(basicIntent(question).action, 'external');
+    assert.equal(basicIntent(question).query, 'magallanes');
+    const before = f.requests.length;
+    const result = await f.run(question);
+    assert.ok(f.geminiRequests.at(-1).tools?.[0].google_search);
+    assert.equal(f.requests.length, before);
+    assert.doesNotMatch(result.text, /Proveedor|3\/5/);
+    await f.service.settings({ mode: 'basic' });
+    const missing = await f.run(question);
+    assert.match(missing.text, /verificar|IMDb|web/);
+    assert.doesNotMatch(missing.text, /Magallanes.*Proveedor/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('provider ratings load in batches by default, use persistent metadata cache and exclude TV/adult items', async () => {
+  const f = await fixture();
+  try {
+    const all = f.catalog.library({ hideAdult: false, limit: 100 }).items;
+    const matrix = all.find((i) => i.name === 'Matrix (1999)')!;
+    const missing = all.find((i) => i.name === 'Sin nota')!;
+    const series = all.find((i) => i.itemType === 'series')!;
+    const tv = all.find((i) => i.category === 'tv')!;
+    const adult = all.find((i) => i.name === 'Matrix secreta')!;
+    const ids = [matrix.id, missing.id, series.id, tv.id, adult.id];
+    const [first, second] = await Promise.all([
+      f.service.ratings({ ids }, new AbortController().signal),
+      f.service.ratings({ ids }, new AbortController().signal),
+    ]);
+    for (const result of [first, second]) {
+      assert.equal(result.ratings[matrix.id], '4.35/5 · Proveedor');
+      assert.equal(result.ratings[series.id], '4/5 · Proveedor');
+      assert.equal(result.ratings[missing.id], null);
+      assert.equal(result.ratings[tv.id], undefined);
+      assert.equal(result.ratings[adult.id], undefined);
+      assert.doesNotMatch(
+        JSON.stringify(result),
+        /private-user|private-password|provider.invalid|IMDb/,
+      );
+    }
+    assert.equal(f.requests.filter((x) => x === 'get_vod_streams').length, 1);
+    assert.equal(f.requests.filter((x) => x === 'get_series').length, 1);
+    await f.service.ratings({ ids }, new AbortController().signal);
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.geminiRequests.length, 0);
+    await assert.rejects(
+      f.service.ratings({ ids: Array(101).fill(matrix.id) }, new AbortController().signal),
+      /no válida/,
+    );
   } finally {
     await f.close();
   }

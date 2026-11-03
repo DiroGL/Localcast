@@ -79,7 +79,7 @@ export const ASSISTANT_SYSTEM = `Eres el intérprete de Localcast. Devuelve SOLO
 Solo atiendes películas, series, canales, deportes para ver, favoritos, programación, valoraciones y ayuda sobre Localcast. La información pública no requiere que el contenido exista en el catálogo. Admite cualquier pregunta relacionada con contenido audiovisual, sus fichas, personas, plataformas, horarios y retransmisiones. Interpreta erratas habituales y apodos de equipos. «A qué hora son los partidos de Champions de mañana» y «búscame en interne dónde echan amñana el Atleti Bayern» son guide con when=tomorrow, nunca outside. Compras de objetos, jardinería y otros temas generales son outside.
 No ejecutas acciones, no inventas datos, no contestas preguntas generales. Ante temas ajenos action=outside.
 search busca títulos, count cuenta contenidos, series consulta temporadas/episodios, favorites lista favoritos,
-guide consulta programación, rating consulta nota del proveedor SOLO si se pide, external SOLO si se pide explícitamente Google, Internet o IMDb para una nota de película/serie.
+guide consulta programación, rating consulta nota del proveedor SOLO si se pide, external si se pide explícitamente Google, Internet o IMDb para una nota de película/serie. «Dime la valoración de Magallanes en IMDb» es external, query=Magallanes; nunca rating ni una nota del proveedor.
 channel_info consulta información pública de un canal cuando se solicita; web_guide consulta programación web SOLO si se pide Internet, Google, web o programación oficial. Una búsqueda de canal no es una consulta web.
 content_info consulta sinopsis, reparto, recomendaciones y dónde ver películas, series o eventos deportivos. No hace falta pedir Internet expresamente. guide consulta primero la guía local; si no hay resultados, el servidor puede consultar Internet. Buscar un título sigue siendo search, sin consulta web automática. No consultes notas salvo petición de valoración.
 Un título escrito solo es search. Distingue título de etiquetas técnicas: «La bola negra (2025) (4K)» es «La bola negra»; 4K, HD, HDR, HEVC y el año entre paréntesis no son parte del título. No inventes años. Conserva números reales de títulos, secuelas y canales (1984, 1917, Blade Runner 2049, La 1, DAZN 2).
@@ -232,7 +232,7 @@ export function basicIntent(text: string): AssistantIntent {
       ' ',
     );
   const prefix =
-    /^(?:busca(?:me|r)?|consulta(?:r)?|dame|informacion|informame|cuentame|datos|sobre|internet|web|oficial|muestrame|muestra|tienes|tengo|tenemos|hay|quiero ver|cuantos|cuantas|total|que|nota|notas|valoracion|valoraciones|puntuacion|rating|imdb|google|tiene|tienen|peliculas?|series|canal(?:es)?|temporadas?|episodios?|capitulos?|programas?|programacion|guia|de|del|en)\b\s*/;
+    /^(?:busca(?:me|r)?|consulta(?:r)?|dime|dame|informacion|informame|cuentame|datos|sobre|internet|web|oficial|muestrame|muestra|tienes|tengo|tenemos|hay|quiero ver|cuantos|cuantas|total|que|nota|notas|valoracion|valoraciones|puntuacion|rating|imdb|google|tiene|tienen|peliculas?|series|canal(?:es)?|temporadas?|episodios?|capitulos?|programas?|programacion|guia|de|del|en)\b\s*/;
   q = q.replace(/\s+/g, ' ').trim();
   for (let i = 0; i < 16 && prefix.test(q); i++) q = q.replace(prefix, '');
   q = q

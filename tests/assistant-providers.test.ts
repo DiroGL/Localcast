@@ -84,7 +84,7 @@ test('compatible adapters use fixed provider endpoints, proper authentication an
   await assert.rejects(failed.interpret('groq', key, 'test', 'Ayuda', abort.signal));
 });
 
-test('several encrypted provider keys survive switching and restart; deleting one preserves others and web bridging requires opt-in', async () => {
+test('several encrypted provider keys survive switching and restart; deleting one preserves others and web lookup uses available connections automatically', async () => {
   const dir = await mkdtemp(resolve('runtime', 'test-multi-provider-'));
   const catalog = new Catalog(resolve(dir, 'catalog.db'));
   const calls: { url: string; body: any; key: string }[] = [];
@@ -142,11 +142,11 @@ test('several encrypted provider keys survive switching and restart; deleting on
     await service.settings({ mode: 'groq' });
     await ask('Cuántas películas tengo');
     assert.equal(calls.at(-1)!.key, 'Bearer ' + key);
-    assert.match((await ask('Dónde echan tenis')).text, /Gemini/);
-    assert.equal(webCalls, 0);
+    assert.match((await ask('Dónde echan tenis')).text, /verificar/);
+    assert.equal(webCalls, 1);
     await service.settings({ mode: 'groq', webProvider: 'gemini' });
     await ask('Dónde echan tenis');
-    assert.equal(webCalls, 1);
+    assert.equal(webCalls, 2);
     assert.equal((await service.status()).mode, 'groq');
     const preferences = await readFile(resolve(dir, 'assistant.json'), 'utf8');
     assert.doesNotMatch(preferences, /synthetic-/);

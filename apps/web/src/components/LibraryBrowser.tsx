@@ -28,6 +28,7 @@ import { number, folderLabel } from '../lib/text.js';
 import { CatalogImage } from './CatalogImage.js';
 import { TvGuideBrowser } from './TvGuideBrowser.js';
 import { preloadTvGuide, checkTvGuideUpdates, useTvGuideSnapshot } from '../lib/tv-guide-cache.js';
+import { useProviderRatings } from '../lib/provider-ratings.js';
 import { ChannelCard } from './ChannelCard.js';
 import { useCatalogLayout } from '../lib/use-catalog-layout.js';
 
@@ -201,6 +202,11 @@ export function LibraryBrowser(props: Props) {
     seasonsView,
     episodesView,
   ]);
+  const providerRatings = useProviderRatings(
+    (data?.items || []).filter((item) => item.category !== 'tv').map((item) => item.id),
+    revision,
+    props.importing,
+  );
   const title = global
     ? props.assistantResults
       ? 'Resultados del asistente'
@@ -502,6 +508,7 @@ export function LibraryBrowser(props: Props) {
                     <SeriesCollection
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       series={item}
+                      providerRating={providerRatings[item.id]}
                       onFavorite={() => props.onFavorite(item)}
                       onOpen={() =>
                         onNavigate({
@@ -519,6 +526,7 @@ export function LibraryBrowser(props: Props) {
                       }
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       channel={item}
+                      providerRating={providerRatings[item.id]}
                       onGuide={
                         item.category === 'tv' && !item.catchup && guideChannels.includes(item.id)
                           ? () => setGuideSelection(item.id)
@@ -578,10 +586,12 @@ export function LibraryBrowser(props: Props) {
 }
 function SeriesCollection({
   series,
+  providerRating,
   onOpen,
   onFavorite,
 }: {
   series: SeriesCard;
+  providerRating?: string | null;
   onOpen: () => void;
   onFavorite: () => void;
 }) {
@@ -608,6 +618,12 @@ function SeriesCollection({
         <div className="card-group" title={series.group}>
           {folderLabel(series.group)}
         </div>
+        <span className="provider-rating">
+          ★{' '}
+          {providerRating === undefined
+            ? 'Valoración del proveedor…'
+            : providerRating || 'Sin valoración del proveedor'}
+        </span>
         <div className="collection-counts">
           <span>{number(series.seasonCount)} temporadas</span>
           <span>{number(series.episodeCount)} episodios</span>

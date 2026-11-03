@@ -8,6 +8,7 @@ import { timeLabel } from './PlaybackControls.js';
 export function ChannelCard({
   onGuide,
   detail,
+  providerRating,
   channel,
   selected,
   live,
@@ -19,6 +20,7 @@ export function ChannelCard({
 }: {
   onGuide?: () => void;
   detail?: string;
+  providerRating?: string | null;
   channel: Channel;
   selected: boolean;
   live: boolean;
@@ -69,6 +71,14 @@ export function ChannelCard({
       </div>
       <div className="card-content">
         <h3 title={channel.name}>{channel.name}</h3>
+        {channel.category !== 'tv' && (
+          <span className="provider-rating">
+            ★{' '}
+            {providerRating === undefined
+              ? 'Valoración del proveedor…'
+              : providerRating || 'Sin valoración del proveedor'}
+          </span>
+        )}
         <div className="card-group" title={detail || channel.group}>
           {detail || displayGroup(channel.group)}
         </div>

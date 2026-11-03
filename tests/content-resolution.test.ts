@@ -222,7 +222,7 @@ test('channel web information resolves catalogue variants and displays grounded 
   try {
     assert.match(
       (await f.run('Información sobre el canal La 1')).text,
-      /conecta y selecciona Gemini/,
+      /clave.*Configurar asistente/,
     );
     assert.equal(f.requests.length, 0);
     await f.connect();
@@ -352,8 +352,8 @@ test('guide uses cached programming first, then web only on a miss; content ques
     assert.equal(webCalls(), count);
     await f.service.settings({ mode: 'basic' });
     const basic = await f.run('Dónde echan tenis');
-    assert.match(basic.text, /Gemini/);
-    assert.equal(webCalls(), count);
+    assert.match(basic.text, /Consulta web/);
+    assert.equal(webCalls(), count + 1);
   } finally {
     await f.close();
   }

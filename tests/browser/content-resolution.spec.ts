@@ -106,7 +106,7 @@ test('a plain film title ignores year/quality decorations, shows large variants 
   await input.fill('Información sobre el canal La 1');
   await input.press('Enter');
   await expect(
-    chat.getByText(/Para consultar información o programación de canales en Internet/),
+    chat.getByText(/No hay ninguna conexión web disponible/),
   ).toBeVisible();
 });
 

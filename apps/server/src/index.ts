@@ -517,6 +517,8 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       try {
         let result: unknown;
         if (path === '/api/assistant/settings') result = await assistant.settings(input);
+        else if (path === '/api/assistant/ratings')
+          result = await assistant.ratings(input, cancellation.signal);
         else if (path === '/api/assistant/providers/connect')
           result = await assistant.connectProvider(input, cancellation.signal);
         else if (path === '/api/assistant/providers/disconnect')

@@ -521,3 +521,10 @@
   color: #e2eee6;
   font: inherit;
 }
+.provider-rating {
+  display: block;
+  margin: 8px 0;
+  color: #c6d4a2;
+  font-size: 11px;
+  line-height: 1.5;
+}

@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { Catalog, CatalogQuery } from '../../../../packages/catalog/src/index.js';
+import {
+  adultLabel,
+  type Catalog,
+  type CatalogQuery,
+} from '../../../../packages/catalog/src/index.js';
 import {
   asksExternal,
   asksRating,
@@ -289,6 +293,9 @@ export class AssistantService {
         if (exact.total) intent = { ...intent, action: 'search', query: cleanContentTitle(text) };
       }
       // Tool access is authorised by the original question, not the model's output.
+      // An explicit external score request must not be downgraded to a provider score.
+      if (asksExternal(text) && localIntent.action === 'external')
+        intent = { ...intent, action: 'external', query: intent.query || localIntent.query };
       if (intent.action === 'external' && !asksExternal(text))
         intent = { ...intent, action: 'outside' };
       if (intent.action === 'rating' && !asksRating(text))
@@ -356,7 +363,7 @@ export class AssistantService {
       };
     if (intent.action === 'guide') {
       const guide = this.provider.guide(intent, this.hideAdult(), page);
-      if (!guide.total && intent.query && this.canSearchWeb()) {
+      if (!guide.total && intent.query) {
         const web = await this.contentWebSearch(intent.query, 'guide', intent.when, signal);
         return { ...web, text: `No aparece en la guía local. ${web.text}` };
       }
@@ -395,22 +402,12 @@ export class AssistantService {
           cards,
           total: resolved.alternatives.length,
         };
-      if (!this.canSearchWeb())
-        return {
-          text: 'Para consultar información o programación de canales en Internet, conecta y selecciona Gemini o activa su uso para búsqueda web. La búsqueda normal y la guía guardada siguen siendo locales.',
-          cards,
-        };
-      const key = await this.credentials.get();
-      if (!key) throw new Error('Conecta Gemini.');
-      const result = await this.cloud(key, signal, (model) =>
-        this.gemini.channelSearch(
-          key,
-          model,
-          cleanContentTitle(resolved.item!.name),
-          intent.action === 'web_guide' ? 'guide' : 'info',
-          intent.when,
-          signal,
-        ),
+      const result = await this.contentWebSearch(
+        cleanContentTitle(resolved.item!.name),
+        intent.action === 'web_guide' ? 'guide' : 'info',
+        intent.when,
+        signal,
+        true,
       );
       return { ...result, cards };
     }
@@ -467,6 +464,8 @@ export class AssistantService {
         total: library.total,
       };
     const cards = library.items.map((item) => ({ item }));
+    if (!library.total && intent.action === 'external')
+      return this.contentWebSearch(query, 'rating', intent.when, signal);
     if (!library.total)
       return {
         text: 'No encuentro coincidencias en tu catálogo. Prueba el título o el nombre del canal.',
@@ -544,22 +543,11 @@ export class AssistantService {
       if (item.category === 'tv')
         return { text: 'Las valoraciones se consultan para películas y series.', cards };
       if (intent.action === 'external') {
-        if (!this.canSearchWeb())
-          return {
-            text: 'Para buscar una nota en Google, elige y conecta Gemini. Chrome local no tiene búsqueda web.',
-            cards,
-          };
-        if (!/\b(google|imdb|internet|web)\b/.test(normalized(original)))
-          return { text: 'Indica qué valoración externa quieres consultar.', cards };
-        const key = await this.credentials.get();
-        if (!key) throw new Error('Conecta Gemini.');
-        const searched = await this.cloud(key, signal, (model) =>
-          this.gemini.ratingSearch(
-            key,
-            model,
-            `${cleanContentTitle(item.name)} (${item.year || 'año no indicado'}) · ${item.category === 'series' ? 'serie' : 'película'}`,
-            signal,
-          ),
+        const searched = await this.contentWebSearch(
+          `${cleanContentTitle(item.name)} (${item.year || 'año no indicado'}) · ${item.category === 'series' ? 'serie' : 'película'}`,
+          'rating',
+          intent.when,
+          signal,
         );
         return { ...searched, cards };
       }
@@ -577,9 +565,6 @@ export class AssistantService {
       total: library.total,
     };
   }
-  private canSearchWeb() {
-    return this.mode === 'gemini' || (isCloudProvider(this.mode) && this.webProvider === 'gemini');
-  }
   private async cloud<T>(
     key: string,
     signal: AbortSignal,
@@ -590,8 +575,7 @@ export class AssistantService {
       this.mode === 'gemini' ? this.model : this.models.gemini || Gemini.DEFAULT_MODEL;
     const response = await this.gemini.withFallback(key, current, signal, task);
     signal.throwIfAborted();
-    if (epoch !== this.epoch || !this.canSearchWeb())
-      throw new Error('La configuración ha cambiado. Repite la consulta.');
+    if (epoch !== this.epoch) throw new Error('La configuración ha cambiado. Repite la consulta.');
     if (response.model !== current) {
       if (this.mode === 'gemini') await this.savePreferences('gemini', response.model);
       else {
@@ -603,24 +587,105 @@ export class AssistantService {
   }
   private async contentWebSearch(
     subject: string,
-    kind: 'guide' | 'info',
+    kind: 'guide' | 'info' | 'rating',
     when: AssistantIntent['when'],
     signal: AbortSignal,
+    channelOnly = false,
   ): Promise<AssistantReply> {
-    if (!this.canSearchWeb())
-      return {
-        text: 'Para consultar Internet, conecta Gemini y selecciónalo o activa Usar Gemini para búsqueda web en los ajustes del chat.',
-        cards: [],
-      };
-    const key = await this.credentials.get();
-    if (!key) throw new Error('Conecta Gemini.');
-    try {
-      return await this.cloud(key, signal, (model) =>
-        this.gemini.channelSearch(key, model, subject, kind, when, signal, 'content'),
-      );
-    } catch (error) {
+    const candidates: CloudProvider[] = [
+      ...new Set<CloudProvider>([
+        ...(isCloudProvider(this.mode) && this.mode !== 'opencode' ? [this.mode] : []),
+        'gemini',
+        'groq',
+      ]),
+    ];
+    let last: AssistantReply | undefined;
+    for (const provider of candidates) {
+      const key = await this.stores.get(provider)!.get();
+      if (!key) continue;
       signal.throwIfAborted();
-      return { text: `No se pudo consultar Internet. ${(error as Error).message}`, cards: [] };
+      try {
+        const result =
+          provider === 'gemini'
+            ? await this.cloud(key, signal, (model) =>
+                kind === 'rating'
+                  ? this.gemini.ratingSearch(key, model, subject, signal)
+                  : this.gemini.channelSearch(
+                      key,
+                      model,
+                      subject,
+                      kind,
+                      when,
+                      signal,
+                      channelOnly ? 'channel' : 'content',
+                    ),
+              )
+            : await this.compatible.search(
+                provider as 'groq' | 'openrouter' | 'openai' | 'claude',
+                key,
+                this.models[provider] || CLOUD_PROVIDERS[provider].model,
+                subject,
+                kind,
+                when,
+                signal,
+              );
+        signal.throwIfAborted();
+        if (result.sources?.length) return result;
+        last = result;
+      } catch (error) {
+        signal.throwIfAborted();
+        last = { text: `No se pudo consultar Internet. ${(error as Error).message}`, cards: [] };
+      }
+    }
+    return (
+      last || {
+        text: 'Para buscar en Internet, guarda una clave con acceso web en Configurar asistente (por ejemplo Gemini o Groq). No hay ninguna conexión web disponible.',
+        cards: [],
+      }
+    );
+  }
+  async ratings(value: Record<string, unknown>, signal: AbortSignal) {
+    if (
+      !Array.isArray(value.ids) ||
+      value.ids.length > 100 ||
+      value.ids.some((id) => typeof id !== 'string' || id.length > 160)
+    )
+      throw new Error('Consulta de valoraciones no válida.');
+    this.sync();
+    const epoch = this.epoch;
+    const revision = this.revision();
+    const controller = new AbortController();
+    this.active.add(controller);
+    const combined = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(30000)]);
+    try {
+      return await this.provider.withBudget(async () => {
+        const ratings: Record<string, string | null> = Object.create(null);
+        for (const id of new Set(value.ids as string[])) {
+          combined.throwIfAborted();
+          const series = this.catalog.series(id, this.hideAdult());
+          const channel = series ? null : this.catalog.get(id);
+          const raw = series || channel;
+          if (
+            !raw ||
+            raw.category === 'tv' ||
+            (this.hideAdult() && adultLabel(raw.name + ' ' + raw.group))
+          )
+            continue;
+          const item = series || { ...channel!, itemType: 'channel' as const };
+          try {
+            ratings[id] =
+              (await this.provider.metadata(item, this.hideAdult(), combined))?.rating || null;
+          } catch {
+            combined.throwIfAborted();
+            ratings[id] = null;
+          }
+        }
+        if (epoch !== this.epoch || revision !== this.revision())
+          throw new Error('La biblioteca ha cambiado.');
+        return { ratings };
+      });
+    } finally {
+      this.active.delete(controller);
     }
   }
   guideProgress() {

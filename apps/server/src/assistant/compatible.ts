@@ -8,6 +8,7 @@ import {
   validCloudModel,
 } from '../../../../packages/shared/src/assistant-providers.js';
 import { limitedJson } from './gemini.js';
+import { providerWebSearch, type SearchProvider } from './web-providers.js';
 const endpoints = {
   groq: 'https://api.groq.com/openai/v1/chat/completions',
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
@@ -17,6 +18,17 @@ const endpoints = {
 };
 export class CompatibleAssistant {
   constructor(private request: typeof fetch = fetch) {}
+  search(
+    provider: SearchProvider,
+    key: string,
+    model: string,
+    subject: string,
+    kind: 'guide' | 'info' | 'rating',
+    when: AssistantIntent['when'],
+    signal: AbortSignal,
+  ) {
+    return providerWebSearch(this.request, provider, key, model, subject, kind, when, signal);
+  }
   async interpret(
     provider: Exclude<CloudProvider, 'gemini'>,
     key: string,
