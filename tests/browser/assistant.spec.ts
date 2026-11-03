@@ -249,7 +249,17 @@ test('Gemini setup presents errors, clears the key after connection and disconne
         status: 400,
         json: { error: 'La clave no tiene acceso. Comprueba la clave.' },
       });
-    else await route.fulfill({ json: { ...status, mode: 'gemini', connected: true } });
+    else
+      await route.fulfill({
+        json: {
+          ...status,
+          mode: 'gemini',
+          connected: true,
+          connections: status.connections?.map((c: any) =>
+            c.provider === 'gemini' ? { ...c, connected: true } : c,
+          ),
+        },
+      });
   });
   await page.route('**/api/assistant/gemini/disconnect', (route) =>
     route.fulfill({ json: { ...status, mode: 'basic', connected: false } }),
@@ -439,4 +449,99 @@ test('compact chat focuses the reply and full history retains more than six ques
   await expect(dialog.locator('.assistant-turn')).toHaveCount(8);
   await dialog.getByRole('button', { name: 'Cerrar historial' }).click();
   await expect(assistant.getByLabel('Pregunta al asistente')).toBeEnabled();
+});
+
+test('provider selector saves separate connections, labels paid APIs and keeps broadcast controls compact', async ({
+  page,
+}) => {
+  const original = await (await fetch(base + '/api/assistant/status')).json();
+  const providers = ['gemini', 'groq', 'openrouter', 'openai', 'claude', 'opencode'];
+  let state = {
+    ...original,
+    mode: 'basic',
+    connected: false,
+    webProvider: 'none',
+    connections: providers.map((provider) => ({
+      provider,
+      connected: false,
+      model:
+        provider === 'gemini'
+          ? 'gemini-3.5-flash-lite'
+          : provider === 'groq'
+            ? 'openai/gpt-oss-20b'
+            : provider === 'openrouter'
+              ? 'openrouter/free'
+              : provider === 'openai'
+                ? 'gpt-5-nano'
+                : provider === 'claude'
+                  ? 'claude-haiku-4-5'
+                  : '',
+    })),
+  };
+  const submitted: any[] = [];
+  await page.route('**/api/assistant/status', (route) => route.fulfill({ json: state }));
+  await page.route('**/api/assistant/providers/connect', async (route) => {
+    const body = route.request().postDataJSON();
+    submitted.push(body);
+    state = {
+      ...state,
+      mode: body.provider,
+      model: body.model,
+      connected: true,
+      connections: state.connections.map((c) =>
+        c.provider === body.provider ? { ...c, connected: true, model: body.model } : c,
+      ),
+    };
+    await route.fulfill({ json: state });
+  });
+  await page.route('**/api/assistant/settings', async (route) => {
+    const body = route.request().postDataJSON();
+    state = {
+      ...state,
+      mode: body.mode,
+      model: state.connections.find((c) => c.provider === body.mode)?.model || state.model,
+    };
+    await route.fulfill({ json: state });
+  });
+  await page.goto(base);
+  const assistant = page.getByRole('region', { name: 'Asistente de Localcast' });
+  const broadcast = page.getByRole('complementary', { name: 'Tu emisión' });
+  expect((await broadcast.boundingBox())!.height).toBeLessThan(360);
+  await expect(broadcast.getByText('Sin emisión activa', { exact: true })).toBeVisible();
+  const advanced = broadcast.locator('.broadcast-advanced');
+  expect(await advanced.getAttribute('open')).toBeNull();
+  await advanced.locator('summary').click();
+  await expect(broadcast.getByText('Espectadores conectados', { exact: true })).toBeVisible();
+  await advanced.locator('summary').click();
+  await assistant.getByRole('button', { name: 'Configurar asistente' }).click();
+  await assistant.getByLabel('Configurar proveedor').selectOption('groq');
+  await assistant.getByLabel('2. Clave de Groq').fill('synthetic-groq-key-long-enough');
+  await assistant.getByRole('button', { name: 'Comprobar y guardar conexión' }).click();
+  await expect(assistant.getByLabel('Proveedor del chat')).toHaveValue('groq');
+  await assistant.getByRole('button', { name: 'Configurar asistente' }).click();
+  await assistant.getByLabel('Configurar proveedor').selectOption('openrouter');
+  await expect(assistant.getByLabel('Modelo', { exact: true })).toHaveValue('openrouter/free');
+  await assistant.getByLabel('2. Clave de OpenRouter').fill('synthetic-openrouter-key-long-enough');
+  await assistant.getByRole('button', { name: 'Comprobar y guardar conexión' }).click();
+  await expect(assistant.getByLabel('Proveedor del chat')).toHaveValue('openrouter');
+  await assistant.getByLabel('Proveedor del chat').selectOption('groq');
+  await expect(assistant.getByLabel('Proveedor del chat')).toHaveValue('groq');
+  await assistant.getByRole('button', { name: 'Configurar asistente' }).click();
+  await expect(assistant.getByLabel('2. Clave de OpenRouter')).toHaveValue('');
+  await assistant.getByLabel('Configurar proveedor').selectOption('openai');
+  await assistant.getByLabel('2. Clave de OpenAI / GPT').fill('synthetic-gpt-key-long-enough');
+  await expect(
+    assistant.getByRole('button', { name: 'Comprobar y guardar conexión' }),
+  ).toBeDisabled();
+  await assistant.getByLabel('Acepto usar la API de pago de este proveedor').check();
+  await expect(
+    assistant.getByRole('button', { name: 'Comprobar y guardar conexión' }),
+  ).toBeEnabled();
+  expect(submitted.map((c) => c.provider)).toEqual(['groq', 'openrouter']);
+  await assistant.getByRole('button', { name: 'Configurar asistente' }).click();
+  await page.screenshot({ path: 'artifacts/providers-broadcast-compact.png' });
+  await page.setViewportSize({ width: 320, height: 850 });
+  await assistant.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(assistant.getByLabel('Proveedor del chat')).toBeVisible();
 });

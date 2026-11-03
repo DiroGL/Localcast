@@ -427,3 +427,97 @@
     font-size: 21px;
   }
 }
+/* Compact broadcast controls keep the chat within reach. */
+.cinema-shell .right-column .broadcast-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 16px 12px;
+  min-height: 0;
+}
+.right-column .broadcast-heading {
+  margin: 0;
+}
+.cinema-shell .right-column .broadcast-heading h2 {
+  font-size: 15px;
+}
+.right-column .now-playing {
+  margin: 0;
+  padding: 0;
+}
+.cinema-shell .right-column .now-playing h3 {
+  font-size: 17px;
+  line-height: 1.4;
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+}
+.right-column .now-playing p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.right-column .share-box {
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid #2d4435;
+}
+.cinema-shell .right-column .share-box strong {
+  font-size: 11px;
+}
+.right-column .share-input {
+  margin: 7px 0 0;
+  min-height: 32px;
+  padding: 7px 9px;
+  font-size: 10px;
+}
+.broadcast-quick-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #a2b8aa;
+  font-size: 10px;
+}
+.broadcast-quick-status > span,
+.broadcast-quick-status button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.broadcast-quick-status button {
+  font-size: 10px;
+}
+.broadcast-advanced {
+  border-top: 1px solid #2d4435;
+  padding-top: 10px;
+  font-size: 11px;
+}
+.broadcast-advanced summary {
+  cursor: pointer;
+  color: #a8c1b0;
+}
+.broadcast-advanced .connection-details {
+  margin: 12px 0;
+  gap: 9px;
+}
+.broadcast-advanced .firewall-card {
+  padding: 10px;
+  margin: 0;
+}
+.assistant-provider-select {
+  display: grid;
+  gap: 5px;
+  color: #a7bbae;
+  font-size: 10px;
+  margin: 0 0 12px;
+}
+.assistant-panel select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #3d5b48;
+  border-radius: 8px;
+  background: #0b1710;
+  color: #e2eee6;
+  font: inherit;
+}

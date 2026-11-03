@@ -1,7 +1,8 @@
 import type { LibraryItem, Channel } from './index.js';
 import { cleanContentTitle } from './content-title.js';
 
-export type AssistantMode = 'basic' | 'chrome' | 'gemini';
+import type { CloudProvider } from './assistant-providers.js';
+export type AssistantMode = 'basic' | 'chrome' | CloudProvider;
 export type AssistantIntent = {
   action:
     | 'search'
@@ -35,6 +36,8 @@ export type AssistantReply = {
   searchHtml?: string;
 };
 export type AssistantStatus = {
+  connections?: { provider: CloudProvider; connected: boolean; model: string }[];
+  webProvider?: 'gemini' | 'none';
   mode: AssistantMode;
   connected: boolean;
   model: string;

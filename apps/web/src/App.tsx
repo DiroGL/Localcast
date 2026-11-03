@@ -472,33 +472,8 @@ export function App() {
                   {live ? 'EN DIRECTO' : active ? 'PREPARANDO' : 'EN ESPERA'}
                 </span>
               </div>
-              <div className={`broadcast-art ${live ? 'is-live' : ''}`} aria-hidden="true">
-                <div className="orbit orbit-1" />
-                <div className="orbit orbit-2" />
-                <div className="orbit orbit-3" />
-                <div className="radio-center">
-                  <Cast size={37} strokeWidth={1.5} />
-                </div>
-                {live && (
-                  <div className="wave-bars">
-                    {Array.from({ length: 15 }, (_, i) => (
-                      <i key={i} style={{ animationDelay: `${i * 0.11}s` }} />
-                    ))}
-                  </div>
-                )}
-                <span>
-                  {live
-                    ? 'RECIBIENDO Y RETRANSMITIENDO'
-                    : active
-                      ? 'PREPARANDO TU SEÑAL'
-                      : 'LISTO PARA CONECTAR'}
-                </span>
-              </div>
               <div className="now-playing">
-                <span className="eyebrow">
-                  {active ? 'CONTENIDO SELECCIONADO' : 'EL SIGUIENTE MOMENTO EMPIEZA AQUÍ'}
-                </span>
-                <h3>{status.stream.channel?.name ?? 'Tu señal, en casa.'}</h3>
+                <h3>{status.stream.channel?.name ?? 'Sin emisión activa'}</h3>
                 <p>{status.stream.message}</p>
                 {active && (
                   <div className="variant-pills">
@@ -530,7 +505,6 @@ export function App() {
                   <Wifi size={17} />
                   <strong>Enlace para espectadores</strong>
                 </div>
-                <p>Usa el enlace de la red a la que esté conectado el espectador.</p>
                 {(status.viewerUrls ?? []).map((link) => (
                   <div className="network-link" key={link.address}>
                     <span className="network-link-label">
@@ -550,78 +524,93 @@ export function App() {
                 ))}
                 {!status.viewerUrls?.length && (
                   <div className="share-input">
-                    <span>Puerto 3001 disponible al iniciar la emisión</span>
+                    <span>El enlace aparece al emitir</span>
                   </div>
                 )}
               </div>
-              <div className="connection-details">
-                <div>
-                  <span>
-                    <Users size={15} />
-                    Espectadores conectados
-                  </span>
-                  <strong>{status.viewers}</strong>
-                </div>
-                <div>
-                  <span>
-                    <SlidersHorizontal size={15} />
-                    Calidad
-                  </span>
-                  <strong>
-                    {status.stream.variants.length > 1
-                      ? 'Adaptativa'
-                      : (status.stream.variants[0]?.name ?? 'Automática')}
-                  </strong>
-                </div>
-                <div>
-                  <span>
-                    <Headphones size={15} />
-                    Reproducción local
-                  </span>
-                  <button className="text-button" onClick={() => setLocalOpen(true)}>
-                    {!['idle', 'error'].includes(status.local.phase)
-                      ? 'Abrir reproductor'
-                      : 'Sin reproducción'}
-                  </button>
-                </div>
-                {live && status.stream.speed !== null && (
+              <div className="broadcast-quick-status">
+                <span>
+                  <Users size={14} />
+                  {status.viewers} espectadores
+                </span>
+                <button className="text-button" onClick={() => setLocalOpen(true)}>
+                  <Headphones size={14} />
+                  {!['idle', 'error'].includes(status.local.phase)
+                    ? 'Abrir reproductor'
+                    : 'Reproductor local'}
+                </button>
+              </div>
+              <details className="broadcast-advanced">
+                <summary>Conexión y detalles técnicos</summary>
+                <div className="connection-details">
                   <div>
                     <span>
-                      <Signal size={15} />
-                      Ritmo de codificación
+                      <Users size={15} />
+                      Espectadores conectados
                     </span>
-                    <strong className={status.stream.speed < 0.9 ? 'warning-text' : ''}>
-                      {status.stream.speed.toFixed(2)}×
+                    <strong>{status.viewers}</strong>
+                  </div>
+                  <div>
+                    <span>
+                      <SlidersHorizontal size={15} />
+                      Calidad
+                    </span>
+                    <strong>
+                      {status.stream.variants.length > 1
+                        ? 'Adaptativa'
+                        : (status.stream.variants[0]?.name ?? 'Automática')}
                     </strong>
                   </div>
-                )}
-              </div>
-              <div className={`firewall-card ${status.firewall.connected ? 'connected' : ''}`}>
-                {status.firewall.connected ? <ShieldCheck size={21} /> : <ShieldAlert size={21} />}
-                <div>
-                  <strong>
-                    {status.firewall.enabled
-                      ? 'Acceso LAN y VPN activo'
-                      : status.firewall.connected
-                        ? 'Auxiliar preparado'
-                        : 'Acceso de emisión cerrado'}
-                  </strong>
-                  <p>{status.firewall.message}</p>
-                  {!status.firewall.connected && (
-                    <small>Pulsa Emitir para solicitar el permiso de Windows.</small>
+                  <div>
+                    <span>
+                      <Headphones size={15} />
+                      Reproducción local
+                    </span>
+                    <button className="text-button" onClick={() => setLocalOpen(true)}>
+                      {!['idle', 'error'].includes(status.local.phase)
+                        ? 'Abrir reproductor'
+                        : 'Sin reproducción'}
+                    </button>
+                  </div>
+                  {live && status.stream.speed !== null && (
+                    <div>
+                      <span>
+                        <Signal size={15} />
+                        Ritmo de codificación
+                      </span>
+                      <strong className={status.stream.speed < 0.9 ? 'warning-text' : ''}>
+                        {status.stream.speed.toFixed(2)}×
+                      </strong>
+                    </div>
                   )}
                 </div>
-              </div>
-              {status.testMode && (
-                <div className="notice">
-                  <CircleHelp size={16} />
-                  <span>Modo de prueba: solo este equipo. Firewall sin cambios.</span>
+                <div className={`firewall-card ${status.firewall.connected ? 'connected' : ''}`}>
+                  {status.firewall.connected ? (
+                    <ShieldCheck size={21} />
+                  ) : (
+                    <ShieldAlert size={21} />
+                  )}
+                  <div>
+                    <strong>
+                      {status.firewall.enabled
+                        ? 'Acceso LAN y VPN activo'
+                        : status.firewall.connected
+                          ? 'Auxiliar preparado'
+                          : 'Acceso de emisión cerrado'}
+                    </strong>
+                    <p>{status.firewall.message}</p>
+                    {!status.firewall.connected && (
+                      <small>Pulsa Emitir para solicitar el permiso de Windows.</small>
+                    )}
+                  </div>
                 </div>
-              )}
-              <div className="broadcast-tip">
-                <span>01 — SELECCIONA Y COMPARTE</span>
-                <p>Todos ven lo que tú eliges. La calidad se adapta a cada conexión.</p>
-              </div>
+                {status.testMode && (
+                  <div className="notice">
+                    <CircleHelp size={16} />
+                    <span>Modo de prueba: solo este equipo. Firewall sin cambios.</span>
+                  </div>
+                )}
+              </details>
             </aside>
             <AssistantPanel
               onResults={(reply, query) => {

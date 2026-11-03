@@ -40,8 +40,10 @@ export class CredentialStore {
   constructor(
     private directory: string,
     private cipher = protectSecret,
+    namespace = 'gemini',
   ) {
-    this.path = resolve(directory, 'gemini.dpapi');
+    if (!/^[a-z]{3,20}$/.test(namespace)) throw new Error('Proveedor no válido.');
+    this.path = resolve(directory, namespace + '.dpapi');
   }
   async get() {
     try {

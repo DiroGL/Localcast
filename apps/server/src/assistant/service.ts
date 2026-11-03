@@ -18,6 +18,13 @@ import {
 } from '../../../../packages/shared/src/assistant.js';
 import { CredentialStore } from './credentials.js';
 import { Gemini } from './gemini.js';
+import { CompatibleAssistant } from './compatible.js';
+import {
+  CLOUD_PROVIDERS,
+  isCloudProvider,
+  validCloudModel,
+  type CloudProvider,
+} from '../../../../packages/shared/src/assistant-providers.js';
 import { ProviderData } from './provider.js';
 import {
   cleanContentTitle,
@@ -28,6 +35,9 @@ import { identifyContent, preferExactTitle } from './content-resolution.js';
 export class AssistantService {
   private mode: AssistantMode = 'basic';
   private model = Gemini.DEFAULT_MODEL;
+  private models: Partial<Record<CloudProvider, string>> = {};
+  private webProvider: 'gemini' | 'none' = 'none';
+  private stores = new Map<CloudProvider, CredentialStore>();
   private active = new Set<AbortController>();
   private busy = false;
   private guideBusy = false;
@@ -44,16 +54,28 @@ export class AssistantService {
     private gemini = new Gemini(),
     credentials?: CredentialStore,
     provider?: ProviderData,
+    private compatible = new CompatibleAssistant(),
   ) {
     this.preferences = resolve(directory, 'assistant.json');
     this.credentials = credentials || new CredentialStore(directory);
+    for (const id of Object.keys(CLOUD_PROVIDERS) as CloudProvider[])
+      this.stores.set(
+        id,
+        id === 'gemini' ? this.credentials : new CredentialStore(directory, undefined, id),
+      );
     this.provider = provider || new ProviderData(resolve(directory, 'assistant.db'), catalog);
   }
   async initialize() {
     try {
       const v = JSON.parse(await readFile(this.preferences, 'utf8'));
-      if (['basic', 'chrome', 'gemini'].includes(v.mode)) this.mode = v.mode;
-      if (/^gemini-[a-zA-Z0-9._-]{1,65}$/.test(v.model)) this.model = v.model;
+      if (['basic', 'chrome'].includes(v.mode) || isCloudProvider(v.mode)) this.mode = v.mode;
+      for (const id of Object.keys(CLOUD_PROVIDERS) as CloudProvider[])
+        if (typeof v.models?.[id] === 'string' && validCloudModel(v.models[id]))
+          this.models[id] = v.models[id];
+      if (typeof v.model === 'string' && validCloudModel(v.model)) this.model = v.model;
+      if (this.model.startsWith('gemini-') && !this.models.gemini) this.models.gemini = this.model;
+      if (isCloudProvider(this.mode)) this.models[this.mode] = this.model;
+      this.webProvider = v.webProvider === 'gemini' ? 'gemini' : 'none';
       if (this.model === 'gemini-3.8-flash')
         await this.savePreferences(this.mode, Gemini.DEFAULT_MODEL);
     } catch {}
@@ -83,29 +105,59 @@ export class AssistantService {
     return {
       mode: this.mode,
       model: this.model,
-      connected: await this.credentials.exists(),
+      connected: await (
+        isCloudProvider(this.mode) ? this.stores.get(this.mode)! : this.credentials
+      ).exists(),
+      connections: await Promise.all(
+        (Object.keys(CLOUD_PROVIDERS) as CloudProvider[]).map(async (provider) => ({
+          provider,
+          connected: await this.stores.get(provider)!.exists(),
+          model: this.models[provider] ?? CLOUD_PROVIDERS[provider].model,
+        })),
+      ),
+      webProvider: this.webProvider,
       revision: this.revision(),
       guide: this.provider.status(this.hideAdult()),
     };
   }
   private async savePreferences(mode: AssistantMode, model: string) {
-    await writeFile(this.preferences + '.tmp', JSON.stringify({ mode, model }), { mode: 0o600 });
+    const models = { ...this.models, ...(isCloudProvider(mode) ? { [mode]: model } : {}) };
+    await writeFile(
+      this.preferences + '.tmp',
+      JSON.stringify({ mode, model, models, webProvider: this.webProvider }),
+      { mode: 0o600 },
+    );
     await rename(this.preferences + '.tmp', this.preferences);
     this.mode = mode;
     this.model = model;
+    this.models = models;
   }
   async settings(value: Record<string, unknown>) {
-    if (!['basic', 'chrome', 'gemini'].includes(String(value.mode)))
+    if (!['basic', 'chrome'].includes(String(value.mode)) && !isCloudProvider(value.mode))
       throw new Error('Modo no válido.');
-    const model = value.model === undefined ? this.model : String(value.model);
-    if (!/^gemini-[a-zA-Z0-9._-]{1,65}$/.test(model))
-      throw new Error('Nombre de modelo Gemini no válido.');
+    const selected = value.mode as AssistantMode;
+    const model =
+      value.model === undefined
+        ? isCloudProvider(selected)
+          ? this.models[selected] || CLOUD_PROVIDERS[selected].model
+          : this.model
+        : String(value.model);
+    if (!validCloudModel(model)) throw new Error('Nombre de modelo Gemini no válido.');
+    if (selected === 'openrouter' && model !== 'openrouter/free' && !model.endsWith(':free'))
+      throw new Error('Selecciona openrouter/free o un modelo :free.');
     if (this.mutation) throw new Error('Espera a que termine la configuración.');
     this.mutation = true;
     try {
       const mode = value.mode as AssistantMode;
-      if (mode === 'gemini' && !(await this.credentials.exists()))
-        throw new Error('Conecta primero tu clave de Gemini.');
+      if (isCloudProvider(mode) && !(await this.stores.get(mode)!.exists()))
+        throw new Error('Conecta primero la clave de ese proveedor.');
+      if (value.webProvider !== undefined) {
+        if (!['gemini', 'none'].includes(String(value.webProvider)))
+          throw new Error('Proveedor web no válido.');
+        if (value.webProvider === 'gemini' && !(await this.credentials.exists()))
+          throw new Error('Conecta Gemini primero.');
+        this.webProvider = value.webProvider as 'gemini' | 'none';
+      }
       this.invalidate();
       await this.savePreferences(mode, model);
       return this.status();
@@ -144,8 +196,52 @@ export class AssistantService {
     this.mutation = true;
     try {
       this.invalidate();
+      this.webProvider = 'none';
       await this.savePreferences('basic', this.model);
       await this.credentials.remove();
+      return await this.status();
+    } finally {
+      this.mutation = false;
+    }
+  }
+  async connectProvider(value: Record<string, unknown>, signal: AbortSignal) {
+    if (!isCloudProvider(value.provider) || value.provider === 'gemini')
+      throw new Error('Proveedor no válido.');
+    const provider = value.provider;
+    const key = typeof value.key === 'string' ? value.key.trim() : '';
+    const model = String(value.model || CLOUD_PROVIDERS[provider].model);
+    if (!/^[\x21-\x7e]{20,512}$/.test(key) || !validCloudModel(model))
+      throw new Error('Revisa la clave y el modelo.');
+    if (provider === 'openrouter' && model !== 'openrouter/free' && !model.endsWith(':free'))
+      throw new Error('Selecciona openrouter/free o un modelo :free.');
+    if (CLOUD_PROVIDERS[provider].paid && value.allowPaid !== true)
+      throw new Error('Confirma que aceptas el consumo de la API de pago.');
+    if (this.mutation) throw new Error('Espera a que termine la configuración.');
+    this.mutation = true;
+    const controller = new AbortController();
+    this.active.add(controller);
+    const combined = AbortSignal.any([signal, controller.signal]);
+    try {
+      await this.compatible.interpret(provider, key, model, 'Ayuda de Localcast', combined);
+      combined.throwIfAborted();
+      await this.stores.get(provider)!.save(key);
+      this.invalidate();
+      await this.savePreferences(provider, model);
+      return await this.status();
+    } finally {
+      this.mutation = false;
+      this.active.delete(controller);
+    }
+  }
+  async disconnectProvider(value: Record<string, unknown>) {
+    if (!isCloudProvider(value.provider)) throw new Error('Proveedor no válido.');
+    if (this.mutation) throw new Error('Espera a que termine la configuración.');
+    this.mutation = true;
+    try {
+      this.invalidate();
+      if (value.provider === 'gemini') this.webProvider = 'none';
+      await this.stores.get(value.provider)!.remove();
+      await this.savePreferences(this.mode === value.provider ? 'basic' : this.mode, this.model);
       return await this.status();
     } finally {
       this.mutation = false;
@@ -178,6 +274,10 @@ export class AssistantService {
         intent = await this.cloud(key, combined, (model) =>
           this.gemini.interpret(key, model, text, combined),
         );
+      } else if (isCloudProvider(this.mode)) {
+        const key = await this.stores.get(this.mode)!.get();
+        if (!key) throw new Error('Conecta la clave de ese proveedor.');
+        intent = await this.compatible.interpret(this.mode, key, this.model, text, combined);
       } else intent = basicIntent(text);
       if (intent.action === 'outside' && text.trim().length <= 200) {
         const exact = this.catalog.library({
@@ -256,7 +356,7 @@ export class AssistantService {
       };
     if (intent.action === 'guide') {
       const guide = this.provider.guide(intent, this.hideAdult(), page);
-      if (!guide.total && intent.query && this.mode === 'gemini') {
+      if (!guide.total && intent.query && this.canSearchWeb()) {
         const web = await this.contentWebSearch(intent.query, 'guide', intent.when, signal);
         return { ...web, text: `No aparece en la guía local. ${web.text}` };
       }
@@ -295,9 +395,9 @@ export class AssistantService {
           cards,
           total: resolved.alternatives.length,
         };
-      if (this.mode !== 'gemini')
+      if (!this.canSearchWeb())
         return {
-          text: 'Para consultar información o programación de canales en Internet, conecta y selecciona Gemini. La búsqueda normal y la guía guardada siguen siendo locales.',
+          text: 'Para consultar información o programación de canales en Internet, conecta y selecciona Gemini o activa su uso para búsqueda web. La búsqueda normal y la guía guardada siguen siendo locales.',
           cards,
         };
       const key = await this.credentials.get();
@@ -444,7 +544,7 @@ export class AssistantService {
       if (item.category === 'tv')
         return { text: 'Las valoraciones se consultan para películas y series.', cards };
       if (intent.action === 'external') {
-        if (this.mode !== 'gemini')
+        if (!this.canSearchWeb())
           return {
             text: 'Para buscar una nota en Google, elige y conecta Gemini. Chrome local no tiene búsqueda web.',
             cards,
@@ -477,17 +577,28 @@ export class AssistantService {
       total: library.total,
     };
   }
+  private canSearchWeb() {
+    return this.mode === 'gemini' || (isCloudProvider(this.mode) && this.webProvider === 'gemini');
+  }
   private async cloud<T>(
     key: string,
     signal: AbortSignal,
     task: (model: string) => Promise<T>,
   ): Promise<T> {
     const epoch = this.epoch;
-    const response = await this.gemini.withFallback(key, this.model, signal, task);
+    const current =
+      this.mode === 'gemini' ? this.model : this.models.gemini || Gemini.DEFAULT_MODEL;
+    const response = await this.gemini.withFallback(key, current, signal, task);
     signal.throwIfAborted();
-    if (epoch !== this.epoch || this.mode !== 'gemini')
+    if (epoch !== this.epoch || !this.canSearchWeb())
       throw new Error('La configuración ha cambiado. Repite la consulta.');
-    if (response.model !== this.model) await this.savePreferences('gemini', response.model);
+    if (response.model !== current) {
+      if (this.mode === 'gemini') await this.savePreferences('gemini', response.model);
+      else {
+        this.models.gemini = response.model;
+        await this.savePreferences(this.mode, this.model);
+      }
+    }
     return response.result;
   }
   private async contentWebSearch(
@@ -496,9 +607,9 @@ export class AssistantService {
     when: AssistantIntent['when'],
     signal: AbortSignal,
   ): Promise<AssistantReply> {
-    if (this.mode !== 'gemini')
+    if (!this.canSearchWeb())
       return {
-        text: 'Para consultar Internet sobre contenido o programación, conecta y selecciona Gemini.',
+        text: 'Para consultar Internet, conecta Gemini y selecciónalo o activa Usar Gemini para búsqueda web en los ajustes del chat.',
         cards: [],
       };
     const key = await this.credentials.get();
