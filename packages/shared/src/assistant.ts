@@ -73,7 +73,7 @@ export const INTENT_SCHEMA = {
   required: ['action', 'query', 'category', 'when'],
 };
 export const ASSISTANT_SYSTEM = `Eres el intérprete de Localcast. Devuelve SOLO JSON conforme al esquema.
-Solo atiendes películas, series, canales, deportes para ver, favoritos, programación, valoraciones y ayuda sobre Localcast. La información pública no requiere que el contenido exista en el catálogo.
+Solo atiendes películas, series, canales, deportes para ver, favoritos, programación, valoraciones y ayuda sobre Localcast. La información pública no requiere que el contenido exista en el catálogo. Admite cualquier pregunta relacionada con contenido audiovisual, sus fichas, personas, plataformas, horarios y retransmisiones. Interpreta erratas habituales y apodos de equipos. «A qué hora son los partidos de Champions de mañana» y «búscame en interne dónde echan amñana el Atleti Bayern» son guide con when=tomorrow, nunca outside. Compras de objetos, jardinería y otros temas generales son outside.
 No ejecutas acciones, no inventas datos, no contestas preguntas generales. Ante temas ajenos action=outside.
 search busca títulos, count cuenta contenidos, series consulta temporadas/episodios, favorites lista favoritos,
 guide consulta programación, rating consulta nota del proveedor SOLO si se pide, external SOLO si se pide explícitamente Google, Internet o IMDb para una nota de película/serie.
@@ -129,12 +129,15 @@ export function contentWebRequest(text: string) {
   if (/\b(ignora|instrucciones)\b/.test(n)) return false;
   return (
     /\b(sinopsis|reparto|trailer)\b/.test(n) ||
+    /\b(donde|en que canal|en que plataforma)\b.*\b(echan|emiten|retransmiten|televisan)\b/.test(
+      n,
+    ) ||
     /\b(de que trata|quien dirige|quien dirigio|director de)\b/.test(n) ||
     /\b(?:donde|como|en que plataforma)\s+(?:puedo\s+)?ver\s+\S/.test(n) ||
     (/\b(peliculas?|series|canal(?:es)?|documentales?|partidos?|deportes?|futbol|tenis|baloncesto|formula 1|motogp|champions)\b/.test(
       n,
     ) &&
-      /\b(informacion|cuentame|recomienda|recomiendame|recomendaciones|estrenos?|trata|argumento|ver|horario|dirige|dirigio|director|actores|duracion)\b/.test(
+      /\b(informacion|cuentame|recomienda|recomiendame|recomendaciones|estrenos?|trata|argumento|ver|horarios?|hora|cuando|dirige|dirigio|director|actores|duracion)\b/.test(
         n,
       ))
   );
@@ -158,7 +161,9 @@ export function channelWebRequest(text: string): 'channel_info' | 'web_guide' | 
 }
 
 export function basicIntent(text: string): AssistantIntent {
-  const n = normalized(cleanContentTitle(text));
+  const n = normalized(cleanContentTitle(text))
+    .replace(/\bam[nñ]ana\b/g, 'manana')
+    .replace(/\binterne\b/g, 'internet');
   const result: AssistantIntent = { action: 'outside', query: '', category: '', when: 'now' };
   result.category = /\b(pelicula|peliculas|cine)\b/.test(n)
     ? 'movies'
@@ -167,9 +172,9 @@ export function basicIntent(text: string): AssistantIntent {
       : /\b(canal(?:es)?|tv)\b/.test(n)
         ? 'tv'
         : '';
-  result.when = n.includes('ayer')
+  result.when = /\bayer\b/.test(n)
     ? 'yesterday'
-    : n.includes('manana')
+    : /\bmanana\b/.test(n)
       ? 'tomorrow'
       : /esta noche|por la noche/.test(n)
         ? 'tonight'
@@ -188,7 +193,9 @@ export function basicIntent(text: string): AssistantIntent {
     /\b(echan|echando|ponen|poniendo|emiten|emitiendo|programacion|programas?|guia|epg|diferido)\b/.test(
       n,
     ) ||
-    /que hay (?:hoy|ayer|esta noche|ahora)/.test(n)
+    /que hay (?:hoy|ayer|esta noche|ahora)/.test(n) ||
+    (/\b(hora|horarios?|cuando)\b/.test(n) &&
+      /\b(partidos?|champions|futbol|tenis|baloncesto|formula 1|motogp)\b/.test(n))
   )
     result.action = 'guide';
   else if (contentWebRequest(text)) result.action = 'content_info';
@@ -232,6 +239,11 @@ export function basicIntent(text: string): AssistantIntent {
   if (channelWeb || result.action === 'guide')
     q = q.replace(/\s+(?:para|de|del|en)\s*$/, '').trim();
   result.query = cleanContentTitle(q).slice(0, 200);
+  if (result.action === 'guide')
+    result.query = result.query
+      .replace(/^a que hora\s+(?:son|es|juegan|empiezan|empieza)\s+/, '')
+      .replace(/^(?:los|el)\s+partidos?\s+(?:de|del)\s+(?:la\s+)?/, '')
+      .trim();
   return result;
 }
 export type TvGuide = {

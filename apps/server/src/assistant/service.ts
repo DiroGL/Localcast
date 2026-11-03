@@ -168,7 +168,9 @@ export class AssistantService {
       epoch = this.epoch;
     try {
       let intent: AssistantIntent;
-      if (channelWebRequest(text) && !asksRating(text)) intent = basicIntent(text);
+      const localIntent = basicIntent(text);
+      if (localIntent.action === 'guide' || (channelWebRequest(text) && !asksRating(text)))
+        intent = localIntent;
       else if (this.mode === 'chrome') intent = validateIntent(value.intent);
       else if (this.mode === 'gemini') {
         const key = await this.credentials.get();
@@ -189,8 +191,8 @@ export class AssistantService {
         intent = { ...intent, action: 'outside' };
       if (intent.action === 'rating' && !asksRating(text))
         intent = { ...intent, action: 'outside' };
-      if (intent.action === 'content_info' && !contentWebRequest(text))
-        intent = { ...intent, action: 'outside' };
+      // The interpreter classifies semantic media questions. Do not override it with
+      // a vocabulary allowlist: valid titles, teams and phrasings are open-ended.
       if (
         intent.action === 'guide' &&
         basicIntent(text).action !== 'guide' &&

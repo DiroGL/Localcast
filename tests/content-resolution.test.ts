@@ -358,3 +358,36 @@ test('guide uses cached programming first, then web only on a miss; content ques
     await f.close();
   }
 });
+
+test('real Champions schedule questions and typos use web fallback while unrelated shopping is rejected', async () => {
+  const f = await fixture();
+  try {
+    await f.connect();
+    for (const q of [
+      'a que hora son los partidos de champions de mañana',
+      'buscame en interne donde echan amñana el atleti bayern',
+    ]) {
+      const intent = basicIntent(q);
+      assert.equal(intent.action, 'guide');
+      assert.equal(intent.when, 'tomorrow');
+      const before = f.requests.filter((r) => r.body.tools).length;
+      const reply = await f.run(q);
+      assert.match(reply.text, /Consulta web/);
+      assert.equal(f.requests.filter((r) => r.body.tools).length, before + 1);
+      const input = JSON.parse(f.requests.at(-1)!.body.contents[0].parts[0].text);
+      assert.equal(input.period, 'tomorrow');
+      assert.match(input.channel, /champions|atleti bayern/);
+    }
+    const before = f.requests.filter((r) => r.body.tools).length;
+    for (const q of [
+      'dónde comprar macetas baratas',
+      'receta de tortilla',
+      'qué tiempo hace en Madrid',
+    ]) {
+      assert.match((await f.run(q)).text, /Solo puedo ayudarte/);
+    }
+    assert.equal(f.requests.filter((r) => r.body.tools).length, before);
+  } finally {
+    await f.close();
+  }
+});
