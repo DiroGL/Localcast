@@ -6,6 +6,51 @@ import {
   type AssistantIntent,
 } from '../../../../packages/shared/src/assistant.js';
 
+function transportFailure(error: unknown, phase: string): Error {
+  const e = error as { name?: string; cause?: { code?: string } };
+  if (e?.name === 'TimeoutError')
+    return Object.assign(
+      new Error(`${phase} no respondió en 20 segundos. Reintenta o utiliza otro modelo.`),
+      { code: 'GEMINI_TIMEOUT' },
+    );
+  const code = e?.cause?.code;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN')
+    return Object.assign(
+      new Error(
+        'No se pudo resolver la dirección de Google. Comprueba el DNS y la conexión a Internet.',
+      ),
+      { code: 'GEMINI_NETWORK' },
+    );
+  if (
+    [
+      'CERT_HAS_EXPIRED',
+      'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      'SELF_SIGNED_CERT_IN_CHAIN',
+      'DEPTH_ZERO_SELF_SIGNED_CERT',
+    ].includes(code || '')
+  )
+    return Object.assign(
+      new Error(
+        'No se pudo verificar el certificado HTTPS de Google. Revisa la fecha del equipo y la configuración del antivirus o proxy.',
+      ),
+      { code: 'GEMINI_NETWORK' },
+    );
+  return Object.assign(
+    new Error(
+      'No se pudo establecer la conexión HTTPS con Google. Comprueba Internet, VPN, proxy o firewall.',
+    ),
+    { code: 'GEMINI_NETWORK' },
+  );
+}
+
+function thinking(model: string) {
+  if (model.startsWith('gemini-3.8-flash')) return { thinkingConfig: { thinkingLevel: 'LOW' } };
+  if (model.startsWith('gemini-3.5-flash-lite'))
+    return { thinkingConfig: { thinkingLevel: 'MINIMAL' } };
+  if (model.startsWith('gemini-2.5-flash')) return { thinkingConfig: { thinkingBudget: 0 } };
+  return {};
+}
+
 export async function limitedJson(
   response: Response,
   max = 2 * 1024 * 1024,
@@ -49,6 +94,7 @@ export class Gemini {
   private calls: number[] = [];
   constructor(private request: typeof fetch = fetch) {}
   async selectFreeModel(key: string, signal: AbortSignal) {
+    signal.throwIfAborted();
     const available = new Set<string>();
     let pageToken = '';
     for (let page = 0; page < 5; page++) {
@@ -65,8 +111,12 @@ export class Gemini {
           }),
         );
       } catch (error) {
-        if (error instanceof TypeError)
-          throw new Error('No se pudo consultar el listado de modelos de Gemini.');
+        signal.throwIfAborted();
+        if ((error as Error).name === 'TimeoutError')
+          throw new Error(
+            'Google no devolvió el listado de modelos en 15 segundos. Comprueba la conexión y reintenta.',
+          );
+        if (error instanceof TypeError) throw transportFailure(error, 'El listado de modelos');
         throw error;
       }
       if (!Array.isArray(data?.models))
@@ -86,7 +136,12 @@ export class Gemini {
       } catch (error) {
         signal.throwIfAborted();
         last = error;
-        if (![400, 403, 404, 429].includes(Number((error as { status?: number }).status)))
+        if (
+          (error as { code?: string }).code !== 'GEMINI_TIMEOUT' &&
+          ![400, 403, 404, 429, 500, 502, 503, 504].includes(
+            Number((error as { status?: number }).status),
+          )
+        )
           throw error;
       }
     }
@@ -104,6 +159,11 @@ export class Gemini {
         'Límite local: 20 llamadas a Gemini en cinco minutos. Espera o usa Búsqueda básica.',
       );
     this.calls.push(Date.now());
+    const content = payload as { generationConfig?: Record<string, unknown> };
+    const tunedPayload = {
+      ...content,
+      generationConfig: { ...content.generationConfig, ...thinking(model) },
+    };
     try {
       return await limitedJson(
         await this.request(
@@ -111,7 +171,7 @@ export class Gemini {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(tunedPayload),
             signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
             redirect: 'error',
           },
@@ -120,7 +180,7 @@ export class Gemini {
     } catch (e) {
       if (signal.aborted) throw new Error('Consulta cancelada.');
       if (e instanceof TypeError || (e as Error).name === 'TimeoutError')
-        throw new Error('No se pudo conectar con Gemini a tiempo. Usa Búsqueda básica.');
+        throw transportFailure(e, `Gemini (${model})`);
       throw e;
     }
   }
@@ -140,7 +200,6 @@ export class Gemini {
           responseMimeType: 'application/json',
           responseJsonSchema: INTENT_SCHEMA,
           maxOutputTokens: 1024,
-          ...(model.startsWith('gemini-2.5-') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
         },
       },
       signal,

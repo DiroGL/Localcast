@@ -504,3 +504,59 @@ test('automatic Gemini selection prefers the strongest verified free text model 
     /No se encontró/,
   );
 });
+
+test('connection selection skips a timed-out model, keeps reasoning low and does not mislabel DNS or cancellation', async () => {
+  const bodies: any[] = [];
+  const gemini = new Gemini(async (url, init) => {
+    if (!init?.method)
+      return Response.json({
+        models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'].map((id) => ({
+          name: 'models/' + id,
+          supportedGenerationMethods: ['generateContent'],
+        })),
+      });
+    const body = JSON.parse(String(init.body));
+    bodies.push(body);
+    if (String(url).includes('3.8-flash')) {
+      const error = new Error('simulated slow model');
+      error.name = 'TimeoutError';
+      throw error;
+    }
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(basicIntent('Ayuda')) }] } }],
+    });
+  });
+  assert.equal(
+    await gemini.selectFreeModel('key', new AbortController().signal),
+    'gemini-3.5-flash-lite',
+  );
+  assert.equal(bodies[0].generationConfig.thinkingConfig.thinkingLevel.toLowerCase(), 'low');
+  assert.equal(bodies[1].generationConfig.thinkingConfig.thinkingLevel.toLowerCase(), 'minimal');
+  const dns = new Gemini(async () => {
+    throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
+  });
+  await assert.rejects(
+    dns.interpret('key', 'gemini-3.8-flash', 'Ayuda', new AbortController().signal),
+    /DNS/,
+  );
+  const cancel = new AbortController();
+  cancel.abort();
+  await assert.rejects(gemini.selectFreeModel('key', cancel.signal));
+  const unavailable = new Gemini(async (url, init) => {
+    if (!init?.method)
+      return Response.json({
+        models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'].map((id) => ({
+          name: 'models/' + id,
+          supportedGenerationMethods: ['generateContent'],
+        })),
+      });
+    if (String(url).includes('3.8-flash')) return new Response('', { status: 503 });
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(basicIntent('Ayuda')) }] } }],
+    });
+  });
+  assert.equal(
+    await unavailable.selectFreeModel('key', new AbortController().signal),
+    'gemini-3.5-flash-lite',
+  );
+});

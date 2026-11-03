@@ -76,3 +76,5 @@ La búsqueda tiene cuotas y posibles costes propios. Una pregunta puede causar m
 Los datos del asistente están bajo `data/`: `assistant.json` (preferencias), `assistant.db` y sus temporales SQLite (metadatos/guía), y `gemini.dpapi` (clave cifrada). Respetan `LOCALCAST_STORAGE_DIR` y no entran en Git ni en el EXE. Si conservas los datos al desinstalar, también se conservan estos archivos; desconecta Gemini antes si quieres eliminar su clave.
 
 Referencia técnica y pruebas de aceptación: [plan de implementación](IA_LOCAL.md).
+
+Si un modelo no responde durante la comprobación en 20 segundos, se prueba el siguiente candidato gratuito; también se toleran fallos temporales del servicio. Los errores de DNS, HTTPS y certificado se distinguen de una respuesta lenta del modelo. La validación e interpretación usan razonamiento bajo en Gemini 3.8 Flash, mínimo en 3.5 Flash-Lite y desactivado en 2.5 Flash/Flash-Lite; no se necesita razonamiento profundo para estas intenciones. Una cancelación no inicia otras pruebas ni guarda una clave nueva.
