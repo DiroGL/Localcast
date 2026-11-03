@@ -697,7 +697,13 @@ export class AssistantService {
     signal: AbortSignal,
     options: { onlyStale?: boolean; channelId?: string } = {},
   ) {
-    if (this.guideBusy) throw new Error('La guía ya se está actualizando.');
+    // A background hourly refresh must not prevent a user from requesting a
+    // manual refresh. Queue the request until the current refresh completes.
+    while (this.guideBusy) {
+      signal.throwIfAborted();
+      if (this.stopped) throw new Error('El asistente no está disponible.');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
     if (this.mutation || this.stopped) throw new Error('El asistente no está disponible.');
     if (revision !== this.revision()) throw new Error('La biblioteca ha cambiado.');
     if (typeof query !== 'string' || query.length > 100)

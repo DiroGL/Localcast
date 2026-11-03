@@ -170,7 +170,7 @@ export function TvGuideBrowser({ channel, onClose }: { channel: string; onClose:
         </select>
         <button
           className="secondary compact"
-          disabled={busy || progress.running || !data}
+          disabled={busy}
           onClick={refresh}
         >
           <RefreshCw size={15} className={busy ? 'spin' : ''} />
