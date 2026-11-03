@@ -443,14 +443,16 @@ export class ProviderData {
       this.guideProgress.running = false;
     }
   }
-  guide(intent: AssistantIntent, hideAdult: boolean, page = 1) {
+  guide(intent: AssistantIntent, hideAdult: boolean, page = 1, catchup = false) {
     const channels = new Map(
       this.sources(hideAdult).map((x) => {
         const { url, userAgent, referer, ...safe } = x;
         return [x.id, safe] as const;
       }),
     );
-    const tokens = normalized(intent.query).split(' ').filter(Boolean);
+    const tokens = normalized(intent.query)
+      .replace(/\b(?:gp|gran premio)\b/g, ' ')
+      .split(' ').filter((t) => t && !['el', 'la', 'los', 'las', 'de', 'del', 'ver', 'catch', 'up', 'catchup'].includes(t));
     const now = this.clock() / 1000;
     const timeFilter =
       intent.when === 'now'
@@ -468,13 +470,13 @@ export class ProviderData {
               now + (intent.when === 'tomorrow' ? 60 : 36) * 3600,
             ];
     const rows = this.db
-      .prepare(`SELECT * FROM guide WHERE ${timeFilter} ORDER BY start,channel LIMIT 50000`)
-      .all(...bounds) as unknown as Programme[];
+      .prepare(`SELECT * FROM guide WHERE ${catchup ? 'archive=1 AND days>0 AND end<=? AND start>=? - days*86400 AND end-start<=43200' : timeFilter} ORDER BY start ${catchup ? 'DESC' : 'ASC'},channel LIMIT 50000`)
+      .all(...(catchup ? [now, now] : bounds)) as unknown as Programme[];
     const matches = rows.filter(
       (x) =>
         channels.has(x.channel) &&
         (!hideAdult || !adultLabel(x.title + ' ' + x.description)) &&
-        matchesWhen(x, intent.when, this.clock() / 1000) &&
+        (catchup || matchesWhen(x, intent.when, this.clock() / 1000)) &&
         tokens.every((t) =>
           normalized(`${channels.get(x.channel)!.name} ${x.title} ${x.description}`).includes(t),
         ),

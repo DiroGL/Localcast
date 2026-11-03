@@ -354,7 +354,13 @@ export class AssistantService {
         cards: [],
       };
     if (intent.action === 'guide') {
-      const guide = this.provider.guide(intent, this.hideAdult(), page);
+      const explicitCatchup = /\bcatch\s*up\b/i.test(original);
+      let guide = this.provider.guide(intent, this.hideAdult(), page, explicitCatchup);
+      let archived = explicitCatchup;
+      if (!guide.total && intent.query && !explicitCatchup && intent.when === 'now') {
+        guide = this.provider.guide(intent, this.hideAdult(), page, true);
+        archived = guide.total > 0;
+      }
       if (!guide.total && intent.query) {
         const web = await this.contentWebSearch(intent.query, 'guide', intent.when, signal);
         return { ...web, text: `No aparece en la guía local. ${web.text}` };
@@ -362,7 +368,7 @@ export class AssistantService {
       return {
         ...guide,
         text: guide.total
-          ? `${guide.total} ${guide.total === 1 ? 'coincidencia' : 'coincidencias'} en la guía guardada. La cobertura puede ser parcial; consulta su fecha de actualización.`
+          ? `${guide.total} ${guide.total === 1 ? 'coincidencia' : 'coincidencias'} en ${archived ? 'Catch up' : 'la guía guardada'}. La cobertura puede ser parcial; consulta su fecha de actualización.`
           : 'No aparece en la guía disponible. Actualízala por canal o selecciona Gemini para buscar en Internet; puede faltar cobertura o programación actual/futura.',
       };
     }

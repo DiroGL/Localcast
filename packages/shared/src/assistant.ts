@@ -201,6 +201,7 @@ export function basicIntent(text: string): AssistantIntent {
       n,
     ) ||
     /que hay (?:hoy|ayer|esta noche|ahora)/.test(n) ||
+    /\b(gp|gran premio|catch\s*up)\b/.test(n) ||
     (/\b(hora|horarios?|cuando)\b/.test(n) &&
       /\b(partidos?|champions|futbol|tenis|baloncesto|formula 1|motogp)\b/.test(n))
   )
