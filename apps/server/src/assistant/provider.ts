@@ -1,0 +1,481 @@
+import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import { adultLabel, type Catalog } from '../../../../packages/catalog/src/index.js';
+import type {
+  Channel,
+  LibraryItem,
+  PrivateChannel,
+} from '../../../../packages/shared/src/index.js';
+import { normalized, type AssistantIntent } from '../../../../packages/shared/src/assistant.js';
+import { limitedJson } from './gemini.js';
+import { archiveId } from '../../../../packages/shared/src/catchup.js';
+
+type Provider = { origin: string; username: string; password: string; id: string };
+type Metadata = { id: string; name: string; rating: string | null; plot: string; genre: string };
+type Programme = {
+  channel: string;
+  title: string;
+  description: string;
+  start: number;
+  end: number;
+  zone: string;
+  archive: boolean;
+  days: number;
+  updated: number;
+};
+export function providerSource(url: string): Provider | null {
+  try {
+    const u = new URL(url),
+      m = /^\/(?:live|movie|series)\/([^/]+)\/([^/]+)\/(\d+)(?:\.[\w]+)?$/.exec(u.pathname);
+    return m && ['http:', 'https:'].includes(u.protocol)
+      ? {
+          origin: u.origin,
+          username: decodeURIComponent(m[1]),
+          password: decodeURIComponent(m[2]),
+          id: m[3],
+        }
+      : null;
+  } catch {
+    return null;
+  }
+}
+export function providerRating(value: Record<string, unknown>) {
+  const five = Number(value.rating_5based),
+    ten = Number(value.rating);
+  if (value.rating_5based !== '' && Number.isFinite(five) && five > 0 && five <= 5)
+    return `${five}/5 · Proveedor`;
+  // Do not infer the scale of rating without a corroborating five-point value.
+  if (value.rating !== '' && Number.isFinite(ten) && ten > 0 && ten <= 10)
+    return `${ten} · Proveedor (escala no indicada)`;
+  return null;
+}
+function clean(value: unknown, max = 500) {
+  return typeof value === 'string'
+    ? value
+        .replace(/<[^>]*>/g, '')
+        .replace(/https?:\/\/\S+/gi, '[enlace]')
+        .slice(0, max)
+    : '';
+}
+function epgText(value: unknown) {
+  if (typeof value !== 'string') return '';
+  if (value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+    const decoded = Buffer.from(value, 'base64').toString('utf8');
+    if (!/[\u0000-\u0008\ufffd]/.test(decoded)) value = decoded;
+  }
+  return clean(value, 1200);
+}
+export function dayKey(seconds: number, zone: string) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(seconds * 1000));
+  return ['year', 'month', 'day'].map((t) => parts.find((p) => p.type === t)?.value).join('-');
+}
+export function matchesWhen(
+  p: Pick<Programme, 'start' | 'end' | 'zone'>,
+  when: AssistantIntent['when'],
+  now: number,
+) {
+  if (when === 'now') return p.start <= now && p.end > now;
+  if (when === 'next') return p.start > now && p.start <= now + 86400;
+  const target =
+    when === 'yesterday'
+      ? new Date(dayKey(now, p.zone) + 'T12:00:00Z').getTime() / 1000 - 86400
+      : now;
+  if (dayKey(p.start, p.zone) !== dayKey(target, p.zone)) return false;
+  if (when === 'tonight')
+    return (
+      Number(
+        new Intl.DateTimeFormat('en-GB', {
+          timeZone: p.zone,
+          hour: '2-digit',
+          hourCycle: 'h23',
+        }).format(new Date(p.start * 1000)),
+      ) >= 20
+    );
+  return true;
+}
+function titleKey(s: string) {
+  return normalized(s)
+    .replace(/\b(?:19|20)\d{2}\b/g, '')
+    .replace(/\b(?:hd|fhd|uhd|4k|1080p|720p|es|esp)\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export class ProviderData {
+  readonly db: DatabaseSync;
+  private scope = '';
+  private bytes = 0;
+  private calls = 0;
+  beginBudget() {
+    this.bytes = 0;
+    this.calls = 0;
+  }
+  constructor(
+    path: string,
+    private catalog: Catalog,
+    private request: typeof fetch = fetch,
+    private clock = Date.now,
+  ) {
+    this.db = new DatabaseSync(path);
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA user_version=1;
+      CREATE TABLE IF NOT EXISTS meta(scope TEXT, kind TEXT, id TEXT, name TEXT, rating TEXT, plot TEXT, genre TEXT, updated INTEGER, PRIMARY KEY(scope,kind,id));
+      CREATE TABLE IF NOT EXISTS guide(channel TEXT,start INTEGER,end INTEGER,title TEXT,description TEXT,zone TEXT,archive INTEGER,days INTEGER,updated INTEGER,PRIMARY KEY(channel,start,end));
+      CREATE INDEX IF NOT EXISTS guide_time ON guide(start,end);
+      CREATE TABLE IF NOT EXISTS coverage(channel TEXT PRIMARY KEY,updated INTEGER,error INTEGER);
+      CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value TEXT);`);
+  }
+  setScope(scope: string) {
+    if (this.scope === scope) return;
+    this.scope = scope;
+    const previous = this.db.prepare("SELECT value FROM state WHERE key='scope'").get()?.value;
+    if (previous !== scope)
+      this.db.exec(
+        "DELETE FROM meta; DELETE FROM guide; DELETE FROM coverage; DELETE FROM state WHERE key LIKE 'meta:%';",
+      );
+    this.db.prepare("INSERT OR REPLACE INTO state VALUES('scope',?)").run(scope);
+  }
+  close() {
+    this.db.close();
+  }
+  async api(p: Provider, action: string, extra: Record<string, string>, signal: AbortSignal) {
+    if (++this.calls > 90 || this.bytes >= 64 * 1024 * 1024)
+      throw new Error(
+        'Se alcanzó el límite de actualización. Limita la consulta por canal o título.',
+      );
+    const url = new URL('/player_api.php', p.origin);
+    for (const [k, v] of Object.entries({
+      username: p.username,
+      password: p.password,
+      ...(action ? { action } : {}),
+      ...extra,
+    }))
+      url.searchParams.set(k, v);
+    try {
+      return await limitedJson(
+        await this.request(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+          redirect: 'error',
+        }),
+        32 * 1024 * 1024,
+        (bytes) => {
+          this.bytes += bytes;
+          if (this.bytes > 64 * 1024 * 1024) throw new Error('Límite de datos.');
+        },
+      );
+    } catch {
+      if (signal.aborted) throw new Error('Consulta cancelada.');
+      throw new Error(
+        'No se pudieron consultar los metadatos del proveedor. Se conservan los datos guardados.',
+      );
+    }
+  }
+  private sources(hideAdult: boolean) {
+    return this.catalog.liveSources(hideAdult);
+  }
+  status(hideAdult: boolean) {
+    const visible = new Set(this.sources(hideAdult).map((x) => x.id));
+    const rows = this.db
+      .prepare('SELECT channel,updated FROM coverage WHERE error=0')
+      .all()
+      .filter((x) => visible.has(String(x.channel)));
+    const count = this.db
+      .prepare('SELECT channel,count(*) AS n FROM guide GROUP BY channel')
+      .all()
+      .filter((x) => visible.has(String(x.channel)))
+      .reduce((n, x) => n + Number(x.n), 0);
+    return {
+      channels: rows.length,
+      programmes: count,
+      updatedAt: rows.length
+        ? new Date(Math.min(...rows.map((x) => Number(x.updated)))).toISOString()
+        : null,
+    };
+  }
+  async refresh(query: string, hideAdult: boolean, signal: AbortSignal) {
+    const q = normalized(query);
+    const all = this.sources(hideAdult).filter((x) => !q || normalized(x.name).includes(q));
+    const selected = all.slice(0, 40);
+    let completed = 0,
+      failed = 0;
+    const providers = new Map<string, Promise<{ zone: string; archives: Map<string, number> }>>();
+    const providerInfo = (p: Provider) => {
+      const key = createHash('sha256')
+        .update(JSON.stringify([p.origin, p.username, p.password]))
+        .digest('hex');
+      let promise = providers.get(key);
+      if (!promise) {
+        promise = (async () => {
+          const info = await this.api(p, '', {}, signal);
+          let zone = String(info.server_info?.timezone || 'UTC');
+          try {
+            new Intl.DateTimeFormat('es', { timeZone: zone }).format();
+          } catch {
+            zone = 'UTC';
+          }
+          const streams = await this.api(p, 'get_live_streams', {}, signal);
+          const archives = new Map<string, number>();
+          if (Array.isArray(streams))
+            for (const s of streams)
+              if (Number(s.tv_archive) === 1 && Number(s.tv_archive_duration) > 0)
+                archives.set(String(s.stream_id), Math.min(365, Number(s.tv_archive_duration)));
+          return { zone, archives };
+        })();
+        providers.set(key, promise);
+      }
+      return promise;
+    };
+    for (let offset = 0; offset < selected.length; offset += 2) {
+      await Promise.all(
+        selected.slice(offset, offset + 2).map(async (channel) => {
+          signal.throwIfAborted();
+          const p = providerSource(channel.url);
+          if (!p) {
+            failed++;
+            return;
+          }
+          try {
+            const { zone, archives } = await providerInfo(p);
+            let result: any;
+            try {
+              result = await this.api(p, 'get_simple_data_table', { stream_id: p.id }, signal);
+            } catch {
+              signal.throwIfAborted();
+            }
+            let listings: any[] = Array.isArray(result?.epg_listings) ? result.epg_listings : [];
+            // Some providers return archive-only data here. Request current/upcoming EPG explicitly.
+            if (
+              !listings.some(
+                (x) => Number(x?.stop_timestamp ?? x?.end_timestamp) > this.clock() / 1000,
+              )
+            ) {
+              try {
+                const next = await this.api(
+                  p,
+                  'get_short_epg',
+                  { stream_id: p.id, limit: '20' },
+                  signal,
+                );
+                if (Array.isArray(next?.epg_listings))
+                  listings = [...listings, ...next.epg_listings];
+                if (!result && !Array.isArray(next?.epg_listings)) throw new Error();
+              } catch {
+                signal.throwIfAborted();
+                if (!result) throw new Error();
+              }
+            }
+            if (!Array.isArray(result?.epg_listings) && !listings.length) throw new Error();
+            signal.throwIfAborted();
+            const now = this.clock(),
+              rows: Programme[] = [];
+            for (const x of listings.slice(0, 1250)) {
+              if (!x || typeof x !== 'object') continue;
+              const start = Number(x.start_timestamp),
+                end = Number(x.stop_timestamp ?? x.end_timestamp);
+              if (
+                !Number.isFinite(start) ||
+                !Number.isFinite(end) ||
+                start >= end ||
+                start < now / 1000 - 7 * 86400 ||
+                end > now / 1000 + 14 * 86400
+              )
+                continue;
+              const title = epgText(x.title).slice(0, 200);
+              if (!title) continue;
+              rows.push({
+                channel: channel.id,
+                title,
+                description: epgText(x.description),
+                start,
+                end,
+                zone,
+                archive: x.has_archive === undefined || Number(x.has_archive) === 1,
+                days: archives.get(p.id) || 0,
+                updated: now,
+              });
+            }
+            this.db.exec('BEGIN');
+            try {
+              this.db.prepare('DELETE FROM guide WHERE channel=?').run(channel.id);
+              const put = this.db.prepare('INSERT OR IGNORE INTO guide VALUES(?,?,?,?,?,?,?,?,?)');
+              for (const r of rows)
+                put.run(
+                  r.channel,
+                  r.start,
+                  r.end,
+                  r.title,
+                  r.description,
+                  r.zone,
+                  Number(r.archive),
+                  r.days,
+                  r.updated,
+                );
+              this.db.prepare('INSERT OR REPLACE INTO coverage VALUES(?,?,0)').run(channel.id, now);
+              this.db.exec('COMMIT');
+            } catch (e) {
+              this.db.exec('ROLLBACK');
+              throw e;
+            }
+            completed++;
+          } catch {
+            signal.throwIfAborted();
+            failed++;
+          }
+        }),
+      );
+    }
+    this.db.prepare('DELETE FROM guide WHERE end<?').run(this.clock() / 1000 - 7 * 86400);
+    this.db.exec(
+      'DELETE FROM guide WHERE rowid NOT IN (SELECT rowid FROM guide ORDER BY updated DESC,start DESC LIMIT 50000)',
+    );
+    return `Guía actualizada: ${completed} canales${failed ? `; ${failed} sin actualizar` : ''}. ${all.length > 40 ? 'Cobertura parcial: limita la actualización por nombre de canal.' : 'La cobertura depende del proveedor.'}`;
+  }
+  guide(intent: AssistantIntent, hideAdult: boolean, page = 1) {
+    const channels = new Map(
+      this.sources(hideAdult).map((x) => {
+        const { url, userAgent, referer, ...safe } = x;
+        return [x.id, safe] as const;
+      }),
+    );
+    const tokens = normalized(intent.query).split(' ').filter(Boolean);
+    const now = this.clock() / 1000;
+    const timeFilter =
+      intent.when === 'now'
+        ? 'start<=? AND end>?'
+        : intent.when === 'next'
+          ? 'start>? AND start<=?'
+          : 'end>? AND start<?';
+    const bounds =
+      intent.when === 'now'
+        ? [now, now]
+        : intent.when === 'next'
+          ? [now, now + 86400]
+          : [now - (intent.when === 'yesterday' ? 60 : 36) * 3600, now + 36 * 3600];
+    const rows = this.db
+      .prepare(`SELECT * FROM guide WHERE ${timeFilter} ORDER BY start,channel LIMIT 50000`)
+      .all(...bounds) as unknown as Programme[];
+    const matches = rows.filter(
+      (x) =>
+        channels.has(x.channel) &&
+        (!hideAdult || !adultLabel(x.title + ' ' + x.description)) &&
+        matchesWhen(x, intent.when, this.clock() / 1000) &&
+        tokens.every((t) =>
+          normalized(`${channels.get(x.channel)!.name} ${x.title} ${x.description}`).includes(t),
+        ),
+    );
+    return {
+      total: matches.length,
+      cards: matches.slice((page - 1) * 5, page * 5).map((x) => {
+        const now = this.clock() / 1000,
+          current = x.start <= now && x.end > now;
+        const archived =
+          !!x.archive &&
+          x.days > 0 &&
+          x.end <= now &&
+          x.start >= now - x.days * 86400 &&
+          x.end - x.start <= 43200;
+        const channel = channels.get(x.channel)!;
+        const item: Channel = archived
+          ? {
+              ...channel,
+              id: archiveId(channel.id, x.start, x.end),
+              name: x.title,
+              kind: 'vod',
+              catchup: { channelId: channel.id, start: x.start, end: x.end, timezone: x.zone },
+            }
+          : channel;
+        const format = new Intl.DateTimeFormat('es', {
+          timeZone: x.zone,
+          dateStyle: 'short',
+          timeStyle: 'short',
+        });
+        return {
+          playable: current || archived,
+          item,
+          detail:
+            x.title +
+            ' · ' +
+            format.format(new Date(x.start * 1000)) +
+            '–' +
+            format.format(new Date(x.end * 1000)) +
+            ' (' +
+            x.zone +
+            ')' +
+            (archived
+              ? ' · Archivo anunciado, se verifica al reproducir'
+              : current
+                ? ''
+                : ' · Solo programación'),
+        };
+      }),
+      updatedAt: this.status(hideAdult).updatedAt,
+    };
+  }
+  async metadata(
+    item: LibraryItem,
+    hideAdult: boolean,
+    signal: AbortSignal,
+  ): Promise<Metadata | null> {
+    if (item.category === 'tv') return null;
+    const raw =
+      item.itemType === 'series'
+        ? this.catalog.page({ seriesId: item.id, hideAdult, limit: 1 }).items[0]
+        : item;
+    const privateItem = raw && this.catalog.get(raw.id);
+    const p = privateItem && providerSource(privateItem.url);
+    if (!p) return null;
+    // Scope is account-specific through the catalogue fingerprint; no credentials enter the cache.
+    const kind = item.category === 'series' ? 'series' : 'movies';
+    const cacheId = createHash('sha256')
+      .update(`${p.origin}:${p.username}:${p.password}:${kind}`)
+      .digest('hex');
+    let rows = this.db
+      .prepare('SELECT id,name,rating,plot,genre FROM meta WHERE scope=? AND kind=? AND updated>?')
+      .all(cacheId, kind, this.clock() - 86400000) as unknown as Metadata[];
+    const cachedAt = Number(
+      this.db.prepare('SELECT value FROM state WHERE key=?').get(`meta:${cacheId}`)?.value || 0,
+    );
+    if (cachedAt < this.clock() - 86400000) {
+      const data = await this.api(
+        p,
+        kind === 'series' ? 'get_series' : 'get_vod_streams',
+        {},
+        signal,
+      );
+      if (!Array.isArray(data) || data.length > 100000)
+        throw new Error('El proveedor no devolvió un catálogo de metadatos válido.');
+      signal.throwIfAborted();
+      rows = data
+        .filter((x) => x && typeof x === 'object')
+        .map((x) => ({
+          id: String(x.series_id ?? x.stream_id ?? ''),
+          name: clean(x.name, 200),
+          rating: providerRating(x),
+          plot: clean(x.plot, 1000),
+          genre: clean(x.genre, 200),
+        }))
+        .filter((x) => /^\d+$/.test(x.id));
+      this.db.exec('BEGIN');
+      try {
+        this.db.prepare('DELETE FROM meta WHERE scope=? AND kind=?').run(cacheId, kind);
+        const put = this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?,?,?,?,?,?,?)');
+        for (const r of rows)
+          put.run(cacheId, kind, r.id, r.name, r.rating, r.plot, r.genre, this.clock());
+        this.db
+          .prepare('INSERT OR REPLACE INTO state VALUES(?,?)')
+          .run(`meta:${cacheId}`, String(this.clock()));
+        this.db.exec('COMMIT');
+      } catch (e) {
+        this.db.exec('ROLLBACK');
+        throw e;
+      }
+    }
+    if (kind === 'movies') return rows.find((x) => x.id === p.id) || null;
+    const matches = rows.filter((x) => titleKey(x.name) === titleKey(item.name));
+    return matches.length === 1 ? matches[0] : null;
+  }
+}

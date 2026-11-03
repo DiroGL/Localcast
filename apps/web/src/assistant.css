@@ -1,0 +1,200 @@
+.right-column {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  min-width: 0;
+  scrollbar-width: thin;
+  background: #0d1812;
+}
+.cinema-shell .right-column .broadcast-pane {
+  position: static;
+  height: auto;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+.assistant-panel {
+  border-top: 1px solid #355843;
+  padding: 20px 16px;
+  color: #d6e6dc;
+  font-size: 13px;
+  min-width: 0;
+}
+.assistant-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.assistant-panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid #3d5b47;
+  border-radius: 8px;
+  background: #20372a;
+  color: #e2eee6;
+  padding: 7px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.assistant-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.assistant-panel button:hover:not(:disabled) {
+  background: #2b4936;
+}
+.assistant-panel .assistant-title {
+  border: 0;
+  background: transparent;
+  font-weight: 650;
+  padding-left: 0;
+  font-size: 16px;
+}
+.assistant-mode {
+  color: #9db6a6;
+  margin: 8px 0 12px;
+  font-size: 11px;
+}
+.assistant-history {
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+.assistant-panel p {
+  line-height: 1.5;
+  margin: 8px 0;
+}
+.assistant-empty {
+  color: #9db6a6;
+}
+.assistant-turn {
+  margin: 12px 0 18px;
+}
+.assistant-question {
+  background: #233e2e;
+  padding: 9px 11px;
+  border-radius: 10px 10px 0 10px;
+  white-space: pre-wrap;
+}
+.assistant-card {
+  border: 1px solid #355843;
+  padding: 10px;
+  border-radius: 9px;
+  margin: 8px 0;
+}
+.assistant-card strong,
+.assistant-card small {
+  display: block;
+  margin-bottom: 7px;
+}
+.assistant-card > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.assistant-panel small {
+  color: #a7bbae;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.assistant-panel a {
+  display: block;
+  color: #b1d9c0;
+  text-decoration: underline;
+  margin: 7px 0;
+  overflow-wrap: anywhere;
+}
+.assistant-panel form {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  margin: 10px 0;
+}
+.assistant-panel .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.assistant-panel textarea,
+.assistant-panel input {
+  border: 1px solid #45614e;
+  background: #0a130e;
+  color: #e2eee6;
+  border-radius: 7px;
+  padding: 9px;
+  font: inherit;
+  width: 100%;
+  min-width: 0;
+}
+.assistant-panel textarea {
+  resize: vertical;
+  max-height: 150px;
+}
+.assistant-panel :focus-visible {
+  outline: 2px solid #b6e6c6;
+  outline-offset: 3px;
+}
+.assistant-settings {
+  display: grid;
+  gap: 9px;
+  border: 1px solid #355843;
+  padding: 12px;
+  border-radius: 9px;
+  margin-bottom: 14px;
+}
+.assistant-settings label,
+.assistant-guide label {
+  display: grid;
+  gap: 6px;
+}
+.assistant-panel details {
+  margin: 10px 0;
+}
+.assistant-panel summary {
+  cursor: pointer;
+  color: #bdd7c6;
+}
+.assistant-guide {
+  border-top: 1px solid #355843;
+  padding-top: 10px;
+}
+.assistant-guide button {
+  margin: 8px 0;
+}
+.assistant-error {
+  color: #f2b4a8;
+}
+.assistant-notice {
+  color: #b8d8c4;
+  font-size: 12px;
+}
+.assistant-panel iframe {
+  border: 0;
+  width: 100%;
+  min-height: 120px;
+  background: white;
+  border-radius: 8px;
+}
+@media (max-width: 850px) {
+  .right-column {
+    position: static;
+    height: auto;
+    overflow: visible;
+  }
+  .assistant-history {
+    max-height: 300px;
+  }
+}

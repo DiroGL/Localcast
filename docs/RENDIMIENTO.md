@@ -4,6 +4,8 @@ El indicador superior distingue **Emitiendo**, **Reproducción local** y **Sin r
 
 ## Qué conexiones esperar
 
+El [Asistente](ASISTENTE.md) no consulta valoraciones ni guía al arrancar o al buscar títulos. **Actualizar guía** consulta metadatos del proveedor; una pregunta explícita de valoración puede descargar un listado de metadatos y guardarlo durante 24 horas. Gemini envía preguntas cortas a Google solo cuando ese modo está seleccionado; Google Search se habilita únicamente para una nota externa solicitada expresamente. Chrome local puede descargar un modelo al activarlo y después realiza la inferencia en el equipo, compitiendo por CPU/GPU/RAM con la reproducción. No se incluye un modelo en el instalador ni se añade un proceso de inferencia propio permanente.
+
 El límite de emisión sigue siendo 1080p. El ordenador prepara una escalera común de vídeo H.264 y audio AAC; cada reproductor moderno escoge su calidad según ancho de banda, tamaño y rendimiento. No se crea un codificador por espectador. La salida compatible de la LG antigua copia una variante ya preparada y el audio seleccionado dentro de segmentos conjuntos; tiene su propio margen de búfer.
 
 Ver yo no utiliza ese límite ni la escalera de calidades: conserva el vídeo original en fragmentos MP4 y lee a velocidad normal, también en directo. No ejecuta un codificador de vídeo salvo que se integren subtítulos de imagen. El navegador reproduce la calidad Fuente sin adaptarla al tamaño de la ventana ni saltar al borde del directo si hay una espera. La lista de metadatos crece para conservar la línea temporal; los archivos de vídeo ya consumidos se eliminan, dejando unos ocho segundos detrás del punto reproducido.

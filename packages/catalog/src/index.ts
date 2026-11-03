@@ -18,6 +18,8 @@ import type {
 
 export const LIBRARY_VERSION = '2';
 export interface CatalogQuery {
+  combineFilters?: boolean;
+  year?: number;
   hideAdult?: boolean;
   query?: string;
   group?: string;
@@ -39,7 +41,7 @@ const ORDER: Record<CatalogSort, string> = {
 const PROJECTION = `c.id,c.name,c.group_name AS 'group',c.kind,c.logo,c.category,c.series_id AS seriesId,c.series_name AS seriesName,c.season,c.episode,c.episode_title AS episodeTitle,c.release_year AS year,(f.id IS NOT NULL) AS favorite`;
 const FAVORITE_JOIN = 'LEFT JOIN favorites f ON COALESCE(c.series_id,c.id)=f.id';
 // Use explicit playlist labels, rather than guessing from URLs or age numbers alone.
-function adultLabel(value: string): boolean {
+export function adultLabel(value: string): boolean {
   const normalized = value.normalize('NFKD').replace(/\p{M}/gu, '');
   return /\+\s*18\b|\b18\s*\+|(?:^|[^\p{L}\p{N}])(?:xxx|adult(?:os?|as?|s)?|porn(?:o|ografia|ography|ographic)?|erotic[oa]s?)(?=$|[^\p{L}\p{N}])/iu.test(
     normalized,
@@ -72,7 +74,12 @@ function filter(options: CatalogQuery) {
     } else where.push('0');
     // Search is deliberately global, even when the caller sends a folder,
     // category, series, season or favorites filter.
-  } else {
+  }
+  if (!query || options.combineFilters) {
+    if (Number.isInteger(options.year)) {
+      where.push('c.release_year=?');
+      args.push(options.year!);
+    }
     if (options.group && !options.seriesId) {
       where.push('c.group_name=?');
       args.push(options.group);
@@ -249,7 +256,7 @@ export class Catalog {
   library(options: CatalogQuery): LibraryPage {
     const match = filter(options),
       { limit, page, offset } = paging(options);
-    const category = match.globalSearch ? undefined : options.category;
+    const category = match.globalSearch && !options.combineFilters ? undefined : options.category;
     const branches: string[] = [],
       args: (string | number)[] = [];
     if (category !== 'series') {

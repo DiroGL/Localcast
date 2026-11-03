@@ -1,7 +1,7 @@
 # Plan de implementación del asistente de Localcast
 
 Fecha: 3 de noviembre de 2026. Rama: `ia_integrada`.
-Estado: planificación aprobada en cuanto a enfoque; implementación pendiente.
+Estado: implementación inicial realizada; configuración de Gemini y disponibilidad de Chrome se comprueban en cada instalación. Ver ASISTENTE.md para el comportamiento final y los límites.
 Este documento sustituye la propuesta anterior basada en distribuir llama.cpp y Qwen.
 
 ## 1. Objetivo y decisiones
@@ -14,7 +14,7 @@ Ofrecer un chat de consultas sobre el catálogo M3U y la guía del proveedor, co
 
 No incluir un modelo propio en el EXE, exigir inicio de sesión para usar Localcast ni alojar una clave común. OAuth queda fuera de la primera versión: entrar con Google no configura automáticamente un proyecto y su cuota de Gemini.
 
-El asistente no busca en la web. Gemini sí necesita conexión al servicio de IA; actualizar la guía necesita conexión al proveedor. Son operaciones distintas y deben explicarse por separado.
+El asistente no realiza búsquedas web generales; la excepción es una nota externa solicitada expresamente (sección 13). Gemini sí necesita conexión al servicio de IA; actualizar la guía necesita conexión al proveedor. Son operaciones distintas y deben explicarse por separado.
 
 ## 2. Alcance de la primera versión
 
@@ -32,7 +32,7 @@ No responder con conocimiento del modelo sobre argumentos, actores o eventos si 
 
 ### Primer acceso al chat
 
-Añadir un acceso Asistente en el panel de administración, sin alterar las pestañas de la biblioteca. El chat abre directamente en Búsqueda básica, con ejemplos y un botón Elegir IA. No mostrar una pantalla de registro obligatoria.
+El Asistente se sitúa debajo de Tu emisión en la columna derecha, sin alterar las pestañas de la biblioteca. El chat abre directamente en Búsqueda básica, con ejemplos y un botón Elegir IA. No mostrar una pantalla de registro obligatoria.
 
 Opciones de configuración: Búsqueda básica, Usar IA de Chrome y Conectar Gemini. Conservar la elección; no cambiar silenciosamente de un modo local a Gemini.
 
@@ -185,6 +185,18 @@ No generar EXE ni reiniciar la aplicación del usuario sin una petición posteri
 - Gemini: OAuth, reservado para una fase posterior: https://ai.google.dev/gemini-api/docs/oauth
 
 Verificar estas capacidades al implementar: versiones de navegador, modelos, cuotas y condiciones pueden cambiar.
+
+## Estado de la implementación y validación
+
+Implementados los modos básico, Chrome y Gemini; chat bajo Tu emisión, consultas de catálogo, notas explícitas del proveedor, guía persistente con actualización manual, conexión de clave protegida y búsqueda opcional de una nota IMDb mediante Google. El comportamiento final y sus límites están en [ASISTENTE.md](ASISTENTE.md).
+
+Validación: tipos y compilación correctos, **68 pruebas generales** y **10 pruebas de navegador** correctas, incluyendo reproducción/emisión sintéticas, Catch up, filtros, biblioteca, chat a 320 px, configuración de Gemini y adaptación de Chrome. El corpus de interpretación incluye más de 40 expresiones en español. DPAPI se comprobó con cifrado/descifrado real de un secreto sintético en Windows.
+
+La comprobación de Chrome real (156.0.8078.74, perfil automatizado) expuso LanguageModel, pero devolvió unavailable para español: no se descargó ningún modelo ni se midió inferencia real. Activación, interpretación y cancelación están comprobadas con un adaptador simulado. Gemini y Google Search están comprobados con respuestas simuladas, incluida cuota y verificación de citas; falta validación real con la clave que configure el usuario. No se afirma precisión ni latencia de modelos reales.
+
+Ajustes de alcance de esta primera versión: reglas básicas deliberadamente acotadas; comparación de notas sobre hasta 25 candidatos con aviso de muestra parcial; guía manual de hasta 40 canales por operación; resultados web solo en memoria del turno, sin caché persistente. DPAPI se ejecuta mediante un proceso PowerShell breve y oculto desde el backend, por lo que no requiere añadir un auxiliar separado al empaquetado. La configuración no requiere OAuth.
+
+Código fuente y dist actualizados. No se ha regenerado el EXE ni reiniciado la aplicación habitual, ni usado vídeo del proveedor real para estas pruebas.
 
 ## 11. Consultas de valoraciones: decisión y comprobación del proveedor
 

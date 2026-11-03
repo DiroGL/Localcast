@@ -46,6 +46,7 @@ import { televisionViewer } from './viewer-profile.js';
 import { PanelLifecycle } from './panel-lifecycle.js';
 import { PlaylistStore, MAX_PLAYLIST_BYTES } from './playlist-store.js';
 import { CatchupService } from './catchup.js';
+import { AssistantService } from './assistant/service.js';
 
 const session = process.env.LOCALCAST_SESSION_ID || randomUUID();
 const catalog = new Catalog(DB);
@@ -70,6 +71,8 @@ const firewall = new FirewallBridge(session, TEST_MODE, (signal) =>
   launchFirewallHelper(ROOT, session, signal, dirname(DATA)),
 );
 let settings = loadSettings();
+const assistant = new AssistantService(catalog, DATA, () => settings.hideAdult);
+const assistantReady = assistant.initialize();
 let media: MediaInfo = {
   available: false,
   ffmpeg: false,
@@ -366,6 +369,7 @@ async function importCatalog(name: string) {
   });
   worker.once('exit', (code) => {
     catchup.clear();
+    assistant.invalidate();
     if (code && !importError) importError = 'La importación terminó inesperadamente.';
     importing = false;
     worker = null;
@@ -463,6 +467,46 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
   try {
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${ADMIN_PORT}`);
     const path = url.pathname;
+    if (path.startsWith('/api/assistant/')) {
+      await assistantReady;
+      if (shuttingDown || importing || uploading)
+        throw new Error('Espera a que la biblioteca esté preparada.');
+      if (req.method === 'GET' && path === '/api/assistant/status') {
+        json(res, await assistant.status());
+        return;
+      }
+      if (req.method !== 'POST') {
+        json(res, { error: 'Operación no encontrada.' }, 404);
+        return;
+      }
+      const input = await body(req);
+      const cancellation = new AbortController();
+      const cancel = () => {
+        if (!res.writableEnded) cancellation.abort();
+      };
+      res.once('close', cancel);
+      try {
+        let result: unknown;
+        if (path === '/api/assistant/settings') result = await assistant.settings(input);
+        else if (path === '/api/assistant/gemini/connect')
+          result = await assistant.connect(input, cancellation.signal);
+        else if (path === '/api/assistant/gemini/disconnect') result = await assistant.disconnect();
+        else if (path === '/api/assistant/query' || path === '/api/assistant/resolve')
+          result = await assistant.run(input, cancellation.signal);
+        else if (path === '/api/assistant/guide/refresh')
+          result = {
+            text: await assistant.refreshGuide(input.query, input.revision, cancellation.signal),
+          };
+        else {
+          json(res, { error: 'Operación no encontrada.' }, 404);
+          return;
+        }
+        if (!res.destroyed) json(res, result);
+      } finally {
+        res.off('close', cancel);
+      }
+      return;
+    }
     const category = url.searchParams.get('category');
     const catalogQuery: CatalogQuery = {
       hideAdult: settings.hideAdult,
@@ -639,6 +683,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         mode: 0o600,
       });
       settings = next;
+      assistant.invalidate();
       json(res, settings);
     } else if (['/api/start', '/api/demo', '/api/local/start', '/api/local/demo'].includes(path)) {
       if (!media.available)
@@ -756,6 +801,7 @@ async function shutdown() {
   panels.dispose();
   clearInterval(heartbeat);
   startupCancellation.abort();
+  await assistant.close();
   await initialization;
   if (worker) await worker.terminate();
   await coordinator.stop();

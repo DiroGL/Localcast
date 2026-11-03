@@ -42,6 +42,7 @@ test('catalog, search, favorites and mobile layout use local requests only', asy
   await page.screenshot({ path: 'artifacts/panel-desktop.png', fullPage: false });
   // The catalog scrolls while the broadcast controls remain reachable, even on short screens.
   const broadcast = page.getByRole('complementary', { name: 'Tu emisión' });
+  const rightColumn = page.locator('.right-column');
   for (const viewport of [
     { width: 1440, height: 1000 },
     { width: 1024, height: 560 },
@@ -50,13 +51,13 @@ test('catalog, search, favorites and mobile layout use local requests only', asy
     await page.setViewportSize(viewport);
     await page.evaluate(() => window.scrollTo(0, 700));
     await expect
-      .poll(() => broadcast.evaluate((element) => element.getBoundingClientRect().top))
+      .poll(() => rightColumn.evaluate((element) => element.getBoundingClientRect().top))
       .toBe(0);
-    expect(await broadcast.evaluate((element) => element.clientHeight)).toBe(viewport.height);
-    await broadcast.evaluate((element) => {
-      element.scrollTop = element.scrollHeight;
-    });
+    expect(await rightColumn.evaluate((element) => element.clientHeight)).toBe(viewport.height);
+    await broadcast.locator('.broadcast-tip').scrollIntoViewIfNeeded();
     await expect(broadcast.locator('.broadcast-tip')).toBeInViewport();
+    await page.getByRole('region', { name: 'Asistente de Localcast' }).scrollIntoViewIfNeeded();
+    await expect(page.getByLabel('Pregunta al asistente')).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
