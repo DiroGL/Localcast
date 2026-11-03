@@ -1,6 +1,6 @@
 # Asistente de Localcast
 
-El chat está a la derecha, debajo de **Tu emisión**. Se puede plegar; en pantallas pequeñas aparece después del panel de emisión. Solo atiende consultas de la aplicación y responde brevemente. No inicia reproducción ni emisión hasta que pulses una acción de una tarjeta.
+El chat está a la derecha, debajo de **Tu emisión**, y muestra solo texto. Sus resultados actualizan la cuadrícula principal con tarjetas del tamaño habitual; escribir en el buscador o navegar por la biblioteca permite volver a la búsqueda normal. Se puede plegar; en pantallas pequeñas aparece después del panel de emisión. Solo atiende consultas de la aplicación y responde brevemente. No inicia reproducción ni emisión hasta que pulses una acción de una tarjeta.
 
 ## Sin configurar nada
 

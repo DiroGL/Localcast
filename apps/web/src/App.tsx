@@ -1,3 +1,4 @@
+import type { AssistantReply } from '../../../packages/shared/src/assistant.js';
 import { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import {
   Cast,
@@ -67,6 +68,11 @@ const MediaPlayer = lazy(() =>
   import('./components/MediaPlayer.js').then((module) => ({ default: module.MediaPlayer })),
 );
 export function App() {
+  const [assistantResults, setAssistantResults] = useState<{
+    reply: AssistantReply;
+    query: string;
+    id: number;
+  } | null>(null);
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [media, setMedia] = useState<MediaInfo | null>(null);
@@ -94,6 +100,9 @@ export function App() {
     stream: null,
   });
   const previousImport = useRef(false);
+  useEffect(() => {
+    setAssistantResults(null);
+  }, [libraryRevision, boot?.settings.hideAdult]);
   const announce = useCallback((text: string, error = false) => setToast({ text, error }), []);
   const refresh = useCallback(async () => {
     const result = await get<Bootstrap>('/api/bootstrap');
@@ -240,6 +249,7 @@ export function App() {
     }
   };
   const navigate = (value: typeof view, category: Category = location.category, group = '') => {
+    setAssistantResults(null);
     setView(value);
     setLocation({ category, group });
     setMobile(false);
@@ -420,6 +430,8 @@ export function App() {
               />
             ) : (
               <LibraryBrowser
+                assistantResults={assistantResults}
+                onClearAssistant={() => setAssistantResults(null)}
                 location={location}
                 favorites={view === 'favorites'}
                 stats={stats}
@@ -431,6 +443,7 @@ export function App() {
                 selectedId={active ? (status.stream.channel?.id ?? null) : null}
                 live={live}
                 onNavigate={(path) => {
+                  setAssistantResults(null);
                   setLocation(path);
                   setView('library');
                 }}
@@ -611,6 +624,11 @@ export function App() {
               </div>
             </aside>
             <AssistantPanel
+              onResults={(reply, query) => {
+                setView('library');
+                setLocation({ category: 'tv', group: '' });
+                setAssistantResults({ reply, query, id: Date.now() });
+              }}
               token={boot.token}
               revision={`${libraryRevision}:${boot.settings.hideAdult}:${stats?.importedAt}`}
               disabled={status.importing}
@@ -618,6 +636,7 @@ export function App() {
               onWatch={watch}
               onEmit={(c) => void emit(c)}
               onSeries={(id) => {
+                setAssistantResults(null);
                 setLocation({ category: 'series', group: '', seriesId: id });
                 setView('library');
               }}

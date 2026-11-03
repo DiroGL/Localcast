@@ -6,6 +6,7 @@ import { usePlaybackProgress } from '../lib/use-playback-progress.js';
 import { canSaveProgress, toggleWatched, type PlaybackMode } from '../lib/playback-progress.js';
 import { timeLabel } from './PlaybackControls.js';
 export function ChannelCard({
+  detail,
   channel,
   selected,
   live,
@@ -15,6 +16,7 @@ export function ChannelCard({
   onEmit,
   onFavorite,
 }: {
+  detail?: string;
   channel: Channel;
   selected: boolean;
   live: boolean;
@@ -55,8 +57,8 @@ export function ChannelCard({
       </div>
       <div className="card-content">
         <h3 title={channel.name}>{channel.name}</h3>
-        <div className="card-group" title={channel.group}>
-          {displayGroup(channel.group)}
+        <div className="card-group" title={detail || channel.group}>
+          {detail || displayGroup(channel.group)}
         </div>
         {trackable && (
           <div className="watch-progress-list">

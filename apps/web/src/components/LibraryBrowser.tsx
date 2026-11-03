@@ -1,3 +1,4 @@
+import type { AssistantReply } from '../../../../packages/shared/src/assistant.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   Search,
@@ -45,6 +46,8 @@ function initialSort(): CatalogSort {
   return 'name-asc';
 }
 interface Props {
+  assistantResults?: { reply: AssistantReply; query: string; id: number } | null;
+  onClearAssistant?: () => void;
   location: LibraryLocation;
   favorites: boolean;
   stats: CatalogStats | null;
@@ -71,7 +74,10 @@ export function LibraryBrowser(props: Props) {
     [series, setSeries] = useState<SeriesDetail | null>(null),
     [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
-  const global = Boolean(search.trim());
+  const global = Boolean(search.trim()) || !!props.assistantResults;
+  useEffect(() => {
+    if (props.assistantResults) setPage(1);
+  }, [props.assistantResults]);
   const seasonsView =
     !global && !favorites && Boolean(location.seriesId) && location.season === undefined;
   const episodesView =
@@ -135,6 +141,13 @@ export function LibraryBrowser(props: Props) {
     if (location.group) params.set('group', location.group);
     if (location.seriesId) params.set('series', location.seriesId);
     if (location.season !== undefined) params.set('season', String(location.season));
+    if (props.assistantResults) {
+      const items = props.assistantResults.reply.cards.map((c) =>
+        'itemType' in c.item ? c.item : { ...c.item, itemType: 'channel' as const },
+      );
+      setData({ items, total: items.length, page: 1, pages: 1, globalSearch: true });
+      return () => abort.abort();
+    }
     const path = episodesView ? '/api/catalog' : '/api/library';
     get<LibraryPage | CatalogPage>(`${path}?${params}`, abort.signal)
       .then((result) => {
@@ -158,6 +171,7 @@ export function LibraryBrowser(props: Props) {
       });
     return () => abort.abort();
   }, [
+    props.assistantResults,
     location.category,
     location.group,
     location.seriesId,
@@ -173,7 +187,9 @@ export function LibraryBrowser(props: Props) {
     episodesView,
   ]);
   const title = global
-    ? 'Resultados en todo el catálogo'
+    ? props.assistantResults
+      ? 'Resultados del asistente'
+      : 'Resultados en todo el catálogo'
     : location.seriesId
       ? (series?.name ?? 'Cargando serie…')
       : location.group
@@ -194,6 +210,7 @@ export function LibraryBrowser(props: Props) {
               : 'Canales en directo, organizados por país y temática.';
   const goRoot = () => onNavigate({ category: location.category, group: '' });
   const clearSearch = () => {
+    props.onClearAssistant?.();
     setQuery('');
     setSearch('');
     setPage(1);
@@ -247,8 +264,11 @@ export function LibraryBrowser(props: Props) {
           <input
             ref={input}
             type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            value={props.assistantResults ? props.assistantResults.query : query}
+            onChange={(event) => {
+              props.onClearAssistant?.();
+              setQuery(event.target.value);
+            }}
             placeholder="¿Qué quieres ver hoy?"
             aria-label="Buscar contenido"
           />
@@ -436,10 +456,10 @@ export function LibraryBrowser(props: Props) {
                 className="catalog-grid"
                 style={{ gridTemplateColumns: `repeat(${columns || 1}, minmax(0, 1fr))` }}
               >
-                {data.items.map((item) =>
+                {data.items.map((item, index) =>
                   item.itemType === 'series' ? (
                     <SeriesCollection
-                      key={item.id}
+                      key={props.assistantResults ? item.id + ':' + index : item.id}
                       series={item}
                       onFavorite={() => props.onFavorite(item)}
                       onOpen={() =>
@@ -452,12 +472,22 @@ export function LibraryBrowser(props: Props) {
                     />
                   ) : (
                     <ChannelCard
-                      key={item.id}
+                      detail={
+                        props.assistantResults?.reply.cards[index]?.detail ||
+                        props.assistantResults?.reply.cards[index]?.rating
+                      }
+                      key={props.assistantResults ? item.id + ':' + index : item.id}
                       channel={item}
                       selected={item.id === props.selectedId}
                       live={props.live}
-                      disabled={props.disabled}
-                      localDisabled={props.localDisabled}
+                      disabled={
+                        props.disabled ||
+                        props.assistantResults?.reply.cards[index]?.playable === false
+                      }
+                      localDisabled={
+                        props.localDisabled ||
+                        props.assistantResults?.reply.cards[index]?.playable === false
+                      }
                       onWatch={() => props.onWatch(item)}
                       onEmit={() => props.onEmit(item)}
                       onFavorite={() => props.onFavorite(item)}

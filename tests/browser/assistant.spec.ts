@@ -86,7 +86,10 @@ test('assistant searches locally under broadcast, rejects unrelated questions an
   await assistant.getByLabel('Pregunta al asistente').fill('Busca Matrix');
   await assistant.getByRole('button', { name: 'Enviar pregunta' }).click();
   await expect(assistant.getByText('1 coincidencia en tu catálogo.')).toBeVisible();
-  await expect(assistant.getByRole('button', { name: 'Ver yo', exact: true })).toBeVisible();
+  await expect(assistant.getByRole('button', { name: 'Ver yo', exact: true })).toHaveCount(0);
+  await expect(
+    page.locator('.library-pane .channel-card').filter({ hasText: 'Matrix' }),
+  ).toBeVisible();
   const boot = await (await request.get(base + '/api/bootstrap')).json();
   expect(boot.status.stream.phase).toBe('idle');
   expect(boot.status.local.phase).toBe('idle');

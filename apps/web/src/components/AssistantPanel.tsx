@@ -12,6 +12,7 @@ import { ChromeAssistant } from '../lib/assistant-chrome.js';
 
 type Turn = { question: string; reply: AssistantReply; page: number };
 export function AssistantPanel({
+  onResults,
   token,
   revision,
   disabled,
@@ -20,6 +21,7 @@ export function AssistantPanel({
   onEmit,
   onSeries,
 }: {
+  onResults: (reply: AssistantReply, query: string) => void;
   token: string;
   revision: string;
   disabled: boolean;
@@ -152,6 +154,7 @@ export function AssistantPanel({
         signal,
       );
       signal.throwIfAborted();
+      if (reply.cards.length || reply.total === 0) onResults(reply, q);
       setTurns((old) => [...old, { question: q, reply, page }].slice(-6));
       setText('');
     }, 60000);
@@ -301,35 +304,6 @@ export function AssistantPanel({
               <article key={index} className="assistant-turn">
                 <p className="assistant-question">{turn.question}</p>
                 <p>{turn.reply.text}</p>
-                {turn.reply.cards.map((card, i) => (
-                  <div className="assistant-card" key={`${card.item.id}-${i}`}>
-                    <strong>{card.item.name}</strong>
-                    {card.detail && <small>{card.detail}</small>}
-                    {card.rating && <small>{card.rating}</small>}
-                    <div>
-                      {'itemType' in card.item && card.item.itemType === 'series' ? (
-                        <button disabled={disabled} onClick={() => onSeries(card.item.id)}>
-                          Ver temporadas
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            disabled={disabled || playbackDisabled || card.playable === false}
-                            onClick={() => action(card.item, 'emit')}
-                          >
-                            Emitir
-                          </button>
-                          <button
-                            disabled={disabled || playbackDisabled || card.playable === false}
-                            onClick={() => action(card.item, 'watch')}
-                          >
-                            Ver yo
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ))}
                 {turn.reply.updatedAt && (
                   <small>
                     Guía actualizada: {new Date(turn.reply.updatedAt).toLocaleString('es')}
