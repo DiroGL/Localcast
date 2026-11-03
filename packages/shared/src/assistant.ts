@@ -193,6 +193,10 @@ export function basicIntent(text: string): AssistantIntent {
     result.category = 'tv';
   } else if (asksRating(text)) result.action = asksExternal(text) ? 'external' : 'rating';
   else if (
+    (/\b(partidos?|champions|europa league|conference league|mundial|eurocopa|nba|motogp|formula 1)\b/.test(
+      n,
+    ) &&
+      !/\b(canal(?:es)?|cuantos|cuantas|total|favoritos?)\b/.test(n)) ||
     /\b(echan|echando|ponen|poniendo|emiten|emitiendo|programacion|programas?|guia|epg|diferido)\b/.test(
       n,
     ) ||

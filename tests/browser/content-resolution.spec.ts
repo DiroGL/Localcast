@@ -105,12 +105,10 @@ test('a plain film title ignores year/quality decorations, shows large variants 
   await expect(page.locator('.library-pane .channel-card h3')).toHaveText(['1917 (2019)']);
   await input.fill('Información sobre el canal La 1');
   await input.press('Enter');
-  await expect(
-    chat.getByText(/No hay ninguna conexión web disponible/),
-  ).toBeVisible();
+  await expect(chat.getByText(/No hay ninguna conexión web disponible/)).toBeVisible();
 });
 
-test('channel web summaries stay in the chat with visible source links and large catalogue cards', async ({
+test('channel web summaries stay in the chat without links and keep large catalogue cards', async ({
   page,
 }) => {
   await page.goto(base);
@@ -118,7 +116,8 @@ test('channel web summaries stay in the chat with visible source links and large
   await page.route('**/api/assistant/query', (route) =>
     route.fulfill({
       json: {
-        text: 'Consulta web: La 1 es un canal de RTVE.',
+        text: 'Consulta web: **La 1** es un canal de RTVE. [Fuente](https://www.rtve.es/)',
+        searchHtml: '<a href="https://www.rtve.es/">Google Search</a>',
         cards: [{ item: channel.items[0] }],
         sources: [
           {
@@ -134,9 +133,9 @@ test('channel web summaries stay in the chat with visible source links and large
     .getByLabel('Pregunta al asistente')
     .fill('Busca en Internet la programación de La 1 para mañana');
   await chat.getByLabel('Pregunta al asistente').press('Enter');
-  await expect(chat.getByRole('link', { name: /RTVE · Programación oficial/ })).toHaveAttribute(
-    'href',
-    'https://www.rtve.es/television/programacion/',
+  await expect(chat.locator('.assistant-turn a, .assistant-turn iframe')).toHaveCount(0);
+  await expect(chat.locator('.assistant-answer p')).toHaveText(
+    'Consulta web: La 1 es un canal de RTVE. Fuente',
   );
   await expect(page.locator('.library-pane .channel-card h3')).toHaveText(['La 1 HD']);
   await expect(chat.locator('.assistant-card')).toHaveCount(0);

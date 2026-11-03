@@ -22,6 +22,7 @@ import {
   type CloudProvider,
 } from '../../../../packages/shared/src/assistant-providers.js';
 import { get } from '../lib/api.js';
+import { plainAssistantText } from '../lib/assistant-text.js';
 import { ChromeAssistant } from '../lib/assistant-chrome.js';
 
 function focusAnswer(container: HTMLDivElement | null) {
@@ -256,13 +257,15 @@ export function AssistantPanel({
       setTurns((old) => [...old, { question: q, reply, page }]);
       setText('');
       const completed = sequence.current;
-      void get<AssistantStatus>('/api/assistant/status', signal).then(current => {
-        if (!signal.aborted && completed === sequence.current) {
-          setStatus(current);
-          setModel(current.model);
-          if (current.model !== fresh.model) setNotice(`Modelo alternativo: ${current.model}`);
-        }
-      }).catch(() => {});
+      void get<AssistantStatus>('/api/assistant/status', signal)
+        .then((current) => {
+          if (!signal.aborted && completed === sequence.current) {
+            setStatus(current);
+            setModel(current.model);
+            if (current.model !== fresh.model) setNotice(`Modelo alternativo: ${current.model}`);
+          }
+        })
+        .catch(() => {});
     }, 60000);
   const connect = () =>
     void perform(async (signal) => {
@@ -290,23 +293,10 @@ export function AssistantPanel({
           <span className="assistant-answer-label">
             <Sparkles size={13} /> Localcast
           </span>
-          <p>{turn.reply.text}</p>
+          <p>{plainAssistantText(turn.reply.text)}</p>
         </div>
         {turn.reply.updatedAt && (
           <small>Guía actualizada: {new Date(turn.reply.updatedAt).toLocaleString('es')}</small>
-        )}
-        {turn.reply.sources?.map((s, i) => (
-          <a key={i} href={s.url} target="_blank" rel="noreferrer">
-            {s.title} ↗
-          </a>
-        ))}
-        {turn.reply.searchHtml && (
-          <iframe
-            title="Fuentes de Google Search"
-            sandbox="allow-popups allow-popups-to-escape-sandbox"
-            referrerPolicy="no-referrer"
-            srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'">${turn.reply.searchHtml}`}
-          />
         )}
         {(turn.reply.total || 0) > turn.page * 5 && turn.reply.cards.length > 0 && (
           <button disabled={working} onClick={() => ask(turn.question, turn.page + 1)}>

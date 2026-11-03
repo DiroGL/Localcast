@@ -10,7 +10,6 @@ import {
   asksExternal,
   asksRating,
   channelWebRequest,
-  contentWebRequest,
   basicIntent,
   normalized,
   question,
@@ -302,17 +301,10 @@ export class AssistantService {
         intent = { ...intent, action: 'outside' };
       // The interpreter classifies semantic media questions. Do not override it with
       // a vocabulary allowlist: valid titles, teams and phrasings are open-ended.
-      if (
-        intent.action === 'guide' &&
-        basicIntent(text).action !== 'guide' &&
-        !contentWebRequest(text)
-      )
-        intent = { ...intent, action: 'outside' };
-      if (
-        (intent.action === 'channel_info' || intent.action === 'web_guide') &&
-        channelWebRequest(text) !== intent.action
-      )
-        intent = { ...intent, action: 'outside' };
+      // Guide/media questions can be identified semantically by any configured
+      // interpreter; they do not need the exact words "Internet" or "programación".
+      if (intent.action === 'outside' && localIntent.action === 'content_info')
+        intent = localIntent;
       if (
         /^(esa|esta|la serie|la pelicula|ella|ese|este|la segunda temporada)$/i.test(
           normalized(intent.query),

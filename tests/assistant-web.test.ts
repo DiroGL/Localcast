@@ -72,3 +72,13 @@ test('native web adapters enable search and keep only answers with provider cita
     /invented/,
   );
 });
+
+import { plainAssistantText } from '../apps/web/src/lib/assistant-text.js';
+test('visible answers remove URLs and escaped markdown while retaining the actual answer', () => {
+  assert.equal(
+    plainAssistantText(
+      'El partido es a las \\*\\*20:00\\*\\*. [UEFA](https://www.uefa.com/) https://example.com/x',
+    ),
+    'El partido es a las 20:00. UEFA',
+  );
+});

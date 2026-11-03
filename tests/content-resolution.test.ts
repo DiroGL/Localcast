@@ -364,19 +364,20 @@ test('real Champions schedule questions and typos use web fallback while unrelat
   try {
     await f.connect();
     for (const q of [
+      'busca partido del atletico de madrid en champions',
       'a que hora son los partidos de champions de mañana',
       'buscame en interne donde echan amñana el atleti bayern',
     ]) {
       const intent = basicIntent(q);
       assert.equal(intent.action, 'guide');
-      assert.equal(intent.when, 'tomorrow');
+      assert.equal(intent.when, q.includes('mañana') || q.includes('amñana') ? 'tomorrow' : 'now');
       const before = f.requests.filter((r) => r.body.tools).length;
       const reply = await f.run(q);
       assert.match(reply.text, /Consulta web/);
       assert.equal(f.requests.filter((r) => r.body.tools).length, before + 1);
       const input = JSON.parse(f.requests.at(-1)!.body.contents[0].parts[0].text);
-      assert.equal(input.period, 'tomorrow');
-      assert.match(input.channel, /champions|atleti bayern/);
+      assert.equal(input.period, q.includes('mañana') || q.includes('amñana') ? 'tomorrow' : 'now');
+      assert.match(input.channel, /champions|atleti bayern|atletico/);
     }
     const before = f.requests.filter((r) => r.body.tools).length;
     for (const q of [
