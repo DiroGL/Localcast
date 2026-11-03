@@ -11,6 +11,7 @@ import type {
 import { normalized, type AssistantIntent } from '../../../../packages/shared/src/assistant.js';
 import { limitedJson } from './gemini.js';
 import { archiveId } from '../../../../packages/shared/src/catchup.js';
+import { programmeMatcher } from './programme-search.js';
 
 type Provider = { origin: string; username: string; password: string; id: string };
 type Metadata = { id: string; name: string; rating: string | null; plot: string; genre: string };
@@ -450,9 +451,7 @@ export class ProviderData {
         return [x.id, safe] as const;
       }),
     );
-    const tokens = normalized(intent.query)
-      .replace(/\b(?:gp|gran premio)\b/g, ' ')
-      .split(' ').filter((t) => t && !['el', 'la', 'los', 'las', 'de', 'del', 'ver', 'catch', 'up', 'catchup'].includes(t));
+    const matchesProgramme = programmeMatcher(intent.query);
     const now = this.clock() / 1000;
     const timeFilter =
       intent.when === 'now'
@@ -477,9 +476,7 @@ export class ProviderData {
         channels.has(x.channel) &&
         (!hideAdult || !adultLabel(x.title + ' ' + x.description)) &&
         (catchup || matchesWhen(x, intent.when, this.clock() / 1000)) &&
-        tokens.every((t) =>
-          normalized(`${channels.get(x.channel)!.name} ${x.title} ${x.description}`).includes(t),
-        ),
+        matchesProgramme(x.title, x.description, channels.get(x.channel)!.name),
     );
     return {
       total: matches.length,
