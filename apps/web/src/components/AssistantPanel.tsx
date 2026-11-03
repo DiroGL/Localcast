@@ -244,6 +244,14 @@ export function AssistantPanel({
       if (reply.cards.length || reply.total === 0) onResults(reply, q);
       setTurns((old) => [...old, { question: q, reply, page }]);
       setText('');
+      const current = await get<AssistantStatus>('/api/assistant/status', signal).catch(
+        () => fresh,
+      );
+      if (!signal.aborted) {
+        setStatus(current);
+        setModel(current.model);
+        if (current.model !== fresh.model) setNotice(`Modelo alternativo: ${current.model}`);
+      }
     }, 60000);
   const connect = () =>
     void perform(async (signal) => {
@@ -399,8 +407,8 @@ export function AssistantPanel({
                 </label>
                 <small>
                   Recomendado: Gemini 3.5 Flash-Lite. La cuota depende de tu proyecto en Google. La
-                  selección automática no elige 3.8 Flash. Durante las consultas no se cambia de
-                  modelo automáticamente.
+                  selección prioriza modelos estables. Si falla uno, se prueba otro disponible con
+                  nivel gratuito; 3.8 Flash queda como último recurso.
                 </small>
                 <a href="https://aistudio.google.com/usage" target="_blank" rel="noreferrer">
                   Ver uso y cuotas ↗

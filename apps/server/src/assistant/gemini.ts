@@ -56,6 +56,30 @@ export async function limitedJson(
   max = 2 * 1024 * 1024,
   observe?: (bytes: number) => void,
 ): Promise<any> {
+  if (response.status === 429) {
+    let detail = 'Puede ser por minuto o por día.';
+    try {
+      const data = await limitedJson(new Response(response.body), 64 * 1024);
+      const violations = (data?.error?.details || []).flatMap((d: any) =>
+        Array.isArray(d.violations) ? d.violations : [],
+      );
+      const metrics = violations
+        .map((v: any) => `${v.quotaMetric || ''} ${v.quotaId || ''}`)
+        .join(' ')
+        .toLowerCase();
+      const scope = /search|ground/.test(metrics) ? 'búsqueda web' : 'generación de texto';
+      if (metrics)
+        detail = `Límite de ${scope}${/per.?day|daily/.test(metrics) ? ' por día' : /per.?minute/.test(metrics) ? ' por minuto' : ''}${violations.some((v: any) => String(v.quotaValue) === '0') ? '; cuota disponible: 0' : ''}.`;
+    } catch {
+      /* Keep a safe generic message; never echo provider payloads or keys. */
+    }
+    throw Object.assign(
+      new Error(
+        `Cuota o límite de frecuencia de Google alcanzado. ${detail} Consulta tus límites en AI Studio; reintenta más tarde o usa Búsqueda básica.`,
+      ),
+      { status: 429 },
+    );
+  }
   if (!response.ok || !response.body)
     throw Object.assign(
       new Error(
@@ -94,7 +118,7 @@ export class Gemini {
   ];
   private calls: number[] = [];
   constructor(private request: typeof fetch = fetch) {}
-  async selectFreeModel(key: string, signal: AbortSignal) {
+  private async availableModels(key: string, signal: AbortSignal) {
     signal.throwIfAborted();
     const available = new Set<string>();
     let pageToken = '';
@@ -128,6 +152,47 @@ export class Gemini {
       pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
       if (!pageToken) break;
     }
+    return available;
+  }
+  async withFallback<T>(
+    key: string,
+    model: string,
+    signal: AbortSignal,
+    task: (model: string) => Promise<T>,
+  ) {
+    signal.throwIfAborted();
+    let last: unknown;
+    try {
+      return { result: await task(model), model };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!this.retryable(error)) throw error;
+      last = error;
+    }
+    const available = await this.availableModels(key, signal);
+    // Retry the actual operation, including Search, rather than spending quota on probes.
+    for (const next of [...Gemini.FREE_MODELS, 'gemini-3.8-flash']) {
+      if (next === model || !available.has(next)) continue;
+      signal.throwIfAborted();
+      try {
+        return { result: await task(next), model: next };
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!this.retryable(error)) throw error;
+        last = error;
+      }
+    }
+    throw last;
+  }
+  private retryable(error: unknown) {
+    return (
+      ['GEMINI_TIMEOUT', 'GEMINI_SEARCH_UNAVAILABLE'].includes(
+        (error as { code?: string }).code || '',
+      ) || [404, 429, 500, 502, 503, 504].includes(Number((error as { status?: number }).status))
+    );
+  }
+  async selectFreeModel(key: string, signal: AbortSignal) {
+    const available = await this.availableModels(key, signal);
     let last: unknown;
     for (const model of Gemini.FREE_MODELS) {
       if (!available.has(model)) continue;
@@ -220,8 +285,11 @@ export class Gemini {
       return await this.generate(key, model, payload, signal);
     } catch (error) {
       if ([400, 403].includes(Number((error as { status?: number }).status)))
-        throw new Error(
-          'Google Search no está disponible para este modelo o proyecto. Revisa en AI Studio el acceso y las condiciones de búsqueda web; la clave puede servir para el chat aunque esta función no esté habilitada.',
+        throw Object.assign(
+          new Error(
+            'Google Search no está disponible para este modelo o proyecto. Revisa en AI Studio el acceso y las condiciones de búsqueda web; la clave puede servir para el chat aunque esta función no esté habilitada.',
+          ),
+          { code: 'GEMINI_SEARCH_UNAVAILABLE' },
         );
       throw error;
     }

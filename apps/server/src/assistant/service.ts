@@ -175,7 +175,9 @@ export class AssistantService {
       else if (this.mode === 'gemini') {
         const key = await this.credentials.get();
         if (!key) throw new Error('Conecta Gemini o selecciona Búsqueda básica.');
-        intent = await this.gemini.interpret(key, this.model, text, combined);
+        intent = await this.cloud(key, combined, (model) =>
+          this.gemini.interpret(key, model, text, combined),
+        );
       } else intent = basicIntent(text);
       if (intent.action === 'outside' && text.trim().length <= 200) {
         const exact = this.catalog.library({
@@ -300,13 +302,15 @@ export class AssistantService {
         };
       const key = await this.credentials.get();
       if (!key) throw new Error('Conecta Gemini.');
-      const result = await this.gemini.channelSearch(
-        key,
-        this.model,
-        cleanContentTitle(resolved.item.name),
-        intent.action === 'web_guide' ? 'guide' : 'info',
-        intent.when,
-        signal,
+      const result = await this.cloud(key, signal, (model) =>
+        this.gemini.channelSearch(
+          key,
+          model,
+          cleanContentTitle(resolved.item!.name),
+          intent.action === 'web_guide' ? 'guide' : 'info',
+          intent.when,
+          signal,
+        ),
       );
       return { ...result, cards };
     }
@@ -449,11 +453,13 @@ export class AssistantService {
           return { text: 'Indica qué valoración externa quieres consultar.', cards };
         const key = await this.credentials.get();
         if (!key) throw new Error('Conecta Gemini.');
-        const searched = await this.gemini.ratingSearch(
-          key,
-          this.model,
-          `${cleanContentTitle(item.name)} (${item.year || 'año no indicado'}) · ${item.category === 'series' ? 'serie' : 'película'}`,
-          signal,
+        const searched = await this.cloud(key, signal, (model) =>
+          this.gemini.ratingSearch(
+            key,
+            model,
+            `${cleanContentTitle(item.name)} (${item.year || 'año no indicado'}) · ${item.category === 'series' ? 'serie' : 'película'}`,
+            signal,
+          ),
         );
         return { ...searched, cards };
       }
@@ -471,6 +477,19 @@ export class AssistantService {
       total: library.total,
     };
   }
+  private async cloud<T>(
+    key: string,
+    signal: AbortSignal,
+    task: (model: string) => Promise<T>,
+  ): Promise<T> {
+    const epoch = this.epoch;
+    const response = await this.gemini.withFallback(key, this.model, signal, task);
+    signal.throwIfAborted();
+    if (epoch !== this.epoch || this.mode !== 'gemini')
+      throw new Error('La configuración ha cambiado. Repite la consulta.');
+    if (response.model !== this.model) await this.savePreferences('gemini', response.model);
+    return response.result;
+  }
   private async contentWebSearch(
     subject: string,
     kind: 'guide' | 'info',
@@ -485,14 +504,8 @@ export class AssistantService {
     const key = await this.credentials.get();
     if (!key) throw new Error('Conecta Gemini.');
     try {
-      return await this.gemini.channelSearch(
-        key,
-        this.model,
-        subject,
-        kind,
-        when,
-        signal,
-        'content',
+      return await this.cloud(key, signal, (model) =>
+        this.gemini.channelSearch(key, model, subject, kind, when, signal, 'content'),
       );
     } catch (error) {
       signal.throwIfAborted();
