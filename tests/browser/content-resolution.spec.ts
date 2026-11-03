@@ -99,7 +99,7 @@ test('a plain film title ignores year/quality decorations, shows large variants 
   await expect(chat.locator('.assistant-card')).toHaveCount(0);
   await input.fill('Busca La bola negra (2025) (4K)');
   await input.press('Enter');
-  await expect(chat.getByText('2 coincidencias en tu catálogo.')).toHaveCount(2);
+  await expect(chat.getByText('2 coincidencias en tu catálogo.')).toHaveCount(1);
   await input.fill('1917');
   await input.press('Enter');
   await expect(page.locator('.library-pane .channel-card h3')).toHaveText(['1917 (2019)']);

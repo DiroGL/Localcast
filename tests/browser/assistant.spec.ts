@@ -398,3 +398,45 @@ test('TV guide opens all channels and filters by exact channel from its icon', a
   expect(refreshes).toBe(0);
   expect(snapshots).toBe(1);
 });
+
+test('compact chat focuses the reply and full history retains more than six questions in an accessible modal', async ({
+  page,
+}) => {
+  await page.route('**/api/assistant/query', (route) =>
+    route.fulfill({ json: { text: 'Respuesta de prueba. '.repeat(50), cards: [] } }),
+  );
+  await page.goto(base);
+  const assistant = page.getByRole('region', { name: 'Asistente de Localcast' });
+  for (let i = 1; i <= 8; i++) {
+    await assistant.getByLabel('Pregunta al asistente').fill('Consulta número ' + i);
+    await assistant.getByRole('button', { name: 'Enviar pregunta' }).click();
+    await expect(assistant.getByLabel('Pregunta al asistente')).toHaveValue('');
+    await expect(assistant.locator('.assistant-turn')).toHaveCount(1);
+  }
+  const answerPosition = await assistant.locator('.assistant-history').evaluate((el) => {
+    const log = el.getBoundingClientRect();
+    const answer = el.querySelector('.assistant-answer')!.getBoundingClientRect();
+    return { top: answer.top - log.top, bottom: answer.bottom - log.bottom };
+  });
+  expect(answerPosition.top).toBeGreaterThanOrEqual(0);
+  expect(answerPosition.top).toBeLessThan(30);
+  expect(answerPosition.bottom).toBeGreaterThan(0);
+  await assistant.getByRole('button', { name: 'Abrir historial completo' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Todos los mensajes' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.assistant-turn')).toHaveCount(8);
+  await expect(dialog.getByText('Consulta número 1', { exact: true })).toHaveCount(1);
+  await expect(dialog.getByText('Consulta número 8', { exact: true })).toHaveCount(1);
+  await page.screenshot({ path: 'artifacts/assistant-history-desktop.png' });
+  await page.setViewportSize({ width: 320, height: 850 });
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(dialog.getByRole('button', { name: 'Cerrar historial' })).toBeVisible();
+  await page.screenshot({ path: 'artifacts/assistant-history-mobile.png' });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(assistant.getByRole('button', { name: 'Abrir historial completo' })).toBeFocused();
+  await assistant.getByRole('button', { name: 'Abrir historial completo' }).click();
+  await expect(dialog.locator('.assistant-turn')).toHaveCount(8);
+  await dialog.getByRole('button', { name: 'Cerrar historial' }).click();
+  await expect(assistant.getByLabel('Pregunta al asistente')).toBeEnabled();
+});

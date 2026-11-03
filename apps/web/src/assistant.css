@@ -216,3 +216,214 @@
     max-height: 300px;
   }
 }
+/* Conversation card */
+.assistant-panel {
+  margin: 8px 12px 20px;
+  padding: 16px;
+  border: 1px solid #304b3c;
+  border-radius: 18px;
+  background: linear-gradient(155deg, #192b22, #101d17 65%);
+  box-shadow: 0 12px 32px #0002;
+}
+.assistant-header-actions {
+  display: flex;
+  gap: 5px;
+}
+.assistant-panel .assistant-header-actions button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: #a8c3b2;
+}
+.assistant-panel .assistant-title {
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  gap: 8px;
+}
+.assistant-mode {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 7px 0 18px;
+  font-size: 10px;
+}
+.assistant-mode::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #a0ddba;
+}
+.assistant-history {
+  max-height: 280px;
+  padding: 0 4px;
+  scrollbar-gutter: stable;
+  scroll-behavior: auto;
+}
+.assistant-turn {
+  margin: 0 0 18px;
+}
+.assistant-panel .assistant-question,
+.assistant-modal .assistant-question {
+  margin: 0 0 20px 24px;
+  padding: 10px 13px;
+  border: 1px solid #3e5f4b;
+  border-radius: 13px 13px 3px 13px;
+  background: #284132;
+  color: #dcebe1;
+  font-size: 12px;
+}
+.assistant-answer {
+  padding: 0 2px 8px;
+  white-space: pre-wrap;
+}
+.assistant-answer-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #98d6b2;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.assistant-answer p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #e3eee7;
+}
+.assistant-panel .assistant-empty {
+  padding: 16px 8px 22px;
+  margin: 0;
+  color: #aac0b2;
+  line-height: 1.8;
+}
+.assistant-panel form {
+  background: #0b1710;
+  border: 1px solid #3d5b48;
+  border-radius: 13px;
+  padding: 5px;
+  align-items: flex-end;
+  gap: 3px;
+}
+.assistant-panel form textarea {
+  border: 0;
+  background: transparent;
+  padding: 9px 6px;
+  font-size: 12px;
+  resize: none;
+  min-height: 52px;
+}
+.assistant-panel form button {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 0;
+  border-radius: 10px;
+  color: #11251a;
+  background: #b9e8c9;
+}
+.assistant-panel form button:hover:not(:disabled) {
+  background: #d0f5dc;
+}
+.assistant-notice:empty {
+  display: none;
+}
+.assistant-panel .assistant-guide {
+  padding-top: 12px;
+  margin: 15px 0 0;
+  border-color: #2b4335;
+  font-size: 11px;
+}
+.assistant-panel .assistant-settings {
+  background: #0e1b14;
+}
+.assistant-modal {
+  width: min(800px, calc(100vw - 32px));
+  max-width: none;
+  height: min(820px, calc(100dvh - 48px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid #3b5b48;
+  border-radius: 22px;
+  background: #101e16;
+  color: #dcebe1;
+  box-shadow: 0 24px 100px #0009;
+  overflow: hidden;
+}
+.assistant-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+.assistant-modal::backdrop {
+  background: #030a07bd;
+  backdrop-filter: blur(8px);
+}
+.assistant-panel .assistant-modal header {
+  flex: 0 0 auto;
+  padding: 24px 28px;
+  border-bottom: 1px solid #2b4435;
+  align-items: flex-start;
+}
+.assistant-eyebrow {
+  color: #8db79d;
+  font-size: 10px;
+  letter-spacing: 0.13em;
+  font-weight: 700;
+}
+.assistant-modal h2 {
+  margin: 8px 0 4px;
+  font-size: 25px;
+  letter-spacing: -0.04em;
+}
+.assistant-modal header p {
+  margin: 0;
+  color: #9bb3a4;
+  font-size: 12px;
+}
+.assistant-modal header button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+}
+.assistant-modal .assistant-modal-log {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding: 28px clamp(16px, 5vw, 48px);
+}
+.assistant-modal .assistant-turn {
+  margin-bottom: 36px;
+}
+.assistant-modal .assistant-question {
+  margin-left: auto;
+  width: fit-content;
+  max-width: 85%;
+  font-size: 14px;
+}
+.assistant-modal .assistant-answer p {
+  font-size: 15px;
+}
+.assistant-modal footer {
+  flex: 0 0 auto;
+  padding: 15px 24px;
+  border-top: 1px solid #2b4435;
+  font-size: 11px;
+  color: #9bb3a4;
+}
+@media (max-width: 600px) {
+  .assistant-modal {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 24px);
+    border-radius: 16px;
+  }
+  .assistant-panel .assistant-modal header {
+    padding: 18px;
+  }
+  .assistant-modal h2 {
+    font-size: 21px;
+  }
+}

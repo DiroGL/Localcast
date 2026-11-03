@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { MessageCircle, ChevronDown, ChevronUp, Settings2, Send, X } from 'lucide-react';
+import {
+  MessageCircle,
+  ChevronDown,
+  ChevronUp,
+  Settings2,
+  Send,
+  X,
+  Expand,
+  Sparkles,
+} from 'lucide-react';
 import type { Channel, LibraryItem } from '../../../../packages/shared/src/index.js';
 import {
   question,
@@ -9,6 +18,85 @@ import {
 } from '../../../../packages/shared/src/assistant.js';
 import { get } from '../lib/api.js';
 import { ChromeAssistant } from '../lib/assistant-chrome.js';
+
+function focusAnswer(container: HTMLDivElement | null) {
+  if (!container) return;
+  const answer = container.querySelector<HTMLElement>(
+    '.assistant-turn:last-child .assistant-answer',
+  );
+  if (!answer) return;
+  const offset =
+    answer.getBoundingClientRect().top -
+    container.getBoundingClientRect().top +
+    container.scrollTop;
+  container.scrollTop = Math.max(
+    0,
+    offset - Math.max(16, (container.clientHeight - answer.clientHeight) / 2),
+  );
+}
+
+function HistoryModal({
+  children,
+  count,
+  onClose,
+}: {
+  children: React.ReactNode;
+  count: number;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const element = dialog.current;
+    element?.showModal();
+    focusAnswer(log.current);
+    return () => {
+      element?.close();
+      previous?.focus({ preventScroll: true });
+    };
+  }, []);
+  useEffect(() => {
+    focusAnswer(log.current);
+  }, [count]);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => focusAnswer(log.current));
+    if (log.current) observer.observe(log.current);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="assistant-modal"
+      aria-labelledby="assistant-history-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClose={onClose}
+    >
+      <header>
+        <div>
+          <span className="assistant-eyebrow">LOCALCAST · CONVERSACIÓN</span>
+          <h2 id="assistant-history-title">Todos los mensajes</h2>
+          <p>{count} consultas en esta sesión</p>
+        </div>
+        <button autoFocus onClick={onClose} aria-label="Cerrar historial">
+          <X size={20} />
+        </button>
+      </header>
+      <div
+        ref={log}
+        className="assistant-history assistant-modal-log"
+        role="log"
+        aria-label="Historial completo"
+      >
+        {children}
+      </div>
+      <footer>Conversación de esta sesión · Los resultados se muestran en la biblioteca</footer>
+    </dialog>
+  );
+}
 
 type Turn = { question: string; reply: AssistantReply; page: number };
 export function AssistantPanel({
@@ -30,6 +118,7 @@ export function AssistantPanel({
   onEmit: (c: Channel) => void;
   onSeries: (id: string) => void;
 }) {
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [open, setOpen] = useState(true),
     [configure, setConfigure] = useState(false);
@@ -68,7 +157,6 @@ export function AssistantPanel({
     const abort = new AbortController();
     cancel();
     chrome.current.close();
-    setTurns([]);
     setError('');
     get<AssistantStatus>('/api/assistant/status', abort.signal)
       .then((s) => {
@@ -87,8 +175,8 @@ export function AssistantPanel({
     };
   }, [revision]);
   useEffect(() => {
-    if (history.current) history.current.scrollTop = history.current.scrollHeight;
-  }, [turns, working]);
+    focusAnswer(history.current);
+  }, [turns, open]);
   const perform = async (task: (signal: AbortSignal) => Promise<void>, timeout = 35000) => {
     if (working) return;
     const abort = new AbortController(),
@@ -128,7 +216,6 @@ export function AssistantPanel({
         signal,
       );
       setStatus(s);
-      setTurns([]);
       setNotice(
         mode === 'chrome'
           ? 'IA de Chrome lista. Las preguntas se procesan en este equipo.'
@@ -141,7 +228,6 @@ export function AssistantPanel({
         fresh = await get<AssistantStatus>('/api/assistant/status', signal);
       if (fresh.revision !== status?.revision || fresh.mode !== status?.mode) {
         setStatus(fresh);
-        setTurns([]);
         chrome.current.close();
         throw new Error('La biblioteca o el modo han cambiado. Repite la consulta.');
       }
@@ -156,7 +242,7 @@ export function AssistantPanel({
       );
       signal.throwIfAborted();
       if (reply.cards.length || reply.total === 0) onResults(reply, q);
-      setTurns((old) => [...old, { question: q, reply, page }].slice(-6));
+      setTurns((old) => [...old, { question: q, reply, page }]);
       setText('');
     }, 60000);
   const connect = () =>
@@ -169,7 +255,6 @@ export function AssistantPanel({
       setKey('');
       setStatus(s);
       setConfigure(false);
-      setTurns([]);
       chrome.current.close();
       setModel(s.model);
       setNotice('Gemini conectado · ' + s.model);
@@ -178,6 +263,39 @@ export function AssistantPanel({
     if ('itemType' in item && item.itemType === 'series') onSeries(item.id);
     else (mode === 'watch' ? onWatch : onEmit)(item as Channel);
   };
+  const renderTurns = (messages: Turn[]) =>
+    messages.map((turn, index) => (
+      <article key={index} className="assistant-turn">
+        <p className="assistant-question">{turn.question}</p>
+        <div className="assistant-answer">
+          <span className="assistant-answer-label">
+            <Sparkles size={13} /> Localcast
+          </span>
+          <p>{turn.reply.text}</p>
+        </div>
+        {turn.reply.updatedAt && (
+          <small>Guía actualizada: {new Date(turn.reply.updatedAt).toLocaleString('es')}</small>
+        )}
+        {turn.reply.sources?.map((s, i) => (
+          <a key={i} href={s.url} target="_blank" rel="noreferrer">
+            {s.title} ↗
+          </a>
+        ))}
+        {turn.reply.searchHtml && (
+          <iframe
+            title="Fuentes de Google Search"
+            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            referrerPolicy="no-referrer"
+            srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'">${turn.reply.searchHtml}`}
+          />
+        )}
+        {(turn.reply.total || 0) > turn.page * 5 && turn.reply.cards.length > 0 && (
+          <button disabled={working} onClick={() => ask(turn.question, turn.page + 1)}>
+            Ver más resultados
+          </button>
+        )}
+      </article>
+    ));
   return (
     <section className="assistant-panel" aria-label="Asistente de Localcast">
       <header>
@@ -195,16 +313,25 @@ export function AssistantPanel({
           <MessageCircle size={18} /> Asistente{' '}
           {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
-        <button
-          aria-label="Configurar asistente"
-          aria-expanded={configure}
-          onClick={() => {
-            setOpen(true);
-            setConfigure(!configure);
-          }}
-        >
-          <Settings2 size={17} />
-        </button>
+        <div className="assistant-header-actions">
+          <button
+            aria-label="Abrir historial completo"
+            title="Ver todos los mensajes"
+            onClick={() => setHistoryOpen(true)}
+          >
+            <Expand size={16} />
+          </button>
+          <button
+            aria-label="Configurar asistente"
+            aria-expanded={configure}
+            onClick={() => {
+              setOpen(true);
+              setConfigure(!configure);
+            }}
+          >
+            <Settings2 size={17} />
+          </button>
+        </div>
       </header>
       {open && (
         <>
@@ -271,9 +398,9 @@ export function AssistantPanel({
                   />
                 </label>
                 <small>
-                  Recomendado: Gemini 3.5 Flash-Lite. La cuota depende de tu proyecto en Google.
-                  La selección automática no elige 3.8 Flash. Durante las consultas no se cambia
-                  de modelo automáticamente.
+                  Recomendado: Gemini 3.5 Flash-Lite. La cuota depende de tu proyecto en Google. La
+                  selección automática no elige 3.8 Flash. Durante las consultas no se cambia de
+                  modelo automáticamente.
                 </small>
                 <a href="https://aistudio.google.com/usage" target="_blank" rel="noreferrer">
                   Ver uso y cuotas ↗
@@ -294,7 +421,6 @@ export function AssistantPanel({
                         const s = await api<AssistantStatus>('gemini/disconnect', {}, signal);
                         setStatus(s);
                         setKey('');
-                        setTurns([]);
                       })
                     }
                   >
@@ -320,35 +446,7 @@ export function AssistantPanel({
                 ahora en La 1?».
               </p>
             )}
-            {turns.map((turn, index) => (
-              <article key={index} className="assistant-turn">
-                <p className="assistant-question">{turn.question}</p>
-                <p>{turn.reply.text}</p>
-                {turn.reply.updatedAt && (
-                  <small>
-                    Guía actualizada: {new Date(turn.reply.updatedAt).toLocaleString('es')}
-                  </small>
-                )}
-                {turn.reply.sources?.map((s, i) => (
-                  <a key={i} href={s.url} target="_blank" rel="noreferrer">
-                    {s.title} ↗
-                  </a>
-                ))}
-                {turn.reply.searchHtml && (
-                  <iframe
-                    title="Fuentes de Google Search"
-                    sandbox="allow-popups allow-popups-to-escape-sandbox"
-                    referrerPolicy="no-referrer"
-                    srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'">${turn.reply.searchHtml}`}
-                  />
-                )}
-                {(turn.reply.total || 0) > turn.page * 5 && turn.reply.cards.length > 0 && (
-                  <button disabled={working} onClick={() => ask(turn.question, turn.page + 1)}>
-                    Ver más resultados
-                  </button>
-                )}
-              </article>
-            ))}
+            {renderTurns(turns.slice(-1))}
           </div>
           <div role="status" className="assistant-notice">
             {notice || (working ? 'Consultando…' : '')}
@@ -373,7 +471,7 @@ export function AssistantPanel({
               maxLength={2000}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Pregunta sobre Localcast…"
+              placeholder="¿Qué quieres ver?"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -397,8 +495,8 @@ export function AssistantPanel({
           <details className="assistant-guide">
             <summary>Guía guardada · {status?.guide.channels || 0} canales</summary>
             <p>
-              Actualizar consulta solo metadatos del proveedor, sin abrir vídeo. Hasta 40 canales
-              por actualización; indica un nombre para limitarla.
+              Actualizar consulta solo metadatos del proveedor, sin abrir vídeo. Indica un nombre de
+              canal para limitar la actualización.
             </p>
             <label>
               Canal
@@ -430,6 +528,17 @@ export function AssistantPanel({
             )}
           </details>
         </>
+      )}
+      {historyOpen && (
+        <HistoryModal count={turns.length} onClose={() => setHistoryOpen(false)}>
+          {!turns.length ? (
+            <p className="assistant-empty">
+              Todavía no hay mensajes. Haz tu primera pregunta en el chat.
+            </p>
+          ) : (
+            renderTurns(turns)
+          )}
+        </HistoryModal>
       )}
     </section>
   );
