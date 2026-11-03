@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { titleIdentity } from '../../../../packages/shared/src/content-title.js';
 import { createHash } from 'node:crypto';
 import { adultLabel, type Catalog } from '../../../../packages/catalog/src/index.js';
 import type {
@@ -82,8 +83,9 @@ export function matchesWhen(
   if (when === 'now') return p.start <= now && p.end > now;
   if (when === 'next') return p.start > now && p.start <= now + 86400;
   const target =
-    when === 'yesterday'
-      ? new Date(dayKey(now, p.zone) + 'T12:00:00Z').getTime() / 1000 - 86400
+    when === 'yesterday' || when === 'tomorrow'
+      ? new Date(dayKey(now, p.zone) + 'T12:00:00Z').getTime() / 1000 +
+        (when === 'yesterday' ? -86400 : 86400)
       : now;
   if (dayKey(p.start, p.zone) !== dayKey(target, p.zone)) return false;
   if (when === 'tonight')
@@ -99,11 +101,7 @@ export function matchesWhen(
   return true;
 }
 function titleKey(s: string) {
-  return normalized(s)
-    .replace(/\b(?:19|20)\d{2}\b/g, '')
-    .replace(/\b(?:hd|fhd|uhd|4k|1080p|720p|es|esp)\b/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return titleIdentity(s);
 }
 
 export class ProviderData {
@@ -354,7 +352,10 @@ export class ProviderData {
         ? [now, now]
         : intent.when === 'next'
           ? [now, now + 86400]
-          : [now - (intent.when === 'yesterday' ? 60 : 36) * 3600, now + 36 * 3600];
+          : [
+              now - (intent.when === 'yesterday' ? 60 : 36) * 3600,
+              now + (intent.when === 'tomorrow' ? 60 : 36) * 3600,
+            ];
     const rows = this.db
       .prepare(`SELECT * FROM guide WHERE ${timeFilter} ORDER BY start,channel LIMIT 50000`)
       .all(...bounds) as unknown as Programme[];
@@ -476,6 +477,12 @@ export class ProviderData {
     }
     if (kind === 'movies') return rows.find((x) => x.id === p.id) || null;
     const matches = rows.filter((x) => titleKey(x.name) === titleKey(item.name));
+    if (matches.length > 1 && item.year) {
+      const byYear = matches.filter(
+        (x) => Number(/[\[(]((?:19|20)\d{2})[\])]/.exec(x.name)?.[1]) === item.year,
+      );
+      if (byYear.length === 1) return byYear[0];
+    }
     return matches.length === 1 ? matches[0] : null;
   }
 }

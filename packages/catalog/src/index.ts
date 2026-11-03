@@ -1,4 +1,5 @@
 import { expandSearch } from './search-relations.js';
+import { cleanContentTitle, titleIdentity } from '../../shared/src/content-title.js';
 import { DatabaseSync } from 'node:sqlite';
 import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -19,6 +20,7 @@ import type {
 
 export const LIBRARY_VERSION = '2';
 export interface CatalogQuery {
+  exactTitle?: string;
   searchExpression?: string;
   inferredCategory?: Category;
   combineFilters?: boolean;
@@ -64,6 +66,10 @@ function filter(options: CatalogQuery) {
   const where: string[] = [],
     args: (string | number)[] = [];
   if (options.hideAdult) where.push(VISIBLE);
+  if (options.exactTitle) {
+    where.push('title_identity(COALESCE(c.series_name,c.name))=?');
+    args.push(titleIdentity(options.exactTitle));
+  }
   const query = (options.query ?? '').trim().slice(0, 200);
   if (query) {
     const tokens =
@@ -122,6 +128,9 @@ export class Catalog {
   readonly db: DatabaseSync;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    this.db.function('title_identity', { deterministic: true }, (value) =>
+      titleIdentity(String(value)),
+    );
     this.db.function('is_adult', { deterministic: true }, (name, group) =>
       Number(adultLabel(String(name)) || adultLabel(String(group))),
     );
@@ -268,6 +277,7 @@ export class Catalog {
     };
   }
   library(options: CatalogQuery): LibraryPage {
+    if (options.query) options = { ...options, query: cleanContentTitle(options.query) };
     const { limit, page, offset } = paging(options);
     const expansion = options.query?.trim()
       ? expandSearch(options.query, (prefix) =>

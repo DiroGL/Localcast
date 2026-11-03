@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { Catalog } from '../../../../packages/catalog/src/index.js';
+import type { Catalog, CatalogQuery } from '../../../../packages/catalog/src/index.js';
 import {
   asksExternal,
   asksRating,
+  channelWebRequest,
   basicIntent,
   normalized,
   question,
@@ -17,6 +18,11 @@ import {
 import { CredentialStore } from './credentials.js';
 import { Gemini } from './gemini.js';
 import { ProviderData } from './provider.js';
+import {
+  cleanContentTitle,
+  explicitTitleYear,
+} from '../../../../packages/shared/src/content-title.js';
+import { identifyContent, preferExactTitle } from './content-resolution.js';
 
 export class AssistantService {
   private mode: AssistantMode = 'basic';
@@ -153,16 +159,31 @@ export class AssistantService {
       epoch = this.epoch;
     try {
       let intent: AssistantIntent;
-      if (this.mode === 'chrome') intent = validateIntent(value.intent);
+      if (channelWebRequest(text) && !asksRating(text)) intent = basicIntent(text);
+      else if (this.mode === 'chrome') intent = validateIntent(value.intent);
       else if (this.mode === 'gemini') {
         const key = await this.credentials.get();
         if (!key) throw new Error('Conecta Gemini o selecciona Búsqueda básica.');
         intent = await this.gemini.interpret(key, this.model, text, combined);
       } else intent = basicIntent(text);
+      if (intent.action === 'outside' && text.trim().length <= 200) {
+        const exact = this.catalog.library({
+          query: cleanContentTitle(text),
+          exactTitle: text,
+          hideAdult: this.hideAdult(),
+          limit: 1,
+        });
+        if (exact.total) intent = { ...intent, action: 'search', query: cleanContentTitle(text) };
+      }
       // Tool access is authorised by the original question, not the model's output.
       if (intent.action === 'external' && !asksExternal(text))
         intent = { ...intent, action: 'outside' };
       if (intent.action === 'rating' && !asksRating(text))
+        intent = { ...intent, action: 'outside' };
+      if (
+        (intent.action === 'channel_info' || intent.action === 'web_guide') &&
+        channelWebRequest(text) !== intent.action
+      )
         intent = { ...intent, action: 'outside' };
       if (
         /^(esa|esta|la serie|la pelicula|ella|ese|este|la segunda temporada)$/i.test(
@@ -221,19 +242,71 @@ export class AssistantService {
           : 'No aparece en la guía disponible. Actualízala por canal; puede faltar cobertura o programación actual/futura.',
       };
     }
-    const yearMatch = /\b(?:19|20)\d{2}\b/.exec(intent.query);
+    if (intent.action === 'channel_info' || intent.action === 'web_guide') {
+      const resolved = identifyContent(this.catalog, {
+        query: intent.query,
+        category: 'tv',
+        combineFilters: true,
+        hideAdult: this.hideAdult(),
+      });
+      const cards = resolved.item
+        ? [{ item: resolved.item }]
+        : resolved.alternatives.slice((page - 1) * 5, page * 5).map((item) => ({ item }));
+      if (!intent.query || !resolved.item)
+        return {
+          text: resolved.result.total
+            ? '¿Qué canal quieres consultar? Indica su nombre completo; las versiones de calidad se consideran el mismo canal.'
+            : 'No encuentro ese canal en tu catálogo. Indica su nombre.',
+          cards,
+          total: resolved.alternatives.length,
+        };
+      if (this.mode !== 'gemini')
+        return {
+          text: 'Para consultar información o programación de canales en Internet, conecta y selecciona Gemini. La búsqueda normal y la guía guardada siguen siendo locales.',
+          cards,
+        };
+      const key = await this.credentials.get();
+      if (!key) throw new Error('Conecta Gemini.');
+      const result = await this.gemini.channelSearch(
+        key,
+        this.model,
+        cleanContentTitle(resolved.item.name),
+        intent.action === 'web_guide' ? 'guide' : 'info',
+        intent.when,
+        signal,
+      );
+      return { ...result, cards };
+    }
+    const cleanedQuery = cleanContentTitle(intent.query);
+    const titleYear = explicitTitleYear(original);
+    const possibleYear = /^(?:19|20)\d{2}$/.exec(cleanedQuery);
+    const numericTitleExists =
+      possibleYear &&
+      this.catalog.library({
+        query: cleanedQuery,
+        exactTitle: cleanedQuery,
+        category: intent.category || undefined,
+        combineFilters: true,
+        hideAdult: this.hideAdult(),
+        limit: 1,
+      }).total > 0;
+    const yearMatch =
+      possibleYear &&
+      (!numericTitleExists || /\b(?:de|del|ano)\s+(?:19|20)\d{2}\b/.test(normalized(original)))
+        ? possibleYear
+        : null;
     const threshold = asksRating(original)
       ? /(?:mas de|superior a|mayor que|al menos)\s+(?:un\s+)?(\d+(?:[.,]\d+)?)/.exec(
           original.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase(),
         )
       : null;
-    const query = (yearMatch ? intent.query.replace(yearMatch[0], '').trim() : intent.query)
+    const query = (yearMatch ? '' : cleanedQuery)
       .replace(
         /\b(?:con\s+)?(?:m[aá]s de|superior a|mayor que|al menos)\s+(?:un\s+)?\d+(?:[., ]\d+)?(?:\s+(?:de nota|puntos))?\b/gi,
         '',
       )
       .trim();
-    const library = this.catalog.library({
+    const lookup: CatalogQuery = {
       query,
       category: intent.category || (intent.action === 'series' ? 'series' : undefined),
       hideAdult: this.hideAdult(),
@@ -242,7 +315,14 @@ export class AssistantService {
       year: yearMatch ? Number(yearMatch[0]) : undefined,
       page,
       limit: 5,
-    });
+    };
+    const broadSearch =
+      intent.action === 'search' &&
+      /^(?:busca(?:me|r)?|muestrame|muestra)\b/.test(normalized(original)) &&
+      cleanContentTitle(original) === original.trim();
+    const library = broadSearch
+      ? this.catalog.library(lookup)
+      : preferExactTitle(this.catalog, lookup);
     if (intent.action === 'count')
       return {
         text: `${library.total} contenidos en tu catálogo para esa consulta. Las series se cuentan como títulos, no como episodios.`,
@@ -257,15 +337,22 @@ export class AssistantService {
         total: 0,
       };
     if (intent.action === 'series') {
-      if (library.total !== 1 || library.items[0].itemType !== 'series')
+      const resolved = identifyContent(this.catalog, {
+        query,
+        category: 'series',
+        combineFilters: true,
+        hideAdult: this.hideAdult(),
+        year: titleYear,
+      });
+      if (!resolved.item || resolved.item.itemType !== 'series')
         return {
           text: '¿Qué serie quieres consultar? Escribe su título completo.',
           cards,
           total: library.total,
         };
-      const s = this.catalog.series(library.items[0].id, this.hideAdult())!;
+      const s = this.catalog.series(resolved.item.id, this.hideAdult())!;
       return {
-        text: `${s.name}: ${s.seasonCount} temporadas y ${s.episodeCount} episodios disponibles.`,
+        text: `${cleanContentTitle(s.name)}: ${s.seasonCount} temporadas y ${s.episodeCount} episodios disponibles${resolved.result.total > 1 ? ' en esta versión' : ''}.`,
         cards: [
           {
             item: s,
@@ -303,13 +390,20 @@ export class AssistantService {
           total: selected.length,
         };
       }
-      if (!intent.query || library.total !== 1)
+      const resolved = identifyContent(this.catalog, {
+        query,
+        category: intent.category || undefined,
+        combineFilters: true,
+        hideAdult: this.hideAdult(),
+        year: titleYear || (yearMatch ? Number(yearMatch[0]) : undefined),
+      });
+      if (!intent.query || !resolved.item)
         return {
           text: 'Concreta el título y el año para consultar su valoración. No he realizado consultas externas.',
           cards,
           total: library.total,
         };
-      const item = library.items[0];
+      const item = resolved.item;
       if (item.category === 'tv')
         return { text: 'Las valoraciones se consultan para películas y series.', cards };
       if (intent.action === 'external') {
@@ -325,7 +419,7 @@ export class AssistantService {
         const searched = await this.gemini.ratingSearch(
           key,
           this.model,
-          `${item.name} (${item.year || 'año no indicado'}) · ${item.category === 'series' ? 'serie' : 'película'}`,
+          `${cleanContentTitle(item.name)} (${item.year || 'año no indicado'}) · ${item.category === 'series' ? 'serie' : 'película'}`,
           signal,
         );
         return { ...searched, cards };
