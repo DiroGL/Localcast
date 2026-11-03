@@ -287,7 +287,7 @@ test('main search ranks direct matches before related content and resolves natur
   await searchFor('champions');
   await expect(page.locator('.catalog-grid .channel-card h3').first()).toHaveText('Z Champions HD');
   await expect(
-    page.getByRole('status').filter({ hasText: '1 coincidencias directas' }),
+    page.getByRole('status').filter({ hasText: '2 resultados · 1 directos · 1 relacionados' }),
   ).toBeVisible();
   await expect(page.locator('.catalog-grid .channel-card')).toHaveCount(2);
   await searchFor('dónde puedo ver la champions');
@@ -300,4 +300,101 @@ test('main search ranks direct matches before related content and resolves natur
   await expect(page.locator('.catalog-grid .channel-card')).toHaveCount(1);
   await expect(page.locator('.catalog-grid .channel-card h3')).toHaveText('Game of Thrones');
   expect(cloudQueries).toEqual([]);
+});
+
+test('TV guide opens all channels and filters by exact channel from its icon', async ({ page }) => {
+  const boot = await (await fetch(base + '/api/bootstrap')).json();
+  const library = await (await fetch(base + '/api/library?category=tv&sort=source')).json();
+  const channels = library.items
+    .filter((x: any) => x.category === 'tv')
+    .map((x: any, order: number) => ({ id: x.id, name: x.name, programmes: 1, order }));
+  expect(channels.length).toBe(2);
+  const actualSnapshot = await (await fetch(base + '/api/assistant/guide/snapshot')).json();
+  expect(actualSnapshot.channels.map((c: any) => c.id)).toEqual(channels.map((c: any) => c.id));
+  let snapshots = 0;
+  await page.route('**/api/assistant/guide/snapshot', async (route) => {
+    snapshots++;
+    const selected = new URL(route.request().url()).searchParams.get('channel');
+    await route.fulfill({
+      json: {
+        channels: [...channels].reverse(),
+        programmes: channels
+          .filter((c: any) => !selected || c.id === selected)
+          .map((c: any, i: number) => ({
+            channel: c.id,
+            title: 'Programa ' + c.name,
+            description: 'Descripción de prueba',
+            start: 1800000000 + i * 3600,
+            end: 1800003600 + i * 3600,
+            zone: 'Europe/Madrid',
+            updated: Date.now(),
+          })),
+        total: selected ? 1 : 2,
+        page: 1,
+        pages: 1,
+      },
+    });
+  });
+  await page.route('**/api/assistant/guide', async (route) => {
+    await route.fulfill({ json: { channels, programmes: [], total: 2, page: 1, pages: 1 } });
+  });
+  await page.goto(base);
+  await page.getByRole('button', { name: /^TV\s/ }).click();
+  const card = page.locator('.channel-card').filter({ hasText: channels[0].name });
+  const calendarStyle = await card.locator('.channel-guide-button').evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { width: s.width, height: s.height, radius: s.borderRadius, color: s.color };
+  });
+  const starStyle = await card
+    .locator('.favorite-button:not(.channel-guide-button)')
+    .evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { width: s.width, height: s.height, radius: s.borderRadius };
+    });
+  expect({
+    width: calendarStyle.width,
+    height: calendarStyle.height,
+    radius: calendarStyle.radius,
+  }).toEqual(starStyle);
+  expect(calendarStyle.color).toBe('rgb(143, 208, 255)');
+  let refreshes = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/assistant/guide/refresh')) refreshes++;
+  });
+  await page.getByRole('button', { name: 'Ver guía', exact: true }).click();
+  const guide = page.getByRole('dialog');
+  await expect(guide.getByText('Cargando programación…')).toHaveCount(0);
+  await expect(guide.locator('article')).toHaveCount(2);
+  await expect(guide.locator('.epg-channel strong')).toHaveText(channels.map((c: any) => c.name));
+  await guide.locator('.epg-programme button').first().hover();
+  await expect(guide.getByRole('region', { name: 'Información del programa' })).toContainText(
+    'Descripción de prueba',
+  );
+  await guide.getByLabel('Buscar en la guía').fill(channels[0].name);
+  await expect(guide.locator('.epg-row')).toHaveCount(1);
+  await guide.getByLabel('Buscar en la guía').fill('no existe este programa');
+  await expect(guide.getByText('No hay canales ni programas que coincidan.')).toBeVisible();
+  await guide.getByLabel('Buscar en la guía').fill('');
+  await guide.getByRole('button', { name: 'Seis horas después' }).click();
+  await expect(guide.locator('article')).toHaveCount(0);
+  await guide.getByRole('button', { name: 'Seis horas antes' }).click();
+  await expect(guide.locator('article')).toHaveCount(2);
+  await page.screenshot({ path: 'artifacts/tv-guide-timeline.png' });
+  await guide.getByRole('button', { name: 'Cerrar guía' }).click();
+  await page.getByRole('button', { name: 'Ver guía de ' + channels[0].name, exact: true }).click();
+  await expect(guide.getByText('Cargando programación…')).toHaveCount(0);
+  await expect(guide.locator('article')).toHaveCount(1);
+  await expect(guide.getByLabel('Canal de la guía')).toHaveValue(channels[0].id);
+  await page.setViewportSize({ width: 320, height: 800 });
+  expect(await guide.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ver guía', exact: true }).click();
+  await expect(guide.getByText('Cargando programación…')).toHaveCount(0);
+  await expect(guide.locator('.epg-channel strong')).toHaveText(channels.map((c: any) => c.name));
+  await guide.getByRole('button', { name: 'Cerrar guía' }).click();
+  const status = await (await fetch(base + '/api/status')).json();
+  expect(status.stream.phase).toBe(boot.status.stream.phase);
+  expect(refreshes).toBe(0);
+  expect(snapshots).toBe(1);
 });

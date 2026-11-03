@@ -36,7 +36,7 @@ export function AssistantPanel({
   const [autoModel, setAutoModel] = useState(true);
   const [text, setText] = useState(''),
     [key, setKey] = useState(''),
-    [model, setModel] = useState('gemini-2.5-flash-lite');
+    [model, setModel] = useState('gemini-3.5-flash-lite');
   const [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [working, setWorking] = useState(false);
@@ -259,7 +259,7 @@ export function AssistantPanel({
                     checked={autoModel}
                     onChange={(e) => setAutoModel(e.target.checked)}
                   />{' '}
-                  Elegir automáticamente el mejor modelo con nivel gratuito verificado
+                  Priorizar un modelo estable y ligero con nivel gratuito
                 </label>
                 <label>
                   Modelo Gemini
@@ -271,8 +271,9 @@ export function AssistantPanel({
                   />
                 </label>
                 <small>
-                  Su disponibilidad y nivel gratuito dependen de Google. No se cambia a otros
-                  modelos automáticamente.
+                  Recomendado: Gemini 3.5 Flash-Lite. La cuota depende de tu proyecto en Google.
+                  La selección automática no elige 3.8 Flash. Durante las consultas no se cambia
+                  de modelo automáticamente.
                 </small>
                 <a href="https://aistudio.google.com/usage" target="_blank" rel="noreferrer">
                   Ver uso y cuotas ↗

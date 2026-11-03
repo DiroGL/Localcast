@@ -6,6 +6,7 @@ import {
   asksExternal,
   asksRating,
   channelWebRequest,
+  contentWebRequest,
   basicIntent,
   normalized,
   question,
@@ -26,9 +27,10 @@ import { identifyContent, preferExactTitle } from './content-resolution.js';
 
 export class AssistantService {
   private mode: AssistantMode = 'basic';
-  private model = 'gemini-2.5-flash-lite';
+  private model = Gemini.DEFAULT_MODEL;
   private active = new Set<AbortController>();
   private busy = false;
+  private guideBusy = false;
   private mutation = false;
   private stopped = false;
   private epoch = 0;
@@ -52,6 +54,8 @@ export class AssistantService {
       const v = JSON.parse(await readFile(this.preferences, 'utf8'));
       if (['basic', 'chrome', 'gemini'].includes(v.mode)) this.mode = v.mode;
       if (/^gemini-[a-zA-Z0-9._-]{1,65}$/.test(v.model)) this.model = v.model;
+      if (this.model === 'gemini-3.8-flash')
+        await this.savePreferences(this.mode, Gemini.DEFAULT_MODEL);
     } catch {}
   }
   revision() {
@@ -67,7 +71,12 @@ export class AssistantService {
     for (const c of this.active) c.abort();
   }
   private sync() {
-    this.provider.setScope(this.revision());
+    this.provider.setScope(
+      this.revision(),
+      createHash('sha256')
+        .update(this.catalog.getMeta('source') || '')
+        .digest('hex'),
+    );
   }
   async status(): Promise<AssistantStatus> {
     this.sync();
@@ -180,6 +189,14 @@ export class AssistantService {
         intent = { ...intent, action: 'outside' };
       if (intent.action === 'rating' && !asksRating(text))
         intent = { ...intent, action: 'outside' };
+      if (intent.action === 'content_info' && !contentWebRequest(text))
+        intent = { ...intent, action: 'outside' };
+      if (
+        intent.action === 'guide' &&
+        basicIntent(text).action !== 'guide' &&
+        !contentWebRequest(text)
+      )
+        intent = { ...intent, action: 'outside' };
       if (
         (intent.action === 'channel_info' || intent.action === 'web_guide') &&
         channelWebRequest(text) !== intent.action
@@ -235,13 +252,19 @@ export class AssistantService {
       };
     if (intent.action === 'guide') {
       const guide = this.provider.guide(intent, this.hideAdult(), page);
+      if (!guide.total && intent.query && this.mode === 'gemini') {
+        const web = await this.contentWebSearch(intent.query, 'guide', intent.when, signal);
+        return { ...web, text: `No aparece en la guía local. ${web.text}` };
+      }
       return {
         ...guide,
         text: guide.total
           ? `${guide.total} ${guide.total === 1 ? 'coincidencia' : 'coincidencias'} en la guía guardada. La cobertura puede ser parcial; consulta su fecha de actualización.`
-          : 'No aparece en la guía disponible. Actualízala por canal; puede faltar cobertura o programación actual/futura.',
+          : 'No aparece en la guía disponible. Actualízala por canal o selecciona Gemini para buscar en Internet; puede faltar cobertura o programación actual/futura.',
       };
     }
+    if (intent.action === 'content_info')
+      return this.contentWebSearch(original, 'info', intent.when, signal);
     if (intent.action === 'channel_info' || intent.action === 'web_guide') {
       const resolved = identifyContent(this.catalog, {
         query: intent.query,
@@ -252,6 +275,14 @@ export class AssistantService {
       const cards = resolved.item
         ? [{ item: resolved.item }]
         : resolved.alternatives.slice((page - 1) * 5, page * 5).map((item) => ({ item }));
+      if (!intent.query || !resolved.item)
+        if (intent.query && !resolved.result.total && /\bcanal(?:es)?\b/.test(normalized(original)))
+          return this.contentWebSearch(
+            intent.query,
+            intent.action === 'web_guide' ? 'guide' : 'info',
+            intent.when,
+            signal,
+          );
       if (!intent.query || !resolved.item)
         return {
           text: resolved.result.total
@@ -438,24 +469,69 @@ export class AssistantService {
       total: library.total,
     };
   }
-  async refreshGuide(query: unknown, revision: unknown, signal: AbortSignal) {
-    if (this.busy) throw new Error('Espera a que termine la consulta actual.');
+  private async contentWebSearch(
+    subject: string,
+    kind: 'guide' | 'info',
+    when: AssistantIntent['when'],
+    signal: AbortSignal,
+  ): Promise<AssistantReply> {
+    if (this.mode !== 'gemini')
+      return {
+        text: 'Para consultar Internet sobre contenido o programación, conecta y selecciona Gemini.',
+        cards: [],
+      };
+    const key = await this.credentials.get();
+    if (!key) throw new Error('Conecta Gemini.');
+    try {
+      return await this.gemini.channelSearch(
+        key,
+        this.model,
+        subject,
+        kind,
+        when,
+        signal,
+        'content',
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      return { text: `No se pudo consultar Internet. ${(error as Error).message}`, cards: [] };
+    }
+  }
+  guideProgress() {
+    return { ...this.provider.guideProgress, version: this.provider.guideVersion() };
+  }
+  async maintainGuide(signal: AbortSignal) {
+    if (this.guideBusy || this.mutation || this.stopped) return;
+    await this.refreshGuide('', this.revision(), signal, { onlyStale: true });
+  }
+  tvGuide(channel: string, page: number) {
+    this.sync();
+    return this.provider.tvGuide(this.hideAdult(), channel, page);
+  }
+  async refreshGuide(
+    query: unknown,
+    revision: unknown,
+    signal: AbortSignal,
+    options: { onlyStale?: boolean; channelId?: string } = {},
+  ) {
+    if (this.guideBusy) throw new Error('La guía ya se está actualizando.');
+    if (this.mutation || this.stopped) throw new Error('El asistente no está disponible.');
     if (revision !== this.revision()) throw new Error('La biblioteca ha cambiado.');
     if (typeof query !== 'string' || query.length > 100)
       throw new Error('Nombre de canal no válido.');
-    this.busy = true;
+    this.guideBusy = true;
     this.sync();
-    this.provider.beginBudget();
     const controller = new AbortController();
     this.active.add(controller);
     try {
       return await this.provider.refresh(
         query,
         this.hideAdult(),
-        AbortSignal.any([signal, controller.signal, AbortSignal.timeout(120000)]),
+        AbortSignal.any([signal, controller.signal]),
+        options,
       );
     } finally {
-      this.busy = false;
+      this.guideBusy = false;
       this.active.delete(controller);
     }
   }

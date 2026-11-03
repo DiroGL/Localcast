@@ -384,7 +384,7 @@ export class Catalog {
   liveSources(hideAdult = false): PrivateChannel[] {
     return this.db
       .prepare(
-        `SELECT ${PROJECTION},c.url,c.user_agent AS userAgent,c.referer FROM channels c ${FAVORITE_JOIN} WHERE c.category='tv' AND ${hideAdult ? VISIBLE : '1'} ORDER BY c.source_order`,
+        `SELECT ${PROJECTION},c.url,c.user_agent AS userAgent,c.referer FROM channels c ${FAVORITE_JOIN} WHERE c.category='tv' AND ${hideAdult ? VISIBLE : '1'} ORDER BY c.source_order,c.id`,
       )
       .all()
       .map((row) => ({ ...row, favorite: Boolean(row.favorite) })) as unknown as PrivateChannel[];

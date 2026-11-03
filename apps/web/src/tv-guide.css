@@ -1,0 +1,430 @@
+.tv-guide {
+  --epg-border: #283447;
+  width: min(1480px, calc(100vw - 48px));
+  max-width: none;
+  max-height: 94dvh;
+  padding: 0;
+  overflow: auto;
+  color: #edf3fc;
+  background: #0e1521;
+  border: 1px solid #34435b;
+  border-radius: 22px;
+  box-shadow: 0 32px 140px #000b;
+  color-scheme: dark;
+}
+.tv-guide::backdrop {
+  background: #040911cc;
+  backdrop-filter: blur(9px);
+}
+.epg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 26px 28px 20px;
+  background: radial-gradient(ellipse at top left, #24426766, transparent 70%);
+}
+.epg-eyebrow {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  font-weight: 700;
+  color: #91b6df;
+}
+.tv-guide h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 7px 0 0;
+  font-size: 28px;
+  letter-spacing: -0.04em;
+}
+.epg-close {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid #354157;
+  background: #ffffff08;
+  color: #c0cce0;
+  cursor: pointer;
+}
+.tv-guide-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 28px 22px;
+  flex-wrap: wrap;
+}
+.epg-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 180px;
+  padding: 0 12px;
+  height: 39px;
+  border: 1px solid #34435b;
+  border-radius: 10px;
+  color: #93a8c4;
+  background: #080e19;
+}
+.epg-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #edf3fc;
+  padding: 0;
+  box-shadow: none;
+  outline: none;
+  font-size: 13px;
+}
+.epg-search:focus-within {
+  border-color: #73c5fa;
+  box-shadow: 0 0 0 2px #73c5fa22;
+}
+.tv-guide-tools select {
+  width: auto;
+  max-width: 280px;
+  height: 39px;
+  font-size: 12px;
+  border-radius: 10px;
+  background: #172131;
+  border: 1px solid #34435b;
+  color: #dfe8f6;
+  padding: 0 12px;
+}
+.epg-navigation {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 28px;
+  border-top: 1px solid var(--epg-border);
+}
+.epg-navigation strong {
+  display: block;
+  font-size: 15px;
+  text-transform: capitalize;
+}
+.epg-navigation span {
+  display: block;
+  font-size: 11px;
+  color: #8297b3;
+  margin-top: 5px;
+}
+.epg-time-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.epg-now {
+  border: 1px solid #458ead88;
+  background: #1d65782e;
+  color: #8ae1ef;
+  border-radius: 8px;
+  padding: 8px 15px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.epg-scroll {
+  overflow: auto;
+  max-height: 49vh;
+  min-height: 170px;
+  border-block: 1px solid var(--epg-border);
+  scrollbar-color: #465c78 #101928;
+  scrollbar-width: thin;
+}
+.epg-grid {
+  position: relative;
+  min-height: 170px;
+}
+.epg-ruler {
+  display: flex;
+  height: 44px;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: #182233;
+  border-bottom: 1px solid #34435b;
+}
+.epg-corner {
+  flex: 0 0 180px;
+  width: 180px;
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 18px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #9fb0c8;
+  background: #182233;
+  border-right: 1px solid #34435b;
+}
+.epg-corner span {
+  color: #71cdec;
+  background: #294158;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+.epg-hours {
+  position: relative;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.epg-hours > span {
+  position: absolute;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b8c9e0;
+  height: 100%;
+  padding: 14px 8px;
+  border-left: 1px solid #ffffff0a;
+}
+.epg-row {
+  display: flex;
+  min-height: 85px;
+  border-bottom: 1px solid #253147;
+}
+.epg-channel {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: 0 0 180px;
+  width: 180px;
+  padding: 14px;
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  background: #111c2b;
+  border-right: 1px solid #34435b;
+  box-shadow: 5px 0 12px #0002;
+}
+.epg-channel-number {
+  font-size: 11px;
+  color: #7187a4;
+  font-variant-numeric: tabular-nums;
+}
+.epg-channel strong {
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.epg-track {
+  position: relative;
+  flex-shrink: 0;
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent 109px,
+    #ffffff06 109px,
+    #ffffff06 110px
+  );
+}
+.epg-programme {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  border: 1px solid #314158;
+  border-radius: 8px;
+  background: linear-gradient(120deg, #233249, #1b283c);
+  overflow: hidden;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.epg-programme button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  overflow: hidden;
+}
+.epg-programme button > span {
+  color: #99aec9;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.epg-programme strong {
+  font-size: 12px;
+  line-height: 1.3;
+  width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.epg-programme i {
+  font-style: normal;
+  font-size: 8px;
+  color: #81e8d8;
+  margin-left: 9px;
+}
+.epg-programme.is-current {
+  border-color: #398e8d;
+  background: linear-gradient(120deg, #174749, #193b45);
+}
+.epg-programme.is-active,
+.epg-programme:hover,
+.epg-programme:focus-within {
+  border-color: #8acfff;
+  background: #294767;
+  box-shadow: inset 0 0 0 1px #8acfff55;
+}
+.epg-programme button:focus-visible {
+  outline: 2px solid #a2d9ff;
+  outline-offset: -3px;
+}
+.epg-now-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #68e2cb;
+  pointer-events: none;
+  z-index: 1;
+  box-shadow: 0 0 8px #68e2cb55;
+}
+.epg-gap {
+  display: block;
+  padding: 32px 18px;
+  color: #6c819e;
+  font-size: 12px;
+}
+.epg-detail {
+  display: flex;
+  gap: 18px;
+  padding: 24px 28px;
+  min-height: 145px;
+  align-items: flex-start;
+  background: linear-gradient(120deg, #192b4244, #101724);
+}
+.epg-detail > svg,
+.epg-detail-icon {
+  flex-shrink: 0;
+  color: #79bce8;
+  margin-top: 5px;
+}
+.epg-detail > div:last-child {
+  min-width: 0;
+}
+.epg-detail h3 {
+  font-size: 18px;
+  margin: 7px 0 8px;
+  color: #f0f6ff;
+}
+.epg-detail p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #aebfd6;
+  max-height: 100px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.epg-detail small {
+  color: #768ca9;
+  font-size: 10px;
+}
+.epg-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 13px 28px;
+  border-top: 1px solid var(--epg-border);
+  font-size: 10px;
+  color: #8095b1;
+}
+.epg-footer i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: #68e2cb;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+.epg-message,
+.epg-empty {
+  font-size: 13px;
+  padding: 16px 28px;
+  color: #b5c8df;
+}
+.catalog-grid .favorite-button.channel-guide-button {
+  position: absolute;
+  top: 62px;
+  right: 14px;
+  z-index: 2;
+  color: #8fd0ff;
+  background: #102438dc;
+  border: 1px solid #8fd0ff40;
+  cursor: pointer;
+}
+.catalog-grid .favorite-button.channel-guide-button:hover {
+  color: #c4e8ff;
+  background: #1b3d59ed;
+  border-color: #8fd0ff80;
+}
+@media (max-width: 600px) {
+  .tv-guide {
+    width: calc(100vw - 16px);
+    border-radius: 14px;
+    max-height: 96dvh;
+  }
+  .epg-header,
+  .tv-guide-tools,
+  .epg-navigation,
+  .epg-detail {
+    padding: 16px;
+  }
+  .tv-guide h2 {
+    font-size: 23px;
+  }
+  .tv-guide-tools {
+    gap: 8px;
+  }
+  .epg-search {
+    flex-basis: 100%;
+  }
+  .tv-guide-tools select {
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .epg-navigation {
+    align-items: flex-start;
+  }
+  .epg-navigation strong {
+    font-size: 12px;
+  }
+  .epg-time-actions {
+    gap: 3px;
+  }
+  .epg-now {
+    padding-inline: 9px;
+  }
+  .epg-navigation .compact {
+    padding-inline: 5px;
+  }
+  .epg-scroll {
+    max-height: 42vh;
+  }
+  .epg-footer {
+    padding: 12px 16px;
+  }
+}

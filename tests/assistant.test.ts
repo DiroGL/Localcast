@@ -293,6 +293,15 @@ test('guide updates explicitly, persists sane fields, filters adult programmes a
     assert.equal(f.requests.length, 0);
     await f.service.refreshGuide('La 1', f.service.revision(), new AbortController().signal);
     assert.equal(f.requests.filter((x) => x === 'get_simple_data_table').length, 1);
+    const full = f.service.tvGuide('', 1);
+    assert.equal(full.channels.length, 2);
+    assert.equal(full.channels[1].programmes, 0);
+    assert.ok(full.total >= 3);
+    assert.ok(full.programmes.every((p) => !/xxx/i.test(p.title)));
+    assert.doesNotMatch(JSON.stringify(full), /private-|never expose/);
+    assert.deepEqual(f.service.tvGuide(full.channels[0].id, 1).programmes, full.programmes);
+    assert.equal(f.service.tvGuide('missing-channel', 1).total, 0);
+    assert.equal(f.service.tvGuide('', Infinity).page, full.pages);
     const r = await f.run('Qué ponen ahora en La 1');
     assert.equal(r.total, 1);
     assert.match(r.cards[0].detail!, /Tenis/);
@@ -348,7 +357,7 @@ test('revision changes reject obsolete work and guide caches are not reused acro
     );
     await f.service.refreshGuide('La 1', f.service.revision(), new AbortController().signal);
     assert.equal((await f.service.status()).guide.channels, 1);
-    f.catalog.db.prepare("INSERT OR REPLACE INTO metadata VALUES('fingerprint','other')").run();
+    f.catalog.db.prepare("INSERT OR REPLACE INTO metadata VALUES('source','other-list.m3u')").run();
     assert.equal((await f.service.status()).guide.channels, 0);
   } finally {
     await f.close();
@@ -373,7 +382,7 @@ test('Gemini reports quota, rejects malformed intents and never invents unground
       'Busca Matrix',
       signal,
     ),
-    /Cuota agotada/,
+    /Cuota o límite de frecuencia/,
   );
   await assert.rejects(
     new Gemini(async () =>
@@ -451,7 +460,7 @@ test('switching mode aborts an in-flight cloud query and leaves basic search ava
   }
 });
 
-test('automatic Gemini selection prefers the strongest verified free text model and never probes paid models', async () => {
+test('automatic Gemini selection prefers stable Flash-Lite over the newest model and never probes paid models', async () => {
   const calls: string[] = [];
   const gemini = new Gemini(async (url, init) => {
     if (!init?.method)
@@ -468,29 +477,29 @@ test('automatic Gemini selection prefers the strongest verified free text model 
   });
   assert.equal(
     await gemini.selectFreeModel('key', new AbortController().signal),
-    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
   );
   assert.equal(calls.length, 1);
-  assert.match(calls[0], /gemini-3.8-flash/);
-  assert.doesNotMatch(calls.join(''), /argon/);
+  assert.match(calls[0], /gemini-3.5-flash-lite/);
+  assert.doesNotMatch(calls.join(''), /argon|3\.8-flash/);
   const exhausted: string[] = [];
   const fallback = new Gemini(async (url, init) => {
     if (!init?.method)
       return Response.json({
-        models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'].map((id) => ({
+        models: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].map((id) => ({
           name: 'models/' + id,
           supportedGenerationMethods: ['generateContent'],
         })),
       });
     exhausted.push(String(url));
-    if (String(url).includes('3.8-flash')) return new Response('', { status: 429 });
+    if (String(url).includes('3.5-flash-lite')) return new Response('', { status: 429 });
     return Response.json({
       candidates: [{ content: { parts: [{ text: JSON.stringify(basicIntent('Ayuda')) }] } }],
     });
   });
   assert.equal(
     await fallback.selectFreeModel('key', new AbortController().signal),
-    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
   );
   assert.equal(exhausted.length, 2);
   await assert.rejects(
@@ -510,14 +519,14 @@ test('connection selection skips a timed-out model, keeps reasoning low and does
   const gemini = new Gemini(async (url, init) => {
     if (!init?.method)
       return Response.json({
-        models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'].map((id) => ({
+        models: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].map((id) => ({
           name: 'models/' + id,
           supportedGenerationMethods: ['generateContent'],
         })),
       });
     const body = JSON.parse(String(init.body));
     bodies.push(body);
-    if (String(url).includes('3.8-flash')) {
+    if (String(url).includes('3.5-flash-lite')) {
       const error = new Error('simulated slow model');
       error.name = 'TimeoutError';
       throw error;
@@ -528,10 +537,10 @@ test('connection selection skips a timed-out model, keeps reasoning low and does
   });
   assert.equal(
     await gemini.selectFreeModel('key', new AbortController().signal),
-    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
   );
-  assert.equal(bodies[0].generationConfig.thinkingConfig.thinkingLevel.toLowerCase(), 'low');
-  assert.equal(bodies[1].generationConfig.thinkingConfig.thinkingLevel.toLowerCase(), 'minimal');
+  assert.equal(bodies[0].generationConfig.thinkingConfig.thinkingLevel.toLowerCase(), 'minimal');
+  assert.equal(bodies[1].generationConfig.thinkingConfig, undefined);
   const dns = new Gemini(async () => {
     throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
   });
@@ -545,18 +554,146 @@ test('connection selection skips a timed-out model, keeps reasoning low and does
   const unavailable = new Gemini(async (url, init) => {
     if (!init?.method)
       return Response.json({
-        models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'].map((id) => ({
+        models: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].map((id) => ({
           name: 'models/' + id,
           supportedGenerationMethods: ['generateContent'],
         })),
       });
-    if (String(url).includes('3.8-flash')) return new Response('', { status: 503 });
+    if (String(url).includes('3.5-flash-lite')) return new Response('', { status: 503 });
     return Response.json({
       candidates: [{ content: { parts: [{ text: JSON.stringify(basicIntent('Ayuda')) }] } }],
     });
   });
   assert.equal(
     await unavailable.selectFreeModel('key', new AbortController().signal),
-    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
   );
+});
+
+test('TV timeline keeps playlist channel order regardless of names or programme times', async () => {
+  const f = await fixture();
+  try {
+    await f.service.refreshGuide('La 1', f.service.revision(), new AbortController().signal);
+    const sources = f.catalog.liveSources(true);
+    const first = sources.find((c) => c.name === 'La 1')!;
+    const second = sources.find((c) => c.name === 'Canal vacío')!;
+    f.data.db
+      .prepare(
+        'INSERT INTO guide SELECT ?,start-3600,end-3600,title,description,zone,archive,days,updated FROM guide WHERE channel=?',
+      )
+      .run(second.id, first.id);
+    const guide = f.service.tvGuide('', 1);
+    assert.deepEqual(
+      guide.channels.map((c) => c.id),
+      sources.filter((c) => [first.id, second.id].includes(c.id)).map((c) => c.id),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('complete guide scans beyond 40 channels and request budgets, reuses one-hour persisted cache and targets exact IDs', async () => {
+  const directory = await mkdtemp(resolve('runtime', 'test-guide-full-'));
+  const catalog = new Catalog(resolve(directory, 'catalog.db'));
+  let now = Date.now(),
+    calls = 0,
+    fail = false,
+    active = 0,
+    maximum = 0;
+  const list = resolve(directory, 'list.m3u');
+  await writeFile(
+    list,
+    '#EXTM3U\n' +
+      Array.from(
+        { length: 105 },
+        (_, i) =>
+          `#EXTINF:-1 group-title="TV",${i === 0 ? 'Z primer canal' : 'A canal ' + i}\nhttps://provider.invalid/live/user/pass/${i + 1}.ts`,
+      ).join('\n'),
+  );
+  await catalog.import(list);
+  const sources = catalog.liveSources();
+  const request: typeof fetch = async (value) => {
+    const url = new URL(String(value));
+    calls++;
+    active++;
+    maximum = Math.max(maximum, active);
+    await new Promise((done) => setTimeout(done, 1));
+    active--;
+    const action = url.searchParams.get('action');
+    if (!action) return Response.json({ server_info: { timezone: 'Europe/Madrid' } });
+    if (action === 'get_live_streams') return Response.json([]);
+    return Response.json({
+      epg_listings: fail
+        ? []
+        : [
+            {
+              title: 'Programa ' + url.searchParams.get('stream_id'),
+              start_timestamp: now / 1000 - 100,
+              stop_timestamp: now / 1000 + 7200,
+            },
+          ],
+    });
+  };
+  const path = resolve(directory, 'assistant.db');
+  let data = new ProviderData(path, catalog, request, () => now);
+  try {
+    data.setScope('scope');
+    await data.refresh('', false, new AbortController().signal, { onlyStale: true });
+    assert.equal(data.tvGuide(false).channels.length, 105);
+    assert.equal(data.tvGuide(false).total, 105);
+    assert.deepEqual(
+      data.tvGuide(false).channels.map((c) => c.id),
+      sources.map((c) => c.id),
+    );
+    assert.equal(data.guideProgress.processed, 105);
+    assert.equal(data.guideProgress.failed, 0);
+    assert.ok(maximum <= 2);
+    const initial = calls;
+    data.close();
+    data = new ProviderData(path, catalog, request, () => now);
+    data.setScope('scope');
+    now += 59 * 60000;
+    await data.refresh('', false, new AbortController().signal, { onlyStale: true });
+    assert.equal(calls, initial);
+    now += 2 * 60000;
+    await data.refresh('', false, new AbortController().signal, { onlyStale: true });
+    assert.ok(calls > initial + 100);
+    fail = true;
+    await data.refresh('', false, new AbortController().signal, { channelId: sources[80].id });
+    assert.equal(data.guideProgress.total, 1);
+    assert.equal(
+      data.tvGuide(false, sources[80].id).total,
+      1,
+      'an empty provider response preserves the saved guide',
+    );
+    data.setScope('new-catalog-revision', 'scope');
+    assert.equal(data.tvGuide(false).total, 105, 'reimporting the same list preserves its guide');
+  } finally {
+    data.close();
+    catalog.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('saved newest model migrates to stable Flash-Lite without contacting Google or replacing credentials', async () => {
+  const f = await fixture();
+  try {
+    await f.credentials.save('synthetic-key-more-than-twenty-characters');
+    const savedKey = await f.credentials.get();
+    const preferences = resolve(f.directory, 'assistant.json');
+    await writeFile(preferences, JSON.stringify({ mode: 'gemini', model: 'gemini-3.8-flash' }));
+    await f.service.initialize();
+    const status = await f.service.status();
+    assert.equal(status.model, 'gemini-3.5-flash-lite');
+    assert.equal(status.mode, 'gemini');
+    assert.equal(status.connected, true);
+    assert.equal(await f.credentials.get(), savedKey);
+    assert.equal(f.geminiRequests.length, 0);
+    assert.equal(JSON.parse(await readFile(preferences, 'utf8')).model, status.model);
+    await writeFile(preferences, JSON.stringify({ mode: 'gemini', model: 'gemini-custom' }));
+    await f.service.initialize();
+    assert.equal((await f.service.status()).model, 'gemini-custom');
+  } finally {
+    await f.close();
+  }
 });

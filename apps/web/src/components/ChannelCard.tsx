@@ -1,4 +1,4 @@
-import { Star, MonitorPlay, Cast, Signal, CheckCircle2, Clock3 } from 'lucide-react';
+import { Star, MonitorPlay, Cast, Signal, CheckCircle2, Clock3, CalendarDays } from 'lucide-react';
 import type { Channel } from '../../../../packages/shared/src/index.js';
 import { displayGroup } from '../lib/text.js';
 import { CatalogImage } from './CatalogImage.js';
@@ -6,6 +6,7 @@ import { usePlaybackProgress } from '../lib/use-playback-progress.js';
 import { canSaveProgress, toggleWatched, type PlaybackMode } from '../lib/playback-progress.js';
 import { timeLabel } from './PlaybackControls.js';
 export function ChannelCard({
+  onGuide,
   detail,
   channel,
   selected,
@@ -16,6 +17,7 @@ export function ChannelCard({
   onEmit,
   onFavorite,
 }: {
+  onGuide?: () => void;
   detail?: string;
   channel: Channel;
   selected: boolean;
@@ -35,6 +37,16 @@ export function ChannelCard({
     <article className={`channel-card ${selected ? 'playing' : ''}`}>
       <div className="card-top">
         <CatalogImage url={channel.logo} name={channel.name} category={channel.category} />
+        {onGuide && (
+          <button
+            className="favorite-button channel-guide-button"
+            onClick={onGuide}
+            title="Ver guía del canal"
+            aria-label={`Ver guía de ${channel.name}`}
+          >
+            <CalendarDays size={19} strokeWidth={1.7} />
+          </button>
+        )}
         <span className={`content-badge ${channel.category}`}>
           {channel.catchup
             ? 'CATCH UP'

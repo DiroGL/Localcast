@@ -10,6 +10,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Star,
+  CalendarDays,
 } from 'lucide-react';
 import type {
   Category,
@@ -25,6 +26,8 @@ import { CATEGORY_LABELS } from '../../../../packages/shared/src/index.js';
 import { get } from '../lib/api.js';
 import { number, folderLabel } from '../lib/text.js';
 import { CatalogImage } from './CatalogImage.js';
+import { TvGuideBrowser } from './TvGuideBrowser.js';
+import { preloadTvGuide, checkTvGuideUpdates, useTvGuideSnapshot } from '../lib/tv-guide-cache.js';
 import { ChannelCard } from './ChannelCard.js';
 import { useCatalogLayout } from '../lib/use-catalog-layout.js';
 
@@ -73,6 +76,18 @@ export function LibraryBrowser(props: Props) {
   const [data, setData] = useState<LibraryPage | null>(null),
     [series, setSeries] = useState<SeriesDetail | null>(null),
     [error, setError] = useState('');
+  const [guideSelection, setGuideSelection] = useState<string | null>(null);
+  const guideSnapshot = useTvGuideSnapshot();
+  const guideChannels =
+    guideSnapshot.data?.channels.filter((c) => c.programmes > 0).map((c) => c.id) || [];
+  useEffect(() => {
+    void preloadTvGuide(revision);
+    const timer = setInterval(() => void checkTvGuideUpdates(revision), 60000);
+    return () => clearInterval(timer);
+  }, [revision]);
+  useEffect(() => {
+    setGuideSelection(null);
+  }, [location.category, favorites]);
   const input = useRef<HTMLInputElement>(null);
   const global = Boolean(search.trim()) || !!props.assistantResults;
   useEffect(() => {
@@ -224,12 +239,8 @@ export function LibraryBrowser(props: Props) {
   );
   return (
     <div className="library-browser" ref={root}>
-      {data?.localSearch && (
-        <p className="local-search-notice" role="status">
-          {data.localSearch.direct} coincidencias directas · {data.localSearch.related}{' '}
-          relacionadas. Primero las directas, sin repetir contenidos. Las relaciones no confirman
-          qué se está emitiendo.
-        </p>
+      {guideSelection !== null && (
+        <TvGuideBrowser channel={guideSelection} onClose={() => setGuideSelection(null)} />
       )}
       <div className="page-heading library-hero">
         <div>
@@ -237,6 +248,20 @@ export function LibraryBrowser(props: Props) {
           <p>{subtitle}</p>
         </div>
         <div className="heading-actions">
+          {location.category === 'tv' && !favorites && (
+            <button
+              className="secondary compact"
+              disabled={!guideSnapshot.data}
+              title={
+                guideSnapshot.error ||
+                (!guideSnapshot.data ? 'Preparando la copia local de la guía…' : 'Ver guía')
+              }
+              onClick={() => setGuideSelection('')}
+            >
+              <CalendarDays size={16} />
+              {guideSnapshot.data ? 'Ver guía' : 'Preparando guía…'}
+            </button>
+          )}
           {series && location.seriesId && !global && !favorites && (
             <button className="secondary compact" onClick={() => props.onFavorite(series)}>
               <Star size={16} fill={series.favorite ? 'currentColor' : 'none'} />
@@ -253,6 +278,11 @@ export function LibraryBrowser(props: Props) {
           </button>
         </div>
       </div>
+      {guideSnapshot.error && location.category === 'tv' && (
+        <p className="notice error" role="alert">
+          {guideSnapshot.error}
+        </p>
+      )}
       {props.importing && (
         <div className="notice">
           <LoaderCircle size={17} className="spin" />
@@ -424,7 +454,11 @@ export function LibraryBrowser(props: Props) {
                           ? 'Películas disponibles'
                           : 'Canales disponibles'}
               </h2>
-              <span>{number(data?.total ?? 0)} resultados</span>
+              <span role={data?.localSearch ? 'status' : undefined}>
+                {number(data?.total ?? 0)} resultados
+                {data?.localSearch &&
+                  ` · ${number(data.localSearch.direct)} directos · ${number(data.localSearch.related)} relacionados`}
+              </span>
             </div>
             {!global && location.group && !location.seriesId && (
               <button className="text-button" onClick={goRoot}>
@@ -485,6 +519,11 @@ export function LibraryBrowser(props: Props) {
                       }
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       channel={item}
+                      onGuide={
+                        item.category === 'tv' && !item.catchup && guideChannels.includes(item.id)
+                          ? () => setGuideSelection(item.id)
+                          : undefined
+                      }
                       selected={item.id === props.selectedId}
                       live={props.live}
                       disabled={

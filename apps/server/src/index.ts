@@ -374,6 +374,7 @@ async function importCatalog(name: string) {
     importing = false;
     worker = null;
     broadcast();
+    if (!importError) void maintainGuide();
   });
 }
 async function initializeCatalog() {
@@ -417,6 +418,16 @@ async function initializeCatalog() {
   } finally {
     uploading = false;
     broadcast();
+    void maintainGuide();
+  }
+}
+async function maintainGuide() {
+  if (TEST_MODE || shuttingDown || importing || uploading) return;
+  try {
+    await assistantReady;
+    await assistant.maintainGuide(startupCancellation.signal);
+  } catch {
+    /* Preserve cached guide on provider errors. */
   }
 }
 function authorized(req: IncomingMessage) {
@@ -471,6 +482,24 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       await assistantReady;
       if (shuttingDown || importing || uploading)
         throw new Error('Espera a que la biblioteca esté preparada.');
+      if (req.method === 'GET' && path === '/api/assistant/guide/snapshot') {
+        json(res, assistant.tvGuide('', -1));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/assistant/guide') {
+        json(
+          res,
+          assistant.tvGuide(
+            url.searchParams.get('channel') || '',
+            url.searchParams.get('summary') === '1' ? 0 : Number(url.searchParams.get('page') || 1),
+          ),
+        );
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/assistant/guide/progress') {
+        json(res, assistant.guideProgress());
+        return;
+      }
       if (req.method === 'GET' && path === '/api/assistant/status') {
         json(res, await assistant.status());
         return;
@@ -495,7 +524,9 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           result = await assistant.run(input, cancellation.signal);
         else if (path === '/api/assistant/guide/refresh')
           result = {
-            text: await assistant.refreshGuide(input.query, input.revision, cancellation.signal),
+            text: await assistant.refreshGuide(input.query, input.revision, cancellation.signal, {
+              channelId: typeof input.channelId === 'string' ? input.channelId : undefined,
+            }),
           };
         else {
           json(res, { error: 'Operación no encontrada.' }, 404);
@@ -790,6 +821,8 @@ console.log(
     ? 'Modo de prueba: espectadores solo en loopback; firewall sin cambios.'
     : 'Panel local preparado. No se recibe ninguna fuente hasta que selecciones emitir.',
 );
+const guideMaintenance = setInterval(() => void maintainGuide(), 60000);
+guideMaintenance.unref();
 const heartbeat = setInterval(() => {
   for (const res of [...events, ...viewerEvents]) res.write(': heartbeat\n\n');
 }, 10000);
@@ -800,6 +833,7 @@ async function shutdown() {
   shuttingDown = true;
   panels.dispose();
   clearInterval(heartbeat);
+  clearInterval(guideMaintenance);
   startupCancellation.abort();
   await assistant.close();
   await initialization;

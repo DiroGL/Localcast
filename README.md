@@ -62,7 +62,7 @@ FFmpeg se ejecuta dentro de un trabajo de Windows supervisado por un pequeño ej
 
 ## Organización y desarrollo
 
-El **Asistente**, debajo de **Tu emisión**, busca títulos, cuenta contenidos y consulta series/favoritos sin configuración. Su engranaje permite activar la IA local de Chrome si es compatible o conectar una clave propia de Gemini. La guía se actualiza manualmente y las valoraciones se consultan solo al pedirlas; las búsquedas de notas en Google también requieren una petición explícita y Gemini conectado. Consulta [configuración, ejemplos y límites](docs/ASISTENTE.md).
+El **Asistente**, debajo de **Tu emisión**, busca títulos, cuenta contenidos y consulta series/favoritos sin configuración. Su engranaje permite activar la IA local de Chrome si es compatible o conectar una clave propia de Gemini. La guía se guarda localmente y se actualiza en segundo plano cuando supera una hora o al pulsar Actualizar; abrir la guía solo lee la copia local. Las valoraciones se consultan solo al pedirlas; las búsquedas de notas en Google también requieren una petición explícita y Gemini conectado. Consulta [configuración, ejemplos y límites](docs/ASISTENTE.md).
 
 Para continuar el trabajo con otro agente, empieza por [el contexto resumido del proyecto](docs/CONTEXTO_AGENTE.md).
 

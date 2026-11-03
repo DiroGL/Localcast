@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { titleIdentity } from '../../../../packages/shared/src/content-title.js';
 import { createHash } from 'node:crypto';
 import { adultLabel, type Catalog } from '../../../../packages/catalog/src/index.js';
@@ -27,7 +28,7 @@ type Programme = {
 export function providerSource(url: string): Provider | null {
   try {
     const u = new URL(url),
-      m = /^\/(?:live|movie|series)\/([^/]+)\/([^/]+)\/(\d+)(?:\.[\w]+)?$/.exec(u.pathname);
+      m = /^\/(?:(?:live|movie|series)\/)?([^/]+)\/([^/]+)\/(\d+)(?:\.[\w]+)?$/.exec(u.pathname);
     return m && ['http:', 'https:'].includes(u.protocol)
       ? {
           origin: u.origin,
@@ -107,11 +108,17 @@ function titleKey(s: string) {
 export class ProviderData {
   readonly db: DatabaseSync;
   private scope = '';
-  private bytes = 0;
-  private calls = 0;
+  guideProgress = { running: false, total: 0, processed: 0, failed: 0 };
+  private queryBudget = { bytes: 0, calls: 0 };
+  private refreshBudget = new AsyncLocalStorage<{ bytes: number; calls: number }>();
   beginBudget() {
-    this.bytes = 0;
-    this.calls = 0;
+    const budget = this.refreshBudget.getStore();
+    if (budget) {
+      budget.bytes = 0;
+      budget.calls = 0;
+      return;
+    }
+    this.queryBudget = { bytes: 0, calls: 0 };
   }
   constructor(
     path: string,
@@ -127,21 +134,25 @@ export class ProviderData {
       CREATE TABLE IF NOT EXISTS coverage(channel TEXT PRIMARY KEY,updated INTEGER,error INTEGER);
       CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value TEXT);`);
   }
-  setScope(scope: string) {
+  setScope(scope: string, guideScope = scope) {
     if (this.scope === scope) return;
     this.scope = scope;
     const previous = this.db.prepare("SELECT value FROM state WHERE key='scope'").get()?.value;
+    const previousGuide = this.db
+      .prepare("SELECT value FROM state WHERE key='guide-scope'")
+      .get()?.value;
     if (previous !== scope)
-      this.db.exec(
-        "DELETE FROM meta; DELETE FROM guide; DELETE FROM coverage; DELETE FROM state WHERE key LIKE 'meta:%';",
-      );
+      this.db.exec("DELETE FROM meta; DELETE FROM state WHERE key LIKE 'meta:%';");
+    if (previousGuide !== guideScope) this.db.exec('DELETE FROM guide; DELETE FROM coverage;');
     this.db.prepare("INSERT OR REPLACE INTO state VALUES('scope',?)").run(scope);
+    this.db.prepare("INSERT OR REPLACE INTO state VALUES('guide-scope',?)").run(guideScope);
   }
   close() {
     this.db.close();
   }
   async api(p: Provider, action: string, extra: Record<string, string>, signal: AbortSignal) {
-    if (++this.calls > 90 || this.bytes >= 64 * 1024 * 1024)
+    const budget = this.refreshBudget.getStore() || this.queryBudget;
+    if (++budget.calls > 90 || budget.bytes >= 64 * 1024 * 1024)
       throw new Error(
         'Se alcanzó el límite de actualización. Limita la consulta por canal o título.',
       );
@@ -161,8 +172,8 @@ export class ProviderData {
         }),
         32 * 1024 * 1024,
         (bytes) => {
-          this.bytes += bytes;
-          if (this.bytes > 64 * 1024 * 1024) throw new Error('Límite de datos.');
+          budget.bytes += bytes;
+          if (budget.bytes > 64 * 1024 * 1024) throw new Error('Límite de datos.');
         },
       );
     } catch {
@@ -194,143 +205,239 @@ export class ProviderData {
         : null,
     };
   }
-  async refresh(query: string, hideAdult: boolean, signal: AbortSignal) {
-    const q = normalized(query);
-    const all = this.sources(hideAdult).filter((x) => !q || normalized(x.name).includes(q));
-    const selected = all.slice(0, 40);
-    let completed = 0,
-      failed = 0;
-    const providers = new Map<string, Promise<{ zone: string; archives: Map<string, number> }>>();
-    const providerInfo = (p: Provider) => {
-      const key = createHash('sha256')
-        .update(JSON.stringify([p.origin, p.username, p.password]))
-        .digest('hex');
-      let promise = providers.get(key);
-      if (!promise) {
-        promise = (async () => {
-          const info = await this.api(p, '', {}, signal);
-          let zone = String(info.server_info?.timezone || 'UTC');
-          try {
-            new Intl.DateTimeFormat('es', { timeZone: zone }).format();
-          } catch {
-            zone = 'UTC';
-          }
-          const streams = await this.api(p, 'get_live_streams', {}, signal);
-          const archives = new Map<string, number>();
-          if (Array.isArray(streams))
-            for (const s of streams)
-              if (Number(s.tv_archive) === 1 && Number(s.tv_archive_duration) > 0)
-                archives.set(String(s.stream_id), Math.min(365, Number(s.tv_archive_duration)));
-          return { zone, archives };
-        })();
-        providers.set(key, promise);
-      }
-      return promise;
+  guideVersion() {
+    const row = this.db
+      .prepare('SELECT COALESCE(MAX(updated),0) AS updated, COUNT(*) AS channels FROM coverage')
+      .get()!;
+    return String(row.updated) + ':' + String(row.channels) + ':' + this.scope;
+  }
+  tvGuide(hideAdult: boolean, channel = '', page = 1) {
+    const visible = new Map(this.sources(hideAdult).map((x) => [x.id, x.name]));
+    const rows = (
+      this.db
+        .prepare(
+          'SELECT channel,title,description,start,end,zone,updated FROM guide ORDER BY start,channel',
+        )
+        .all() as unknown as Programme[]
+    ).filter(
+      (x) => visible.has(x.channel) && (!hideAdult || !adultLabel(x.title + ' ' + x.description)),
+    );
+    const counts = new Map<string, number>();
+    for (const row of rows) counts.set(row.channel, (counts.get(row.channel) || 0) + 1);
+    const matches = rows.filter((x) => !channel || x.channel === channel);
+    const summary = page === 0;
+    const complete = page === -1;
+    const pages = Math.max(1, Math.ceil(matches.length / 1000));
+    page = Math.min(pages, Math.max(1, Math.floor(page) || 1));
+    return {
+      channels: [...visible].map(([id, name], order) => ({
+        id,
+        name,
+        order,
+        programmes: counts.get(id) || 0,
+      })),
+      version: this.guideVersion(),
+      programmes: summary ? [] : complete ? matches : matches.slice((page - 1) * 1000, page * 1000),
+      total: matches.length,
+      page,
+      pages,
     };
-    for (let offset = 0; offset < selected.length; offset += 2) {
-      await Promise.all(
-        selected.slice(offset, offset + 2).map(async (channel) => {
-          signal.throwIfAborted();
-          const p = providerSource(channel.url);
-          if (!p) {
-            failed++;
-            return;
-          }
-          try {
-            const { zone, archives } = await providerInfo(p);
-            let result: any;
+  }
+  async refresh(
+    query: string,
+    hideAdult: boolean,
+    signal: AbortSignal,
+    options: { onlyStale?: boolean; channelId?: string } = {},
+  ) {
+    return this.refreshBudget.run({ bytes: 0, calls: 0 }, () =>
+      this.refreshData(query, hideAdult, signal, options),
+    );
+  }
+  private async refreshData(
+    query: string,
+    hideAdult: boolean,
+    signal: AbortSignal,
+    options: { onlyStale?: boolean; channelId?: string } = {},
+  ) {
+    const q = normalized(query);
+    const all = this.sources(hideAdult).filter((x) =>
+      options.channelId ? x.id === options.channelId : !q || normalized(x.name).includes(q),
+    );
+    const selected = all.filter((x) => {
+      if (!options.onlyStale) return true;
+      const coverage = this.db
+        .prepare('SELECT updated,error FROM coverage WHERE channel=?')
+        .get(x.id);
+      return !coverage || Number(coverage.updated) <= this.clock() - 3600000;
+    });
+    this.guideProgress = { running: true, total: selected.length, processed: 0, failed: 0 };
+    try {
+      let completed = 0,
+        failed = 0;
+      const providers = new Map<string, Promise<{ zone: string; archives: Map<string, number> }>>();
+      const providerInfo = (p: Provider) => {
+        const key = createHash('sha256')
+          .update(JSON.stringify([p.origin, p.username, p.password]))
+          .digest('hex');
+        let promise = providers.get(key);
+        if (!promise) {
+          promise = (async () => {
+            let info: any = {};
             try {
-              result = await this.api(p, 'get_simple_data_table', { stream_id: p.id }, signal);
+              info = await this.api(p, '', {}, signal);
             } catch {
               signal.throwIfAborted();
             }
-            let listings: any[] = Array.isArray(result?.epg_listings) ? result.epg_listings : [];
-            // Some providers return archive-only data here. Request current/upcoming EPG explicitly.
-            if (
-              !listings.some(
-                (x) => Number(x?.stop_timestamp ?? x?.end_timestamp) > this.clock() / 1000,
-              )
-            ) {
+            let zone = String(info.server_info?.timezone || 'UTC');
+            try {
+              new Intl.DateTimeFormat('es', { timeZone: zone }).format();
+            } catch {
+              zone = 'UTC';
+            }
+            let streams: any = [];
+            try {
+              streams = await this.api(p, 'get_live_streams', {}, signal);
+            } catch {
+              signal.throwIfAborted();
+            }
+            const archives = new Map<string, number>();
+            if (Array.isArray(streams))
+              for (const s of streams)
+                if (Number(s.tv_archive) === 1 && Number(s.tv_archive_duration) > 0)
+                  archives.set(String(s.stream_id), Math.min(365, Number(s.tv_archive_duration)));
+            return { zone, archives };
+          })();
+          providers.set(key, promise);
+        }
+        return promise;
+      };
+      for (let offset = 0; offset < selected.length; offset += 2) {
+        if (offset % 20 === 0) this.beginBudget();
+        await Promise.allSettled(
+          selected.slice(offset, offset + 2).map(async (channel) => {
+            signal.throwIfAborted();
+            const p = providerSource(channel.url);
+            if (!p) {
+              failed++;
+              this.db
+                .prepare('INSERT OR REPLACE INTO coverage VALUES(?,?,1)')
+                .run(channel.id, this.clock());
+              this.guideProgress.processed++;
+              this.guideProgress.failed++;
+              return;
+            }
+            try {
+              const { zone, archives } = await providerInfo(p);
+              let result: any;
               try {
-                const next = await this.api(
-                  p,
-                  'get_short_epg',
-                  { stream_id: p.id, limit: '20' },
-                  signal,
-                );
-                if (Array.isArray(next?.epg_listings))
-                  listings = [...listings, ...next.epg_listings];
-                if (!result && !Array.isArray(next?.epg_listings)) throw new Error();
+                result = await this.api(p, 'get_simple_data_table', { stream_id: p.id }, signal);
               } catch {
                 signal.throwIfAborted();
-                if (!result) throw new Error();
               }
-            }
-            if (!Array.isArray(result?.epg_listings) && !listings.length) throw new Error();
-            signal.throwIfAborted();
-            const now = this.clock(),
-              rows: Programme[] = [];
-            for (const x of listings.slice(0, 1250)) {
-              if (!x || typeof x !== 'object') continue;
-              const start = Number(x.start_timestamp),
-                end = Number(x.stop_timestamp ?? x.end_timestamp);
+              let listings: any[] = Array.isArray(result?.epg_listings) ? result.epg_listings : [];
+              // Some providers return archive-only data here. Request current/upcoming EPG explicitly.
               if (
-                !Number.isFinite(start) ||
-                !Number.isFinite(end) ||
-                start >= end ||
-                start < now / 1000 - 7 * 86400 ||
-                end > now / 1000 + 14 * 86400
+                !listings.some(
+                  (x) => Number(x?.stop_timestamp ?? x?.end_timestamp) > this.clock() / 1000,
+                )
+              ) {
+                try {
+                  const next = await this.api(
+                    p,
+                    'get_short_epg',
+                    { stream_id: p.id, limit: '1000' },
+                    signal,
+                  );
+                  if (Array.isArray(next?.epg_listings))
+                    listings = [...listings, ...next.epg_listings];
+                  if (!result && !Array.isArray(next?.epg_listings)) throw new Error();
+                } catch {
+                  signal.throwIfAborted();
+                  if (!result) throw new Error();
+                }
+              }
+              if (!Array.isArray(result?.epg_listings) && !listings.length) throw new Error();
+              signal.throwIfAborted();
+              const now = this.clock(),
+                rows: Programme[] = [];
+              for (const x of listings.slice(0, 1250)) {
+                if (!x || typeof x !== 'object') continue;
+                const start = Number(x.start_timestamp),
+                  end = Number(x.stop_timestamp ?? x.end_timestamp);
+                if (
+                  !Number.isFinite(start) ||
+                  !Number.isFinite(end) ||
+                  start >= end ||
+                  start < now / 1000 - 7 * 86400 ||
+                  end > now / 1000 + 14 * 86400
+                )
+                  continue;
+                const title = epgText(x.title).slice(0, 200);
+                if (!title) continue;
+                rows.push({
+                  channel: channel.id,
+                  title,
+                  description: epgText(x.description),
+                  start,
+                  end,
+                  zone,
+                  archive: x.has_archive === undefined || Number(x.has_archive) === 1,
+                  days: archives.get(p.id) || 0,
+                  updated: now,
+                });
+              }
+              if (
+                !rows.length &&
+                this.db.prepare('SELECT 1 FROM guide WHERE channel=? LIMIT 1').get(channel.id)
               )
-                continue;
-              const title = epgText(x.title).slice(0, 200);
-              if (!title) continue;
-              rows.push({
-                channel: channel.id,
-                title,
-                description: epgText(x.description),
-                start,
-                end,
-                zone,
-                archive: x.has_archive === undefined || Number(x.has_archive) === 1,
-                days: archives.get(p.id) || 0,
-                updated: now,
-              });
-            }
-            this.db.exec('BEGIN');
-            try {
-              this.db.prepare('DELETE FROM guide WHERE channel=?').run(channel.id);
-              const put = this.db.prepare('INSERT OR IGNORE INTO guide VALUES(?,?,?,?,?,?,?,?,?)');
-              for (const r of rows)
-                put.run(
-                  r.channel,
-                  r.start,
-                  r.end,
-                  r.title,
-                  r.description,
-                  r.zone,
-                  Number(r.archive),
-                  r.days,
-                  r.updated,
+                throw new Error('Guía vacía; se conserva la anterior.');
+              this.db.exec('BEGIN');
+              try {
+                this.db.prepare('DELETE FROM guide WHERE channel=?').run(channel.id);
+                const put = this.db.prepare(
+                  'INSERT OR IGNORE INTO guide VALUES(?,?,?,?,?,?,?,?,?)',
                 );
-              this.db.prepare('INSERT OR REPLACE INTO coverage VALUES(?,?,0)').run(channel.id, now);
-              this.db.exec('COMMIT');
-            } catch (e) {
-              this.db.exec('ROLLBACK');
-              throw e;
+                for (const r of rows)
+                  put.run(
+                    r.channel,
+                    r.start,
+                    r.end,
+                    r.title,
+                    r.description,
+                    r.zone,
+                    Number(r.archive),
+                    r.days,
+                    r.updated,
+                  );
+                this.db
+                  .prepare('INSERT OR REPLACE INTO coverage VALUES(?,?,0)')
+                  .run(channel.id, now);
+                this.db.exec('COMMIT');
+              } catch (e) {
+                this.db.exec('ROLLBACK');
+                throw e;
+              }
+              completed++;
+            } catch {
+              signal.throwIfAborted();
+              failed++;
+              this.db
+                .prepare('INSERT OR REPLACE INTO coverage VALUES(?,?,1)')
+                .run(channel.id, this.clock());
+            } finally {
+              this.guideProgress.processed++;
+              this.guideProgress.failed = failed;
             }
-            completed++;
-          } catch {
-            signal.throwIfAborted();
-            failed++;
-          }
-        }),
-      );
+          }),
+        );
+        signal.throwIfAborted();
+      }
+      this.db.prepare('DELETE FROM guide WHERE end<?').run(this.clock() / 1000 - 7 * 86400);
+
+      return `Guía actualizada: ${completed} canales consultados${failed ? `; ${failed} sin actualizar` : ''}. ${all.length - selected.length} ya estaban al día. La disponibilidad de programación depende del proveedor.`;
+    } finally {
+      this.guideProgress.running = false;
     }
-    this.db.prepare('DELETE FROM guide WHERE end<?').run(this.clock() / 1000 - 7 * 86400);
-    this.db.exec(
-      'DELETE FROM guide WHERE rowid NOT IN (SELECT rowid FROM guide ORDER BY updated DESC,start DESC LIMIT 50000)',
-    );
-    return `Guía actualizada: ${completed} canales${failed ? `; ${failed} sin actualizar` : ''}. ${all.length > 40 ? 'Cobertura parcial: limita la actualización por nombre de canal.' : 'La cobertura depende del proveedor.'}`;
   }
   guide(intent: AssistantIntent, hideAdult: boolean, page = 1) {
     const channels = new Map(
