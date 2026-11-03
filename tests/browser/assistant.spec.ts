@@ -15,6 +15,31 @@ test.beforeAll(async () => {
     list,
     '#EXTM3U\n#EXTINF:-1 group-title="Películas",Matrix (1999)\nhttps://synthetic.invalid/movie/user/key/1.mp4\n#EXTINF:-1 group-title="Series",Mi serie S1 E1\nhttps://synthetic.invalid/series/user/key/2.mp4\n',
   );
+  const extra = [
+    ['TV', 'Z Champions HD', 'live'],
+    ['TV', 'A Liga de Campeones HD', 'live'],
+    ['SERIES', 'Game of Thrones S1 E1', 'series'],
+    ['SERIES', 'Game of Thrones S2 E1', 'series'],
+    ['CINE TERROR', 'El bosque', 'movie'],
+  ];
+  const { appendFile } = await import('node:fs/promises');
+  await appendFile(
+    list,
+    extra
+      .map(
+        ([group, name, kind], i) =>
+          '#EXTINF:-1 group-title="' +
+          group +
+          '",' +
+          name +
+          '\nhttps://synthetic.invalid/' +
+          kind +
+          '/user/key/' +
+          (100 + i) +
+          '.ts\n',
+      )
+      .join(''),
+  );
   const c = new Catalog(resolve(data, 'catalog.db'));
   await c.import(list);
   c.close();
@@ -241,4 +266,38 @@ test('Gemini setup presents errors, clears the key after connection and disconne
   await expect(assistant.getByLabel('2. Clave de Gemini')).toHaveValue('');
   await assistant.getByRole('button', { name: 'Desconectar y borrar clave' }).click();
   await expect(assistant.getByText('Búsqueda básica · local', { exact: true })).toBeVisible();
+});
+
+test('main search ranks direct matches before related content and resolves natural Spanish without AI calls', async ({
+  page,
+}) => {
+  const cloudQueries: string[] = [];
+  page.on('request', (r) => {
+    if (/assistant\/(query|resolve)/.test(r.url())) cloudQueries.push(r.url());
+  });
+  await page.goto(base);
+  const search = page.getByRole('searchbox', { name: 'Buscar contenido' });
+  const searchFor = async (text: string) => {
+    const response = page.waitForResponse(
+      (r) => r.url().includes('/api/library?') && new URL(r.url()).searchParams.get('q') === text,
+    );
+    await search.fill(text);
+    await response;
+  };
+  await searchFor('champions');
+  await expect(page.locator('.catalog-grid .channel-card h3').first()).toHaveText('Z Champions HD');
+  await expect(
+    page.getByRole('status').filter({ hasText: '1 coincidencias directas' }),
+  ).toBeVisible();
+  await expect(page.locator('.catalog-grid .channel-card')).toHaveCount(2);
+  await searchFor('dónde puedo ver la champions');
+  await expect(page.locator('.catalog-grid .channel-card')).toHaveCount(2);
+  await searchFor('matrx');
+  await expect(page.locator('.catalog-grid .channel-card h3')).toHaveText(['Matrix (1999)']);
+  await searchFor('quiero ver pelis de miedo');
+  await expect(page.locator('.catalog-grid .channel-card h3')).toHaveText(['El bosque']);
+  await searchFor('juego de tronos');
+  await expect(page.locator('.catalog-grid .channel-card')).toHaveCount(1);
+  await expect(page.locator('.catalog-grid .channel-card h3')).toHaveText('Game of Thrones');
+  expect(cloudQueries).toEqual([]);
 });

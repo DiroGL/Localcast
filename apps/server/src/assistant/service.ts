@@ -103,15 +103,16 @@ export class AssistantService {
     const key = typeof value.key === 'string' ? value.key.trim() : value.key;
     if (typeof key !== 'string' || !/^[\x21-\x7e]{20,512}$/.test(key))
       throw new Error('Pega una clave de Gemini válida.');
-    const model = String(value.model || this.model);
-    if (!/^gemini-[a-zA-Z0-9._-]{1,65}$/.test(model))
+    let model = String(value.model || 'auto');
+    if (model !== 'auto' && !/^gemini-[a-zA-Z0-9._-]{1,65}$/.test(model))
       throw new Error('Nombre de modelo no válido.');
     this.mutation = true;
     const controller = new AbortController();
     this.active.add(controller);
     signal = AbortSignal.any([signal, controller.signal]);
     try {
-      await this.gemini.interpret(key, model, 'Ayuda de Localcast', signal);
+      if (model === 'auto') model = await this.gemini.selectFreeModel(key, signal);
+      else await this.gemini.interpret(key, model, 'Ayuda de Localcast', signal);
       signal.throwIfAborted();
       await this.credentials.save(key);
       signal.throwIfAborted();

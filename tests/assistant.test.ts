@@ -172,6 +172,12 @@ async function fixture() {
   let paused = false;
   const geminiRequests: any[] = [];
   const gemini = new Gemini(async (_url, init) => {
+    if (!init?.method)
+      return Response.json({
+        models: [
+          { name: 'models/gemini-2.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+        ],
+      });
     const p = JSON.parse(String(init?.body));
     geminiRequests.push(p);
     if (paused)
@@ -443,4 +449,58 @@ test('switching mode aborts an in-flight cloud query and leaves basic search ava
   } finally {
     await f.close();
   }
+});
+
+test('automatic Gemini selection prefers the strongest verified free text model and never probes paid models', async () => {
+  const calls: string[] = [];
+  const gemini = new Gemini(async (url, init) => {
+    if (!init?.method)
+      return Response.json({
+        models: ['gemini-4-argon', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].map((id) => ({
+          name: 'models/' + id,
+          supportedGenerationMethods: ['generateContent'],
+        })),
+      });
+    calls.push(String(url));
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(basicIntent('Ayuda')) }] } }],
+    });
+  });
+  assert.equal(
+    await gemini.selectFreeModel('key', new AbortController().signal),
+    'gemini-3.8-flash',
+  );
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /gemini-3.8-flash/);
+  assert.doesNotMatch(calls.join(''), /argon/);
+  const exhausted: string[] = [];
+  const fallback = new Gemini(async (url, init) => {
+    if (!init?.method)
+      return Response.json({
+        models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'].map((id) => ({
+          name: 'models/' + id,
+          supportedGenerationMethods: ['generateContent'],
+        })),
+      });
+    exhausted.push(String(url));
+    if (String(url).includes('3.8-flash')) return new Response('', { status: 429 });
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(basicIntent('Ayuda')) }] } }],
+    });
+  });
+  assert.equal(
+    await fallback.selectFreeModel('key', new AbortController().signal),
+    'gemini-3.5-flash-lite',
+  );
+  assert.equal(exhausted.length, 2);
+  await assert.rejects(
+    new Gemini(async () =>
+      Response.json({
+        models: [
+          { name: 'models/gemini-4-argon', supportedGenerationMethods: ['generateContent'] },
+        ],
+      }),
+    ).selectFreeModel('key', new AbortController().signal),
+    /No se encontró/,
+  );
 });

@@ -33,6 +33,7 @@ export function AssistantPanel({
   const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [open, setOpen] = useState(true),
     [configure, setConfigure] = useState(false);
+  const [autoModel, setAutoModel] = useState(true);
   const [text, setText] = useState(''),
     [key, setKey] = useState(''),
     [model, setModel] = useState('gemini-2.5-flash-lite');
@@ -160,14 +161,19 @@ export function AssistantPanel({
     }, 60000);
   const connect = () =>
     void perform(async (signal) => {
-      const s = await api<AssistantStatus>('gemini/connect', { key, model }, signal);
+      const s = await api<AssistantStatus>(
+        'gemini/connect',
+        { key, model: autoModel ? 'auto' : model },
+        signal,
+      );
       setKey('');
       setStatus(s);
       setConfigure(false);
       setTurns([]);
       chrome.current.close();
-      setNotice('Gemini conectado.');
-    });
+      setModel(s.model);
+      setNotice('Gemini conectado · ' + s.model);
+    }, 90000);
   const action = (item: LibraryItem | Channel, mode: 'watch' | 'emit') => {
     if ('itemType' in item && item.itemType === 'series') onSeries(item.id);
     else (mode === 'watch' ? onWatch : onEmit)(item as Channel);
@@ -247,9 +253,22 @@ export function AssistantPanel({
               </label>
               <details>
                 <summary>Modelo y cuotas</summary>
+                <label className="assistant-auto">
+                  <input
+                    type="checkbox"
+                    checked={autoModel}
+                    onChange={(e) => setAutoModel(e.target.checked)}
+                  />{' '}
+                  Elegir automáticamente el mejor modelo con nivel gratuito verificado
+                </label>
                 <label>
                   Modelo Gemini
-                  <input value={model} maxLength={80} onChange={(e) => setModel(e.target.value)} />
+                  <input
+                    disabled={autoModel}
+                    value={model}
+                    maxLength={80}
+                    onChange={(e) => setModel(e.target.value)}
+                  />
                 </label>
                 <small>
                   Su disponibilidad y nivel gratuito dependen de Google. No se cambia a otros

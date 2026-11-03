@@ -79,6 +79,7 @@ export interface SeriesCard {
 }
 export type LibraryItem = (Channel & { itemType: 'channel' }) | SeriesCard;
 export interface LibraryPage {
+  localSearch?: { direct: number; related: number; terms: string[] };
   items: LibraryItem[];
   total: number;
   page: number;

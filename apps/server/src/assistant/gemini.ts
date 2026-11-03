@@ -12,14 +12,17 @@ export async function limitedJson(
   observe?: (bytes: number) => void,
 ): Promise<any> {
   if (!response.ok || !response.body)
-    throw new Error(
-      response.status === 429
-        ? 'Cuota agotada. Reintenta más tarde o usa Búsqueda básica.'
-        : [401, 403].includes(response.status)
-          ? 'La clave no tiene acceso. Comprueba la clave y los permisos en AI Studio.'
-          : response.status === 404
-            ? 'Modelo no disponible. Revisa el modelo en la configuración de Gemini.'
-            : 'El servicio no está disponible. Usa Búsqueda básica.',
+    throw Object.assign(
+      new Error(
+        response.status === 429
+          ? 'Cuota agotada. Reintenta más tarde o usa Búsqueda básica.'
+          : [401, 403].includes(response.status)
+            ? 'La clave no tiene acceso. Comprueba la clave y los permisos en AI Studio.'
+            : response.status === 404
+              ? 'Modelo no disponible. Revisa el modelo en la configuración de Gemini.'
+              : 'El servicio no está disponible. Usa Búsqueda básica.',
+      ),
+      { status: response.status },
     );
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -36,8 +39,62 @@ export async function limitedJson(
   }
 }
 export class Gemini {
+  // Official standard text free tiers checked 2026-11-03; listModels does not expose prices.
+  static readonly FREE_MODELS = [
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-2.5-flash-lite',
+  ];
   private calls: number[] = [];
   constructor(private request: typeof fetch = fetch) {}
+  async selectFreeModel(key: string, signal: AbortSignal) {
+    const available = new Set<string>();
+    let pageToken = '';
+    for (let page = 0; page < 5; page++) {
+      const url = new URL('https://generativelanguage.googleapis.com/v1beta/models');
+      url.searchParams.set('pageSize', '1000');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+      let data: any;
+      try {
+        data = await limitedJson(
+          await this.request(url, {
+            headers: { 'x-goog-api-key': key },
+            signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+            redirect: 'error',
+          }),
+        );
+      } catch (error) {
+        if (error instanceof TypeError)
+          throw new Error('No se pudo consultar el listado de modelos de Gemini.');
+        throw error;
+      }
+      if (!Array.isArray(data?.models))
+        throw new Error('Google no devolvió un listado de modelos válido.');
+      for (const m of data.models)
+        if (m.supportedGenerationMethods?.includes('generateContent'))
+          available.add(String(m.name).replace(/^models\//, ''));
+      pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
+      if (!pageToken) break;
+    }
+    let last: unknown;
+    for (const model of Gemini.FREE_MODELS) {
+      if (!available.has(model)) continue;
+      try {
+        await this.interpret(key, model, 'Ayuda de Localcast', signal);
+        return model;
+      } catch (error) {
+        signal.throwIfAborted();
+        last = error;
+        if (![400, 403, 404, 429].includes(Number((error as { status?: number }).status)))
+          throw error;
+      }
+    }
+    if (last) throw last;
+    throw new Error(
+      'No se encontró un modelo de texto con nivel gratuito verificado para esta clave. Revisa AI Studio.',
+    );
+  }
   async generate(key: string, model: string, payload: unknown, signal: AbortSignal) {
     if (!/^[a-zA-Z0-9._-]{1,80}$/.test(model)) throw new Error('Modelo no válido.');
     signal.throwIfAborted();

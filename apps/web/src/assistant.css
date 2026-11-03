@@ -188,6 +188,24 @@
   background: white;
   border-radius: 8px;
 }
+.assistant-settings .assistant-auto {
+  display: flex;
+  align-items: flex-start;
+}
+.assistant-settings input[type='checkbox'] {
+  width: auto;
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+.local-search-notice {
+  padding: 10px 14px;
+  border: 1px solid #355843;
+  border-radius: 9px;
+  color: #bdd7c6;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 12px 0;
+}
 @media (max-width: 850px) {
   .right-column {
     position: static;

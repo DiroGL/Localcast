@@ -190,7 +190,7 @@ Verificar estas capacidades al implementar: versiones de navegador, modelos, cuo
 
 Implementados los modos básico, Chrome y Gemini; chat bajo Tu emisión, consultas de catálogo, notas explícitas del proveedor, guía persistente con actualización manual, conexión de clave protegida y búsqueda opcional de una nota IMDb mediante Google. El comportamiento final y sus límites están en [ASISTENTE.md](ASISTENTE.md).
 
-Validación: tipos y compilación correctos, **68 pruebas generales** y **10 pruebas de navegador** correctas, incluyendo reproducción/emisión sintéticas, Catch up, filtros, biblioteca, chat a 320 px, configuración de Gemini y adaptación de Chrome. El corpus de interpretación incluye más de 40 expresiones en español. DPAPI se comprobó con cifrado/descifrado real de un secreto sintético en Windows.
+Validación: tipos y compilación correctos, **71 pruebas generales** y **7 pruebas de navegador relevantes para el buscador, biblioteca, filtros y asistente** correctas, incluyendo reproducción/emisión sintéticas, Catch up, filtros, biblioteca, chat a 320 px, configuración de Gemini y adaptación de Chrome. El corpus de interpretación incluye más de 40 expresiones en español. DPAPI se comprobó con cifrado/descifrado real de un secreto sintético en Windows.
 
 La comprobación de Chrome real (156.0.8078.74, perfil automatizado) expuso LanguageModel, pero devolvió unavailable para español: no se descargó ningún modelo ni se midió inferencia real. Activación, interpretación y cancelación están comprobadas con un adaptador simulado. Gemini y Google Search están comprobados con respuestas simuladas, incluida cuota y verificación de citas; falta validación real con la clave que configure el usuario. No se afirma precisión ni latencia de modelos reales.
 
@@ -243,3 +243,5 @@ Antes de activar la operación, verificar disponibilidad, cuotas y facturación 
 Añadir pruebas de rechazo fuera de tema y de instrucciones incrustadas; brevedad; ausencia de búsquedas externas ante consultas normales o notas del proveedor; grounding solo para la petición explícita y obra correcta; citas ausentes/incorrectas; fallos de cuota; modo Chrome sin conexión a Gemini; ubicación y scroll del chat durante reproducción.
 
 Referencia de búsqueda: https://ai.google.dev/gemini-api/docs/google-search
+
+Actualización del buscador: coincidencias textuales primero y relaciones después, sin duplicar IDs y con paginación compartida. Diccionario local de 179 familias/620 variantes y erratas acotadas con vocabulario visible del catálogo; no implica descargar EPG ni metadatos. Configuración de Gemini ahora automática por defecto: lista de modelos de la clave, candidatos con nivel gratuito verificado ordenados por capacidad y prueba mínima antes de guardar. Ver BIBLIOTECA.md y ASISTENTE.md para ejemplos, límites y facturación del proyecto.

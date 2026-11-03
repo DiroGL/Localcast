@@ -224,6 +224,13 @@ export function LibraryBrowser(props: Props) {
   );
   return (
     <div className="library-browser" ref={root}>
+      {data?.localSearch && (
+        <p className="local-search-notice" role="status">
+          {data.localSearch.direct} coincidencias directas · {data.localSearch.related}{' '}
+          relacionadas. Primero las directas, sin repetir contenidos. Las relaciones no confirman
+          qué se está emitiendo.
+        </p>
+      )}
       <div className="page-heading library-hero">
         <div>
           <h1>{title}</h1>

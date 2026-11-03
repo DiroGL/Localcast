@@ -1,3 +1,4 @@
+import { expandSearch } from './search-relations.js';
 import { DatabaseSync } from 'node:sqlite';
 import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -18,6 +19,8 @@ import type {
 
 export const LIBRARY_VERSION = '2';
 export interface CatalogQuery {
+  searchExpression?: string;
+  inferredCategory?: Category;
   combineFilters?: boolean;
   year?: number;
   hideAdult?: boolean;
@@ -68,7 +71,16 @@ function filter(options: CatalogQuery) {
         .normalize('NFKC')
         .match(/[\p{L}\p{N}]+/gu)
         ?.slice(0, 12) ?? [];
-    if (tokens.length) {
+    if (options.searchExpression !== undefined) {
+      if (options.searchExpression) {
+        where.push('c.rowid IN (SELECT rowid FROM channels_fts WHERE channels_fts MATCH ?)');
+        args.push(options.searchExpression);
+      }
+      if (options.inferredCategory) {
+        where.push('c.category=?');
+        args.push(options.inferredCategory);
+      }
+    } else if (tokens.length) {
       where.push('c.rowid IN (SELECT rowid FROM channels_fts WHERE channels_fts MATCH ?)');
       args.push(tokens.map((t) => `"${t}"*`).join(' AND '));
     } else where.push('0');
@@ -117,6 +129,8 @@ export class Catalog {
       PRAGMA journal_mode=WAL;
       PRAGMA busy_timeout=10000;
       CREATE TABLE IF NOT EXISTS channels (id TEXT PRIMARY KEY, name TEXT NOT NULL, group_name TEXT NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL, user_agent TEXT, referer TEXT);
+      CREATE VIRTUAL TABLE IF NOT EXISTS channels_vocab USING fts5vocab(channels_fts,'row');
+      CREATE VIRTUAL TABLE IF NOT EXISTS channels_vocab_instances USING fts5vocab(channels_fts,'instance');
       CREATE TABLE IF NOT EXISTS favorites (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE VIRTUAL TABLE IF NOT EXISTS channels_fts USING fts5(name, group_name, content='channels', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2');
@@ -254,32 +268,59 @@ export class Catalog {
     };
   }
   library(options: CatalogQuery): LibraryPage {
-    const match = filter(options),
-      { limit, page, offset } = paging(options);
-    const category = match.globalSearch && !options.combineFilters ? undefined : options.category;
+    const { limit, page, offset } = paging(options);
+    const expansion = options.query?.trim()
+      ? expandSearch(options.query, (prefix) =>
+          this.db
+            .prepare(
+              options.hideAdult
+                ? `SELECT v.term,count(DISTINCT v.doc) AS frequency FROM channels_vocab_instances v JOIN channels c ON c.rowid=v.doc WHERE v.term>=? AND v.term<? AND ${VISIBLE} GROUP BY v.term ORDER BY frequency DESC LIMIT 1200`
+                : 'SELECT term FROM channels_vocab WHERE term>=? AND term<? ORDER BY doc DESC LIMIT 1200',
+            )
+            .all(prefix, prefix + '\uffff')
+            .map((x) => String(x.term)),
+        )
+      : null;
     const branches: string[] = [],
       args: (string | number)[] = [];
-    if (category !== 'series') {
-      branches.push(
-        `SELECT 'channel' AS itemType,${PROJECTION},c.sort_name,c.source_order,0 AS episodeCount,0 AS seasonCount FROM channels c ${FAVORITE_JOIN} WHERE ${match.where} AND c.category<>'series'`,
+    const add = (input: CatalogQuery, rank: number) => {
+      const match = filter(input);
+      const category = match.globalSearch && !input.combineFilters ? undefined : input.category;
+      if (category !== 'series') {
+        branches.push(
+          `SELECT 'channel' AS itemType,${PROJECTION},c.sort_name,c.source_order,0 AS episodeCount,0 AS seasonCount,${rank} AS search_rank FROM channels c ${FAVORITE_JOIN} WHERE ${match.where} AND c.category<>'series'`,
+        );
+        args.push(...match.args);
+      }
+      if (!category || category === 'series') {
+        branches.push(
+          `SELECT 'series' AS itemType,s.id,s.name,s.group_name AS 'group','vod' AS kind,s.logo,'series' AS category,s.id AS seriesId,s.name AS seriesName,NULL AS season,NULL AS episode,NULL AS episodeTitle,s.release_year AS year,(sf.id IS NOT NULL) AS favorite,s.sort_name,s.source_order,s.episode_count AS episodeCount,s.season_count AS seasonCount,${rank} AS search_rank FROM series s LEFT JOIN favorites sf ON s.id=sf.id WHERE s.id IN(SELECT c.series_id FROM channels c ${FAVORITE_JOIN} WHERE ${match.where} AND c.category='series')`,
+        );
+        args.push(...match.args);
+      }
+    };
+    add(options, 0);
+    if (expansion)
+      add(
+        {
+          ...options,
+          searchExpression: expansion.expression,
+          inferredCategory: expansion.category,
+        },
+        1,
       );
-      args.push(...match.args);
-    }
-    if (!category || category === 'series') {
-      branches.push(
-        `SELECT 'series' AS itemType,s.id,s.name,s.group_name AS 'group','vod' AS kind,s.logo,'series' AS category,s.id AS seriesId,s.name AS seriesName,NULL AS season,NULL AS episode,NULL AS episodeTitle,s.release_year AS year,(sf.id IS NOT NULL) AS favorite,s.sort_name,s.source_order,s.episode_count AS episodeCount,s.season_count AS seasonCount FROM series s LEFT JOIN favorites sf ON s.id=sf.id WHERE s.id IN(SELECT c.series_id FROM channels c ${FAVORITE_JOIN} WHERE ${match.where} AND c.category='series')`,
-      );
-      args.push(...match.args);
-    }
-    const union = branches.join(' UNION ALL ');
-    const total = Number(
-      (this.db.prepare(`SELECT count(*) AS n FROM (${union})`).get(...args) as { n: number }).n,
-    );
+    const union = expansion
+      ? `SELECT *,min(search_rank) AS _rank FROM (${branches.join(' UNION ALL ')}) GROUP BY itemType,id`
+      : `SELECT *,search_rank AS _rank FROM (${branches.join(' UNION ALL ')})`;
+    const counts = this.db
+      .prepare(`SELECT count(*) AS total,coalesce(sum(_rank=0),0) AS direct FROM (${union})`)
+      .get(...args)!;
+    const total = Number(counts.total);
     const rows = this.db
-      .prepare(`SELECT * FROM (${union}) ORDER BY ${order(options.sort)} LIMIT ? OFFSET ?`)
+      .prepare(`SELECT * FROM (${union}) ORDER BY _rank,${order(options.sort)} LIMIT ? OFFSET ?`)
       .all(...args, limit, offset);
     const items = rows.map((row) => {
-      const { sort_name: _sort, source_order: _source, ...safe } = row;
+      const { sort_name, source_order, search_rank, _rank, ...safe } = row;
       return { ...safe, favorite: Boolean(row.favorite) };
     }) as unknown as LibraryItem[];
     return {
@@ -287,7 +328,16 @@ export class Catalog {
       total,
       page,
       pages: Math.max(1, Math.ceil(total / limit)),
-      globalSearch: match.globalSearch,
+      globalSearch: Boolean(options.query?.trim()),
+      ...(expansion && total > Number(counts.direct)
+        ? {
+            localSearch: {
+              direct: Number(counts.direct),
+              related: total - Number(counts.direct),
+              terms: expansion.terms,
+            },
+          }
+        : {}),
     };
   }
   series(id: string, hideAdult = false): SeriesDetail | null {
