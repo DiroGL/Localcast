@@ -361,7 +361,13 @@ export function TvGuideBrowser({ channel, onClose }: { channel: string; onClose:
         <span>
           <i /> En emisión ahora
         </span>
-        <span>Copia local · Actualización cada hora · Orden de la lista</span>
+        <span>
+          Guía guardada · {data?.channels.filter((c) => c.programmes > 0).length || 0} canales
+          {data?.programmes.length
+            ? ` · Actualizada ${new Date(data.programmes.reduce((latest, p) => Math.max(latest, p.updated), 0)).toLocaleString('es', { timeZone: 'Europe/Madrid' })}`
+            : ''}
+          {' · Actualización cada hora · Orden de la lista'}
+        </span>
       </footer>
     </dialog>
   );

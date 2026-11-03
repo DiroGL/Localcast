@@ -138,8 +138,7 @@ export function AssistantPanel({
   const [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [working, setWorking] = useState(false);
-  const [turns, setTurns] = useState<Turn[]>([]),
-    [guideChannel, setGuideChannel] = useState('');
+  const [turns, setTurns] = useState<Turn[]>([]);
   const [availability, setAvailability] = useState('unavailable');
   const chrome = useRef(new ChromeAssistant()),
     operation = useRef<AbortController | null>(null),
@@ -295,9 +294,6 @@ export function AssistantPanel({
           </span>
           <p>{plainAssistantText(turn.reply.text)}</p>
         </div>
-        {turn.reply.updatedAt && (
-          <small>Guía actualizada: {new Date(turn.reply.updatedAt).toLocaleString('es')}</small>
-        )}
         {(turn.reply.total || 0) > turn.page * 5 && turn.reply.cards.length > 0 && (
           <button disabled={working} onClick={() => ask(turn.question, turn.page + 1)}>
             Ver más resultados
@@ -669,41 +665,6 @@ export function AssistantPanel({
               <X size={14} /> Cancelar
             </button>
           )}
-          <details className="assistant-guide">
-            <summary>Guía guardada · {status?.guide.channels || 0} canales</summary>
-            <p>
-              Actualizar consulta solo metadatos del proveedor, sin abrir vídeo. Indica un nombre de
-              canal para limitar la actualización.
-            </p>
-            <label>
-              Canal
-              <input
-                value={guideChannel}
-                onChange={(e) => setGuideChannel(e.target.value)}
-                maxLength={100}
-                placeholder="Ej.: La 1"
-              />
-            </label>
-            <button
-              disabled={working || !status || disabled}
-              onClick={() =>
-                void perform(async (signal) => {
-                  const result = await api<{ text: string }>(
-                    'guide/refresh',
-                    { query: guideChannel, revision: status?.revision },
-                    signal,
-                  );
-                  setNotice(result.text);
-                  setStatus(await get<AssistantStatus>('/api/assistant/status', signal));
-                }, 125000)
-              }
-            >
-              Actualizar guía
-            </button>
-            {status?.guide.updatedAt && (
-              <small>{new Date(status.guide.updatedAt).toLocaleString('es')}</small>
-            )}
-          </details>
         </>
       )}
       {historyOpen && (
