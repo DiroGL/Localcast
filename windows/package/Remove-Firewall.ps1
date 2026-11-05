@@ -21,7 +21,7 @@ function Find-OwnedRules([string]$Name) {
 }
 
 function Remove-OwnedRules {
-    foreach ($name in @($ruleName, ($ruleName + '-Untrusted'))) {
+    foreach ($name in @($ruleName, ($ruleName + '-Untrusted'), ($ruleName + '-Management'))) {
         foreach ($entry in @(Find-OwnedRules $name)) {
             if ($entry.Name -ne $name -and $entry.DisplayName -ne $name) { throw 'Regla ajena a Localcast.' }
             $entry | Remove-NetFirewallRule -ErrorAction Stop
@@ -32,7 +32,7 @@ function Remove-OwnedRules {
 
 try {
     $existing = @()
-    foreach ($name in @($ruleName, ($ruleName + '-Untrusted'))) { $existing += @(Find-OwnedRules $name) }
+    foreach ($name in @($ruleName, ($ruleName + '-Untrusted'), ($ruleName + '-Management'))) { $existing += @(Find-OwnedRules $name) }
     if ($CheckOnly) { if ($existing.Count) { exit 2 } else { exit 0 } }
     if ($existing.Count) {
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

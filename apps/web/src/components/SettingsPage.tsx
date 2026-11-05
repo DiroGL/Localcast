@@ -207,6 +207,31 @@ export function SettingsPage({
         <div className="section-title">
           <ShieldCheck size={19} />
           <div>
+            <h2>Gestión desde la red local</h2>
+            <p>Al emitir, Windows autoriza los puertos de vídeo y gestión.</p>
+          </div>
+        </div>
+        <label className="settings-checkbox">
+          <input
+            type="checkbox"
+            checked={values.managementLan !== false}
+            disabled={active || saving}
+            onChange={(e) =>
+              setValues((current) => ({ ...current, managementLan: e.target.checked }))
+            }
+          />
+          Abrir el puerto 3000 de gestión en la LAN al emitir
+        </label>
+        <p className="field-note">
+          Se cierra al detener la emisión. Solo permite equipos de la misma subred local; excluye
+          Hamachi y las interfaces identificadas como VPN. Guarda los ajustes para aplicar el
+          cambio.
+        </p>
+      </section>
+      <section className="settings-section">
+        <div className="section-title">
+          <ShieldCheck size={19} />
+          <div>
             <h2>Contenido de la biblioteca</h2>
             <p>Elige qué contenido aparece al navegar.</p>
           </div>

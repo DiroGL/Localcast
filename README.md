@@ -28,7 +28,7 @@ Si la lista activa tiene un enlace guardado, Localcast la descarga y actualiza *
 
 ## Permisos y red
 
-El panel escucha únicamente en `127.0.0.1:3000`. El acceso de espectadores utiliza el puerto **TCP 3001** en cada IPv4 seleccionada y solo se abre durante la emisión. El puerto 3000 sirve para administrar; para ver se utiliza `/ver` en el puerto 3001.
+El panel siempre está disponible en `127.0.0.1:3000`. Al emitir también abre el **TCP 3000** de gestión en las interfaces LAN privadas seleccionadas, limitado a su subred y excluyendo interfaces identificadas como Hamachi/VPN. Puedes desactivarlo en **Ajustes → Gestión desde la red local** y pulsar **Guardar** antes de emitir. El acceso de espectadores utiliza el **TCP 3001** en cada IPv4 seleccionada. Ambos accesos de red se cierran al detener la emisión. Basta el aviso de permisos de Windows; no hay una confirmación adicional dentro de la aplicación. El puerto 3000 sirve para administrar; para ver se utiliza `/ver` en el puerto 3001.
 
 Node.js, FFmpeg y el navegador funcionan con permisos normales. Al pulsar **Emitir** o **Emitir prueba**, se solicita UAC si el auxiliar aún no está conectado. El auxiliar PowerShell elevado gestiona su propia regla temporal para el puerto 3001, con perfil **Any**, limitada a las direcciones, interfaces y subredes seleccionadas y al ejecutable de Node.js. La regla se retira al finalizar. El auxiliar permanece disponible hasta cerrar la aplicación para no repetir UAC entre emisiones, con el puerto cerrado cuando no se emite. No se instala como servicio permanente, no se guardan contraseñas de Windows y no se abren puertos en el router.
 

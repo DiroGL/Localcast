@@ -100,6 +100,7 @@ export interface NetworkOption {
   cidr: string;
 }
 export interface Settings {
+  managementLan?: boolean;
   hideAdult: boolean;
   networkAddress: string;
   encoder: Encoder;

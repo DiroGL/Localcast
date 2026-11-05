@@ -25,6 +25,7 @@ $rootPath = Join-Path $rootPath '.cache\mock-firewall-test-no-log'
 $port = 3001
 $ruleName = 'Localcast-Test-OwnRule'
 $guardRuleName = $ruleName + '-Untrusted'
+$managementRuleName = $ruleName + '-Management'
 $nodePath = 'C:\Program Files\nodejs\node.exe'
 $script:enabled = $false
 $script:verified = $false
@@ -64,14 +65,14 @@ function Invoke-FirewallCommand([string[]]$nativeArguments) {
     if ($nativeArguments[2] -ne 'add') { throw 'Unexpected native operation.' }
     $script:created = @{ Profile=$values.profile; Protocol=$values.protocol; LocalPort=$values.localport; Direction='Inbound'; Action=$values.action; Program=$values.program; EdgeTraversalPolicy='Block'; LocalAddress=$values.localip.Split(','); RemoteAddress=$values.remoteip.Split(',') }
     $script:createdRules[$values.name] = $script:created
-    $script:stored['native-rule-id'] = [pscustomobject]@{ Name='native-rule-id'; DisplayName=$values.name }
+    $script:stored[$values.name] = [pscustomobject]@{ Name=$values.name; DisplayName=$values.name }
     if ($script:failCreation) { throw 'Simulated rule creation failure.' }
 }
 function Remove-NetFirewallRule { [CmdletBinding()] param([Parameter(ValueFromPipeline=$true)]$InputObject)
     process { $script:removals += $InputObject.Name; $script:stored.Remove($InputObject.Name) }
 }
 function Assert-Closed {
-    if ($script:enabled -or $script:stored.ContainsKey($ruleName) -or $script:stored.ContainsKey($guardRuleName) -or $script:stored.ContainsKey('native-rule-id')) { throw 'An owned rule remained active.' }
+    if ($script:enabled -or $script:stored.ContainsKey($ruleName) -or $script:stored.ContainsKey($guardRuleName) -or $script:stored.ContainsKey($managementRuleName)) { throw 'An owned rule remained active.' }
     if (-not $script:stored.ContainsKey('Other-Application')) { throw 'An unrelated rule was changed.' }
 }
 
@@ -111,5 +112,19 @@ $rejected = $false
 try { Open-EmissionRule 'all' } catch { $rejected = $true }
 if (-not $rejected) { throw 'A rule creation failure was not reported.' }
 Assert-Closed
-if (@($script:removals | Where-Object { $_ -notin @($ruleName,$guardRuleName) }).Count) { throw 'An unrelated rule was removed.' }
+$script:failCreation = $false
+$script:createdRules = @{}
+Open-EmissionRule 'all' $true
+$management = $script:createdRules[$managementRuleName]
+if (-not $management -or $management.LocalPort -ne 3000) { throw 'Management port was not opened.' }
+if ($management.LocalAddress.Count -ne 1 -or $management.LocalAddress[0] -ne '192.168.7.52') { throw 'Management must exclude Hamachi.' }
+if ($management.RemoteAddress.Count -ne 1 -or $management.RemoteAddress[0] -ne '192.168.7.0/24') { throw 'Management must stay in the LAN subnet.' }
+Close-EmissionRule
+Assert-Closed
+$script:createdRules = @{}
+Open-EmissionRule 'all' $false
+if ($script:createdRules.ContainsKey($managementRuleName)) { throw 'Disabled management opened a rule.' }
+Close-EmissionRule
+Assert-Closed
+if (@($script:removals | Where-Object { $_ -notin @($ruleName,$guardRuleName,$managementRuleName) }).Count) { throw 'An unrelated rule was removed.' }
 Write-Output 'PASS: pipe ACL, LAN/Hamachi subnet scope, all Windows profiles, concurrent adapters, single-adapter selection, cleanup of obsolete blocks, partial-failure rollback and preservation of unrelated rules. No real firewall rule was read or changed.'

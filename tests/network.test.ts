@@ -5,6 +5,7 @@ import {
   peerInNetwork,
   networkSubnet,
   loopbackNetworks,
+  managementNetwork,
 } from '../apps/server/src/network.js';
 
 const lan = {
@@ -19,6 +20,15 @@ const vpn = {
   netmask: '255.0.0.0',
   cidr: '25.27.183.33/8',
 };
+
+test('management admits private LAN interfaces and excludes public and VPN interfaces', () => {
+  assert.equal(managementNetwork(lan), true);
+  assert.equal(managementNetwork(vpn), false);
+  assert.equal(managementNetwork({ ...lan, name: 'VPN', address: '10.8.0.1' }), false);
+  assert.equal(managementNetwork({ ...lan, address: '8.8.8.8' }), false);
+  assert.equal(managementNetwork({ ...lan, address: '172.16.0.1' }), true);
+  assert.equal(managementNetwork({ ...lan, address: '172.32.0.1' }), false);
+});
 test('all networks includes Ethernet and Hamachi, and a single selection stays isolated', () => {
   assert.equal(loopbackNetworks('127.0.0.1,127.0.0.2').length, 2);
   assert.throws(() => loopbackNetworks('127.0.0.1,192.168.1.140'));

@@ -1,6 +1,13 @@
 import { isIP } from 'node:net';
 import type { NetworkOption } from '../../../packages/shared/src/index.js';
 
+export function managementNetwork(network: NetworkOption): boolean {
+  return (
+    /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(network.address) &&
+    !/hamachi|vpn|tun|tap/i.test(network.name)
+  );
+}
+
 export function loopbackNetworks(value = '127.0.0.1'): NetworkOption[] {
   return value
     .split(',')

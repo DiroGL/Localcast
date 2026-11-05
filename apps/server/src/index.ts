@@ -22,7 +22,13 @@ import type {
   ViewerLink,
   PlaybackControl,
 } from '../../../packages/shared/src/index.js';
-import { selectedNetworks, peerInNetwork, networkSubnet, loopbackNetworks } from './network.js';
+import {
+  selectedNetworks,
+  peerInNetwork,
+  networkSubnet,
+  loopbackNetworks,
+  managementNetwork,
+} from './network.js';
 import {
   ROOT,
   DATA,
@@ -82,6 +88,8 @@ let media: MediaInfo = {
   cores: 0,
 };
 const viewerServers = new Map<string, Server>();
+const managementServers = new Map<string, Server>();
+const managementSockets = new Set<Socket>();
 const viewerSockets = new Set<Socket>();
 const adminSockets = new Set<Socket>();
 const events = new Set<ServerResponse>();
@@ -275,6 +283,33 @@ async function openViewers() {
     );
   try {
     for (const network of selected) {
+      if (!TEST_MODE && settings.managementLan !== false && managementNetwork(network)) {
+        const management = createServer((req, res) => {
+          void adminHandler(req, res);
+        });
+        management.headersTimeout = 10000;
+        management.requestTimeout = 15000;
+        management.on('connection', (socket) => {
+          if (!peerInNetwork(socket.remoteAddress, network)) {
+            socket.destroy();
+            return;
+          }
+          managementSockets.add(socket);
+          socket.on('close', () => managementSockets.delete(socket));
+        });
+        await new Promise<void>((ready, reject) => {
+          management.once('error', reject);
+          management.listen(ADMIN_PORT, network.address, () => {
+            management.off('error', reject);
+            ready();
+          });
+        });
+        management.on(
+          'error',
+          () => void coordinator.stop('Se perdió la interfaz de gestión. Reinicia la emisión.'),
+        );
+        managementServers.set(network.address, management);
+      }
       const server = createServer((req, res) => {
         void viewerHandler(req, res);
       });
@@ -311,11 +346,18 @@ async function openViewers() {
   } catch (error) {
     await closeViewers();
     throw new Error(
-      `No se pudo abrir el puerto ${VIEWER_PORT} en las interfaces elegidas. Comprueba que esté libre y que Hamachi esté activo. ${error instanceof Error && 'code' in error ? String(error.code) : ''}`,
+      `No se pudieron abrir los puertos de emisión y gestión en las interfaces elegidas. Comprueba que los puertos ${ADMIN_PORT} y ${VIEWER_PORT} estén libres y que la red esté activa. ${error instanceof Error && 'code' in error ? String(error.code) : ''}`,
     );
   }
 }
 async function closeViewers() {
+  for (const socket of managementSockets) socket.destroy();
+  managementSockets.clear();
+  const management = [...managementServers.values()];
+  managementServers.clear();
+  await Promise.all(
+    management.map((server) => new Promise<void>((done) => server.close(() => done()))),
+  );
   viewerUrl = null;
   viewerUrls = [];
   for (const res of viewerEvents) res.end();
@@ -433,6 +475,17 @@ async function maintainGuide() {
 function authorized(req: IncomingMessage) {
   const host = req.headers.host;
   const allowed = [`127.0.0.1:${ADMIN_PORT}`, `localhost:${ADMIN_PORT}`];
+  const network = networks().find(
+    (n) => n.address === req.socket.localAddress && managementNetwork(n),
+  );
+  if (
+    !TEST_MODE &&
+    settings.managementLan !== false &&
+    network &&
+    managementServers.has(network.address) &&
+    peerInNetwork(req.socket.remoteAddress, network)
+  )
+    allowed.push(`${network.address}:${ADMIN_PORT}`);
   if (!host || !allowed.includes(host)) return false;
   const origin = req.headers.origin;
   if (origin && !allowed.map((host) => `http://${host}`).includes(origin)) return false;
@@ -446,6 +499,7 @@ function authorized(req: IncomingMessage) {
 }
 function validateSettings(value: Record<string, unknown>): Settings {
   const current: Settings = {
+    managementLan: value.managementLan as boolean,
     hideAdult: value.hideAdult as boolean,
     networkAddress: String(value.networkAddress ?? ''),
     encoder: value.encoder as Settings['encoder'],
@@ -454,6 +508,8 @@ function validateSettings(value: Record<string, unknown>): Settings {
     preset: value.preset as Settings['preset'],
   };
   if (typeof current.hideAdult !== 'boolean') throw new Error('Opción de contenido +18 no válida.');
+  if (typeof current.managementLan !== 'boolean')
+    throw new Error('Opción de gestión LAN no válida.');
   if (
     !TEST_MODE &&
     current.networkAddress !== 'all' &&
@@ -707,7 +763,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
     } else if (path === '/api/settings') {
       const next = validateSettings({ ...settings, ...input });
       const playbackSettingsChanged = (
-        ['networkAddress', 'encoder', 'maxHeight', 'sourceMode', 'preset'] as const
+        ['networkAddress', 'encoder', 'maxHeight', 'sourceMode', 'preset', 'managementLan'] as const
       ).some((key) => next[key] !== settings[key]);
       if (
         playbackSettingsChanged &&

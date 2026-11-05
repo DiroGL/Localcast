@@ -15,6 +15,7 @@ export class FirewallBridge extends EventEmitter {
     verified: false,
     message: 'Puerto de emisión cerrado. El permiso de Windows se solicitará al pulsar Emitir.',
   };
+  managementLan = true;
   private socket: Socket | null = null;
   private nextId = 1;
   private pending = new Map<
@@ -212,7 +213,14 @@ export class FirewallBridge extends EventEmitter {
         action === 'open' ? 45000 : 15000,
       );
       this.pending.set(id, { resolve, reject, timer });
-      this.socket!.write(JSON.stringify({ id, action, ...(address ? { address } : {}) }) + '\n');
+      this.socket!.write(
+        JSON.stringify({
+          id,
+          action,
+          managementLan: this.managementLan,
+          ...(address ? { address } : {}),
+        }) + '\n',
+      );
     });
   }
   async close() {

@@ -71,6 +71,7 @@ export function networks(): NetworkOption[] {
 }
 export function loadSettings(): Settings {
   const defaults: Settings = {
+    managementLan: true,
     hideAdult: false,
     networkAddress: 'all',
     encoder: 'auto',

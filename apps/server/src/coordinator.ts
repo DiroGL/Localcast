@@ -89,8 +89,10 @@ export class Coordinator extends EventEmitter {
             if (revision !== this.revision) return;
             this.permissionReady = true;
           }
-          if (!this.localOnly && !this.firewall.state.enabled)
+          if (!this.localOnly && !this.firewall.state.enabled) {
+            this.firewall.managementLan = settings.managementLan !== false;
             await this.firewall.request('open', settings.networkAddress);
+          }
           if (revision !== this.revision) return;
           await this.engine.start(channel, settings, demo, options);
           if (revision !== this.revision) return;

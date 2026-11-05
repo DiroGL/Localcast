@@ -12,6 +12,7 @@ $ruleName = 'Localcast-Uninstall-Test'
 $script:rules = @{
     'ours' = [pscustomobject]@{ Name = $ruleName; DisplayName = $ruleName }
     'legacy' = [pscustomobject]@{ Name = 'Legacy-Guid'; DisplayName = ($ruleName + '-Untrusted') }
+    'management' = [pscustomobject]@{ Name = ($ruleName + '-Management'); DisplayName = ($ruleName + '-Management') }
     'unrelated' = [pscustomobject]@{ Name = 'Other-App'; DisplayName = 'Other-App' }
 }
 $script:failRemoval = $false
