@@ -1,0 +1,10 @@
+import { createRoot } from 'react-dom/client';
+import { App } from './App.js';
+import { installTransport } from './services.js';
+import '../../web/src/styles.css';
+import '../../web/src/catalog-cinema.css';
+import '../../web/src/cinema-shell.css';
+import '../../web/src/catchup.css';
+import './extension.css';
+installTransport();
+createRoot(document.getElementById('root')!).render(<App />);

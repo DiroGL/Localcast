@@ -1,9 +1,9 @@
 import logo from '../assets/localcast-logo.png';
-export function Brand({ small = false }: { small?: boolean }) {
+export function Brand({ small = false, href }: { small?: boolean; href?: string }) {
   return (
     <a
       className={`brand ${small ? 'small' : ''}`}
-      href={small ? '/ver' : '/'}
+      href={href ?? (small ? '/ver' : '/')}
       aria-label="Localcast"
     >
       <span className="brand-icon">

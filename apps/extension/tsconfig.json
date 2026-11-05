@@ -1,0 +1,9 @@
+{
+  "extends": "../web/tsconfig.json",
+  "include": [
+    "src",
+    "../web/src",
+    "../../packages/shared/src",
+    "../../packages/catalog/src/metadata-core.ts"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Localcast",
+  "version": "0.3.2",
+  "description": "Tu biblioteca M3U y reproductor privado, directamente en el navegador.",
+  "minimum_chrome_version": "120",
+  "action": { "default_title": "Abrir Localcast", "default_icon": "icon.png" },
+  "icons": { "128": "icon.png" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["storage", "unlimitedStorage", "declarativeNetRequestWithHostAccess"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; worker-src 'self'; base-uri 'none'"
+  }
+}

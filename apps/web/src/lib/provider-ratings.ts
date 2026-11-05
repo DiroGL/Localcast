@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { get, type Bootstrap } from './api.js';
+import { get, hasApiTransport, type Bootstrap } from './api.js';
 const cache = new Map<string, { rating: string | null; expires: number }>();
 export function useProviderRatings(ids: string[], revision: number, disabled: boolean) {
   const signature = ids.join(',');
@@ -14,6 +14,10 @@ export function useProviderRatings(ids: string[], revision: number, disabled: bo
       else missing.push(id);
     }
     setRatings(current);
+    if (hasApiTransport()) {
+      setRatings(Object.fromEntries(ids.map((id) => [id, null])));
+      return () => abort.abort();
+    }
     if (disabled || !missing.length) return () => abort.abort();
     const load = async () => {
       try {

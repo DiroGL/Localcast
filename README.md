@@ -1,5 +1,7 @@
 # Localcast
 
+**Versión extensión de Chrome:** esta rama incorpora una aplicación autónoma para el navegador, con el diseño existente, catálogo local y reproducción/adaptación multimedia sin servidor. Consulta [instalación, funciones y límites](docs/EXTENSION_CHROME.md). Compila con `npm run build:extension` y carga `dist/extension` desde `chrome://extensions`.
+
 Para generar un único ejecutable que puedas compartir, abre **Crear-EXE.cmd**. El resultado es **release/Localcast.exe**: extrae sus componentes, abre el navegador y conserva los datos entre versiones. Consulta [cómo generar y actualizar el ejecutable](docs/EMPAQUETADO.md).
 
 Al ejecutarlo se crea una copia instalada para tu usuario, con accesos **Localcast** y **Desinstalar Localcast** en el menú Inicio y una entrada en **Aplicaciones instaladas** de Windows. El desinstalador pide confirmación antes de borrar listas y ajustes, limpia únicamente los archivos y reglas propios e intenta retirar los datos de Localcast del navegador predeterminado.

@@ -5,6 +5,7 @@ import { CatalogImage } from './CatalogImage.js';
 import { usePlaybackProgress } from '../lib/use-playback-progress.js';
 import { canSaveProgress, toggleWatched, type PlaybackMode } from '../lib/playback-progress.js';
 import { timeLabel } from './PlaybackControls.js';
+import { hasApiTransport } from '../lib/api.js';
 export function ChannelCard({
   onGuide,
   detail,
@@ -118,7 +119,7 @@ export function ChannelCard({
             {selected ? (
               <>
                 <span className="tiny-live" />
-                {live ? 'Emitiendo' : 'Preparando'}
+                {live ? (hasApiTransport() ? 'Reproduciendo' : 'Emitiendo') : 'Preparando'}
               </>
             ) : channel.category === 'series' ? (
               channel.episode != null ? (

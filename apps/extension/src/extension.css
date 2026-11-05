@@ -1,0 +1,228 @@
+.extension-shell .cast-button,
+.extension-shell .stream-progress,
+.extension-shell .catchup-manual-fields > button.secondary,
+.extension-shell .catchup-programme-actions > button.secondary {
+  display: none;
+}
+.extension-shell .right-column {
+  gap: 16px;
+}
+.extension-shell .broadcast-art {
+  min-height: 160px;
+  display: grid;
+  place-items: center;
+  color: #9ad0b5;
+}
+.extension-shell .broadcast-pane > .secondary {
+  width: 100%;
+  justify-content: center;
+  margin-top: 14px;
+}
+.extension-sidebar-note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: auto;
+  padding: 24px 12px 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.extension-settings .settings-section {
+  padding: 24px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #122019;
+}
+.extension-settings h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  margin: 0 0 16px;
+}
+.extension-settings p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #a2b8ac;
+}
+.extension-settings form {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  margin: 20px 0;
+  flex-wrap: wrap;
+}
+.extension-settings form > label {
+  flex: 1;
+  min-width: 200px;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+}
+.extension-settings input[type='url'] {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0b1510;
+  color: inherit;
+}
+.extension-settings .upload-label {
+  display: inline-flex;
+  position: relative;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+.upload-label input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.upload-label:focus-within {
+  outline: 2px solid var(--mint);
+  outline-offset: 4px;
+}
+.extension-lists {
+  display: grid;
+  gap: 12px;
+}
+.extension-list {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.extension-list > div {
+  min-width: 0;
+  flex: 1;
+}
+.extension-list strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.extension-list small {
+  display: block;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.extension-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.extension-check input {
+  accent-color: var(--green);
+}
+.extension-player {
+  width: min(1200px, 96vw);
+  max-height: 95vh;
+  padding: 0;
+  border: 1px solid #456a55;
+  border-radius: 16px;
+  background: #0d1912;
+  color: #eef5f1;
+  box-shadow: 0 30px 120px #000a;
+}
+.extension-player::backdrop {
+  background: #030a08dd;
+  backdrop-filter: blur(8px);
+}
+.extension-player > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+}
+.extension-player > header > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.extension-player video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 65vh;
+  min-height: 200px;
+  object-fit: contain;
+  background: black;
+}
+.extension-player video:fullscreen {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+}
+.extension-player-details {
+  padding: 14px 20px 22px;
+}
+.extension-player-details p {
+  font-size: 13px;
+}
+.extension-player-details small {
+  display: block;
+  line-height: 1.6;
+  color: #98afa1;
+  margin-top: 16px;
+}
+.extension-player-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.extension-player-options label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+.extension-player-options select {
+  max-width: min(360px, 80vw);
+  background: #15281d;
+  border: 1px solid #355242;
+  color: inherit;
+  padding: 8px;
+  border-radius: 6px;
+}
+.extension-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: min(700px, 90vw);
+  z-index: 100;
+  padding: 14px 18px;
+  background: #244831;
+  color: #eefff3;
+  border: 1px solid #6a997a;
+  border-radius: 12px;
+  box-shadow: 0 8px 40px #0008;
+  font-size: 13px;
+}
+.extension-toast.error {
+  background: #422424;
+  border-color: #ab7777;
+}
+@media (max-width: 800px) {
+  .extension-list {
+    flex-wrap: wrap;
+  }
+  .extension-shell .topbar-actions .network-badge {
+    display: none;
+  }
+  .extension-settings .settings-section {
+    padding: 18px;
+  }
+}

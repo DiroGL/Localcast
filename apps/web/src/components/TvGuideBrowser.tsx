@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, X, Search, ChevronLeft, ChevronRight, Radio, RefreshCw } from 'lucide-react';
 import type { TvGuide, AssistantStatus } from '../../../../packages/shared/src/assistant.js';
-import { get, type Bootstrap } from '../lib/api.js';
+import { get, hasApiTransport, type Bootstrap } from '../lib/api.js';
 import '../tv-guide.css';
 import { preloadTvGuide, useTvGuideSnapshot } from '../lib/tv-guide-cache.js';
 type Programme = TvGuide['programmes'][number];
@@ -98,6 +98,11 @@ export function TvGuideBrowser({ channel, onClose }: { channel: string; onClose:
   );
   const visibleRows = rows.slice(firstRow, firstRow + 20);
   async function refresh() {
+    if (hasApiTransport()) {
+      onClose();
+      window.dispatchEvent(new Event('localcast-open-guide-settings'));
+      return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
@@ -168,11 +173,7 @@ export function TvGuideBrowser({ channel, onClose }: { channel: string; onClose:
             </option>
           ))}
         </select>
-        <button
-          className="secondary compact"
-          disabled={busy}
-          onClick={refresh}
-        >
+        <button className="secondary compact" disabled={busy} onClick={refresh}>
           <RefreshCw size={15} className={busy ? 'spin' : ''} />
           {busy ? 'Actualizando…' : 'Actualizar guía'}
         </button>
