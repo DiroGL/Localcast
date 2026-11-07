@@ -626,7 +626,7 @@ export function AssistantPanel({
           </div>
           {error && (
             <p role="alert" className="assistant-error">
-              {error}
+              {describeError(error)}
             </p>
           )}
           <form
@@ -681,3 +681,4 @@ export function AssistantPanel({
     </section>
   );
 }
+import { describeError } from '../../../../packages/shared/src/errors.js';

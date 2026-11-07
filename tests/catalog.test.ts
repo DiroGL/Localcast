@@ -70,3 +70,35 @@ test('catalog offers accent-insensitive search, private projections, stable favo
     await f.close();
   }
 });
+
+test('catalog refresh leaves unchanged rows untouched and synchronizes search changes', async () => {
+  const f = await fixture();
+  try {
+    const list = (extra = '', logo = 'old') =>
+      '#EXTM3U\n#EXTINF:-1 tvg-logo="https://example.invalid/' +
+      logo +
+      '.png",Stable\nhttps://example.invalid/stable\n' +
+      extra;
+    await writeFile(f.playlist, list());
+    await f.catalog.import(f.playlist);
+    const id = f.catalog.page({}).items[0].id;
+    f.catalog.favorite(id, true);
+    f.catalog.db.exec(
+      'CREATE TABLE audit(action TEXT); CREATE TRIGGER audit_update AFTER UPDATE ON channels BEGIN INSERT INTO audit VALUES(1); END; CREATE TRIGGER audit_delete AFTER DELETE ON channels BEGIN INSERT INTO audit VALUES(2); END;',
+    );
+    await f.catalog.import(f.playlist);
+    assert.equal(f.catalog.db.prepare('SELECT count(*) AS n FROM audit').get()?.n, 0);
+    await writeFile(f.playlist, list('#EXTINF:-1,Newcomer\nhttps://example.invalid/new\n', 'new'));
+    await f.catalog.import(f.playlist);
+    assert.equal(f.catalog.db.prepare('SELECT count(*) AS n FROM audit').get()?.n, 1);
+    assert.equal(f.catalog.page({ query: 'Newcomer' }).total, 1);
+    assert.equal(f.catalog.page({ favorites: true }).items[0].id, id);
+    assert.match(f.catalog.page({ query: 'Stable' }).items[0].logo!, /new.png/);
+    await writeFile(f.playlist, list('', 'new'));
+    await f.catalog.import(f.playlist);
+    assert.equal(f.catalog.page({ query: 'Newcomer' }).total, 0);
+    assert.equal(f.catalog.page({ query: 'Stable' }).total, 1);
+  } finally {
+    await f.close();
+  }
+});

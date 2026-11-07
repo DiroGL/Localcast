@@ -5,6 +5,7 @@ import type {
   MediaInfo,
   CatalogStats,
 } from '../../../../packages/shared/src/index.js';
+import { describeError } from '../../../../packages/shared/src/errors.js';
 export type Bootstrap = {
   token: string;
   status: AppStatus;
@@ -15,8 +16,15 @@ export type Bootstrap = {
   playlists: string[];
 };
 export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, { signal });
+  let res: Response;
+  try {
+    res = await fetch(path, { signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error(describeError(error));
+  }
   const value = await res.json();
-  if (!res.ok) throw new Error(value.error || 'No se pudo conectar con el servidor.');
+  if (!res.ok)
+    throw new Error(describeError(value.error || 'No se pudo conectar con el servidor.'));
   return value;
 }

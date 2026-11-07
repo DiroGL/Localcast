@@ -107,6 +107,43 @@ for (const { codec, offset } of [
       await expect
         .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 15000 })
         .toBeGreaterThan(expected + 0.5);
+      // Check real browser cue times, in addition to merely discovering a text track.
+      const subtitleList = await (
+        await request.get(`/local/${state.generation}/sub3/index.m3u8`)
+      ).text();
+      const cueTimes = new Map<string, number>();
+      for (const file of subtitleList
+        .split(/\r?\n/)
+        .filter((line) => line.endsWith('.vtt'))
+        .slice(0, 5)) {
+        const text = await (await request.get(`/local/${state.generation}/sub3/${file}`)).text();
+        for (const block of text.split(/\r?\n\r?\n/)) {
+          const cue = /([\d:.]+) --> [^\r\n]+\r?\n([^\r\n]+)/.exec(block);
+          if (cue)
+            cueTimes.set(
+              cue[2],
+              cue[1].split(':').reduce((total, part) => total * 60 + Number(part), 0),
+            );
+        }
+      }
+      await request.post('/api/local/control', { headers, data: { subtitle: 3 } });
+      await expect
+        .poll(async () => {
+          const cues = await video.evaluate((v: HTMLVideoElement) =>
+            Array.from(v.textTracks).flatMap((track) =>
+              Array.from(track.cues ?? []).map((cue) => ({
+                text: (cue as VTTCue).text,
+                start: cue.startTime,
+              })),
+            ),
+          );
+          const matching = cues.filter((cue) => cueTimes.has(cue.text));
+          return (
+            matching.length > 0 &&
+            matching.every((cue) => Math.abs(cue.start - cueTimes.get(cue.text)!) < 0.01)
+          );
+        })
+        .toBe(true);
       await request.post('/api/local/control', { headers, data: { audio: 2, paused: true } });
       await expect(video).toHaveJSProperty('paused', true);
       const paused = await video.evaluate((v: HTMLVideoElement) => v.currentTime);

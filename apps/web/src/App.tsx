@@ -1,4 +1,5 @@
 import type { AssistantReply } from '../../../packages/shared/src/assistant.js';
+import { describeError } from '../../../packages/shared/src/errors.js';
 import { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import {
   Cast,
@@ -103,7 +104,10 @@ export function App() {
   useEffect(() => {
     setAssistantResults(null);
   }, [libraryRevision, boot?.settings.hideAdult]);
-  const announce = useCallback((text: string, error = false) => setToast({ text, error }), []);
+  const announce = useCallback(
+    (text: string, error = false) => setToast({ text: error ? describeError(text) : text, error }),
+    [],
+  );
   const refresh = useCallback(async () => {
     const result = await get<Bootstrap>('/api/bootstrap');
     setBoot(result);
@@ -122,7 +126,7 @@ export function App() {
         return get<Group[]>('/api/groups');
       })
       .then(setGroups)
-      .catch((error) => setFatal(error.message));
+      .catch((error) => setFatal(describeError(error)));
     void get<MediaInfo>('/api/media')
       .then(setMedia)
       .catch(() => {});
@@ -673,6 +677,9 @@ export function App() {
               connected={localOpen}
               local
               onControl={(input) => post('/api/local/control', input)}
+              onRetry={(automatic, generation) =>
+                post('/api/local/retry', { automatic, generation })
+              }
               onProgress={(input) => {
                 if (
                   status.local.channel &&

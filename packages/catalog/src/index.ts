@@ -437,16 +437,70 @@ export class Catalog {
         throw new Error(
           'La lista no contiene entradas HTTP/HTTPS válidas. Se conserva el catálogo anterior.',
         );
+      // Only changed rows enter the merge; unchanged rowids and search entries survive.
+      const columns = [
+        'id',
+        'name',
+        'group_name',
+        'url',
+        'kind',
+        'user_agent',
+        'referer',
+        'logo',
+        'category',
+        'series_id',
+        'series_name',
+        'season',
+        'episode',
+        'episode_title',
+        'release_year',
+        'source_order',
+        'sort_name',
+      ];
+      this.db.exec('CREATE INDEX stage_id ON stage(id)');
+      const differences = columns
+        .slice(1)
+        .map((c) => `channels.${c} IS NOT stage.${c}`)
+        .join(' OR ');
       this.db
-        .exec(`DELETE FROM channels; INSERT INTO channels SELECT * FROM stage; INSERT INTO channels_fts(channels_fts) VALUES('rebuild'); DROP TABLE stage;
-        DELETE FROM series;
-        INSERT INTO series(id,name,group_name,logo,release_year,sort_name,source_order,episode_count,season_count)
-        SELECT series_id,min(series_name),min(group_name),max(NULLIF(logo,'')),max(release_year),min(sort_name),min(source_order),count(*),count(DISTINCT COALESCE(season,-1)) FROM channels WHERE category='series' GROUP BY series_id;
-      `);
-      // Series sorting uses the series title, not whichever episode happened to sort first.
-      const updateSeriesSort = this.db.prepare('UPDATE series SET sort_name=? WHERE id=?');
-      for (const row of this.db.prepare('SELECT id,name FROM series').all())
+        .exec(`CREATE TEMP TABLE delta AS SELECT stage.* FROM stage LEFT JOIN channels ON channels.id=stage.id
+        WHERE channels.id IS NULL OR ${differences};
+        INSERT INTO channels_fts(channels_fts,rowid,name,group_name)
+          SELECT 'delete',rowid,name,group_name FROM channels
+          WHERE id IN (SELECT id FROM delta) OR id NOT IN (SELECT id FROM stage);
+        DELETE FROM channels WHERE id NOT IN (SELECT id FROM stage);
+        INSERT INTO channels SELECT * FROM delta WHERE 1 ON CONFLICT(id) DO UPDATE SET
+          ${columns
+            .slice(1)
+            .map((c) => `${c}=excluded.${c}`)
+            .join(',')};
+        INSERT INTO channels_fts(rowid,name,group_name)
+          SELECT rowid,name,group_name FROM channels WHERE id IN (SELECT id FROM delta);
+        DROP TABLE delta; DROP TABLE stage;
+        CREATE TEMP TABLE stage_series AS
+          SELECT series_id AS id,min(series_name) AS name,min(group_name) AS group_name,
+          max(NULLIF(logo,'')) AS logo,max(release_year) AS release_year,min(sort_name) AS sort_name,
+          min(source_order) AS source_order,count(*) AS episode_count,
+          count(DISTINCT COALESCE(season,-1)) AS season_count
+          FROM channels WHERE category='series' GROUP BY series_id;`);
+      const updateSeriesSort = this.db.prepare('UPDATE stage_series SET sort_name=? WHERE id=?');
+      for (const row of this.db.prepare('SELECT id,name FROM stage_series').all())
         updateSeriesSort.run(sortKey(String(row.name)), String(row.id));
+      const fields = [
+        'name',
+        'group_name',
+        'logo',
+        'release_year',
+        'sort_name',
+        'source_order',
+        'episode_count',
+        'season_count',
+      ];
+      this.db.exec(`DELETE FROM series WHERE id NOT IN (SELECT id FROM stage_series);
+        INSERT INTO series SELECT * FROM stage_series WHERE 1 ON CONFLICT(id) DO UPDATE SET
+          ${fields.map((c) => `${c}=excluded.${c}`).join(',')}
+          WHERE ${fields.map((c) => `series.${c} IS NOT excluded.${c}`).join(' OR ')};
+        DROP TABLE stage_series;`);
       this.migrateSeriesFavorites();
       const put = this.db.prepare('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)');
       for (const [key, value] of Object.entries({
@@ -459,7 +513,9 @@ export class Catalog {
         put.run(key, value);
       this.db.exec('COMMIT;');
     } catch (error) {
-      this.db.exec('ROLLBACK; DROP TABLE IF EXISTS stage;');
+      this.db.exec(
+        'ROLLBACK; DROP TABLE IF EXISTS stage; DROP TABLE IF EXISTS delta; DROP TABLE IF EXISTS stage_series;',
+      );
       throw error;
     }
     return this.stats();

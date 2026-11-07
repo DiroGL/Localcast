@@ -5,13 +5,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { StreamEngine } from '../packages/streaming/src/engine.js';
 import { mediaFixture } from './helpers/media-fixture.js';
 import { addSubtitleGroups, playlistSegments } from '../packages/streaming/src/playlists.js';
+import { localVodBufferSeconds } from '../packages/shared/src/playback-buffer.js';
 
 test(
-  'local and shared VOD run at playback speed and pause reception without preloading or reopening the source',
-  { timeout: 90000 },
+  'local and shared VOD pace a short reserve and pause reception without reopening the source',
+  { timeout: 120000 },
   async () => {
     const fixture = await mediaFixture(60);
     let engine: StreamEngine | undefined;
+    let clock: NodeJS.Timeout | undefined;
     try {
       for (const local of [true, false]) {
         engine = new StreamEngine(
@@ -19,6 +21,8 @@ test(
           resolve(fixture.dir, local ? 'local' : 'shared'),
           local,
         );
+        const ended: unknown[] = [];
+        engine.on('ended', (event) => ended.push(event));
         await engine.start(
           {
             id: 'buffer',
@@ -38,10 +42,15 @@ test(
           false,
           { paused: true },
         );
-        await delay(500);
+        // Let the first maintenance tick account for fragments already committed
+        // before FFmpeg acknowledged the immediate startup pause.
+        await delay(2200);
         let head = engine.state.playback!.encodedUntil;
-        assert.ok(head < 8, `only startup fragments are prepared: ${head}`);
-        await delay(3000);
+        const reserve = local ? localVodBufferSeconds(engine.state.variants[0].bitrate) : 3;
+        assert.ok(head <= reserve + 4, `only the short startup reserve is prepared: ${head}`);
+        await delay(32000);
+        assert.deepEqual(ended, [], 'a pause longer than the stall timeout must not stop playback');
+        assert.equal(engine.state.phase, 'live');
         assert.equal(engine.state.playback!.encodedUntil, head);
         const generation = engine.state.generation!;
         const requests = fixture.requests();
@@ -49,13 +58,25 @@ test(
           local
             ? engine!.reportLocal(generation, engine!.state.playback!.position, paused)
             : engine!.changePlayback({ paused });
+        // Local playback has no autonomous server clock. Report real consumption
+        // like the browser, so a full reserve is allowed to be replenished.
+        if (local) {
+          let previous = performance.now();
+          clock = setInterval(() => {
+            const now = performance.now();
+            const state = engine!.state.playback!;
+            if (!state.paused)
+              engine!.reportLocal(generation, state.position + (now - previous) / 1000, false);
+            previous = now;
+          }, 200);
+        }
         pause(false);
         const resumed = Date.now() + 10000;
         while (engine.state.playback!.encodedUntil <= head && Date.now() < resumed)
           await delay(100);
         assert.ok(engine.state.playback!.encodedUntil > head);
         pause(true);
-        await delay(500);
+        await delay(1800);
         head = engine.state.playback!.encodedUntil;
         await delay(3000);
         assert.equal(engine.state.playback!.encodedUntil, head);
@@ -64,8 +85,8 @@ test(
         await delay(4000);
         assert.ok(engine.state.playback!.encodedUntil > head);
         assert.ok(
-          engine.state.playback!.encodedUntil - head <= 6,
-          'resume must not download/codify a catch-up burst',
+          engine.state.playback!.encodedUntil - head <= (local ? 8 : 6),
+          'resume stays paced, allowing local 1.25x refill and segment rounding',
         );
         const segments = playlistSegments(await engine.playlist('480p/index.m3u8'));
         assert.ok(segments.length > 0);
@@ -73,9 +94,11 @@ test(
         if (!local) assert.ok(engine.state.playback!.position > position);
         assert.equal(engine.state.generation, generation);
         assert.equal(fixture.requests(), requests);
+        clearInterval(clock);
         await engine.stop();
       }
     } finally {
+      clearInterval(clock);
       await engine?.stop();
       await fixture.close();
     }

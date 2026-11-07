@@ -4,6 +4,62 @@ import { resolve } from 'node:path';
 import { mediaFixture } from '../helpers/media-fixture.js';
 import { mockCatalogImages } from './images.js';
 
+test('sparse subtitle output survives a pause and resumes beyond the stall timeout', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120000);
+  await expect
+    .poll(async () => (await (await request.get('/api/status')).json()).importing, {
+      timeout: 60000,
+    })
+    .toBe(false);
+  const fixture = await mediaFixture(120, {
+    subtitleInterval: 60,
+    audioCodec: 'eac3',
+    width: 320,
+    height: 180,
+  });
+  const db = new DatabaseSync(resolve('runtime/test-3110/data/catalog.db'));
+  const id = 'sparse-subtitle-pause';
+  const bootstrap = await (await request.get('/api/bootstrap')).json();
+  const headers = { 'X-Localcast-Token': bootstrap.token };
+  const current = async () => (await (await request.get('/api/status')).json()).local;
+  try {
+    db.prepare(
+      'INSERT INTO channels(id,name,group_name,url,kind,category,sort_name) VALUES(?,?,?,?,?,?,?)',
+    ).run(id, 'Sparse synthetic source', 'Test', fixture.url, 'vod', 'movies', id);
+    await request.post('/api/local/start', { headers, data: { id } });
+    await expect.poll(async () => (await current()).phase, { timeout: 30000 }).toBe('live');
+    const generation = (await current()).generation;
+    await mockCatalogImages(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Abrir reproductor', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Ver yo · reproductor local' });
+    const video = dialog.locator('video');
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(1);
+    await dialog.locator('.managed-player').hover();
+    await dialog.getByRole('button', { name: 'Pausar reproducción local' }).click();
+    await expect.poll(async () => (await current()).playback?.paused).toBe(true);
+    await page.waitForTimeout(5000);
+    await dialog.getByRole('button', { name: 'Reanudar reproducción local' }).click();
+    await expect.poll(async () => (await current()).playback?.paused).toBe(false);
+    await page.waitForTimeout(35000);
+    const state = await current();
+    expect(state.phase).toBe('live');
+    expect(state.generation).toBe(generation);
+    expect(state.playback.paused).toBe(false);
+    expect(await video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(25);
+  } finally {
+    await request.post('/api/local/stop', { headers });
+    db.prepare('DELETE FROM channels WHERE id=?').run(id);
+    db.close();
+    await fixture.close();
+  }
+});
+
 test('local player stays private; shared controls switch audio, subtitles and position for viewers', async ({
   page,
   request,
@@ -118,7 +174,10 @@ test('local player stays private; shared controls switch audio, subtitles and po
     await expect
       .poll(() => dialog.locator('video').evaluate((video: HTMLVideoElement) => video.paused))
       .toBe(true);
-    await page.waitForTimeout(1800);
+    // Keep the actual browser paused beyond the engine's 25-second stall limit.
+    await page.waitForTimeout(32000);
+    expect((await current()).local.phase).toBe('live');
+    expect((await current()).local.playback.paused).toBe(true);
     expect(
       await dialog.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime),
     ).toBeCloseTo(pausedTime, 0);

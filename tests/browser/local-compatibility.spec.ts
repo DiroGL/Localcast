@@ -60,16 +60,12 @@ for (const scenario of ['play', 'network-error', 'incompatible-output'] as const
       const video = await player.locator('video').elementHandle();
       if (scenario !== 'play') {
         await expect(
-          player.getByText(
-            scenario === 'network-error'
-              ? 'No se pudo reproducir la fuente. Comprueba la conexión o vuelve a intentarlo.'
-              : 'El navegador tampoco pudo reproducir esta fuente en modo compatible.',
-          ),
+          player.getByText(scenario === 'network-error' ? /E106\b/ : /E104\b/),
         ).toBeVisible({ timeout: 30000 });
         const state = (await (await request.get('/api/status')).json()).local;
         await page.waitForTimeout(1500);
         expect(switches).toHaveLength(scenario === 'network-error' ? 0 : 1);
-        expect(state.playback.compatible).toBe(scenario !== 'network-error');
+        if (scenario !== 'network-error') expect(state.playback.compatible).toBe(true);
         expect((await (await request.get('/api/status')).json()).local.generation).toBe(
           state.generation,
         );

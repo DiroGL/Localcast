@@ -86,7 +86,9 @@ export class FirewallBridge extends EventEmitter {
       if (!this.closed)
         this.update({
           ...this.state,
-          message: error instanceof Error ? error.message : 'No se pudo autorizar la emisión.',
+          message: describeError(
+            error instanceof Error ? error : 'No se pudo autorizar la emisión.',
+          ),
         });
       throw error;
     }
@@ -232,3 +234,4 @@ export class FirewallBridge extends EventEmitter {
     this.socket?.destroy();
   }
 }
+import { describeError } from '../../../packages/shared/src/errors.js';

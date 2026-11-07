@@ -14,6 +14,8 @@ import type {
 import { mediaPaths, probe, type Probe } from './media.js';
 import { makeVariants, sourceVariant, buildHlsArgs } from './hls.js';
 import { capture, redact } from './process.js';
+import { playbackStalled } from './progress.js';
+import { localVodBufferSeconds } from '../../shared/src/playback-buffer.js';
 import { mp4DecodeTime, mp4Timescale, removeMp4Edits, retimeMp4Fragment } from './mp4.js';
 import {
   addSubtitleGroups,
@@ -21,6 +23,7 @@ import {
   mediaStorageName,
   publicPlaylist,
   addProgramDateTime,
+  retimeWebVtt,
 } from './playlists.js';
 
 export const idleState = (): StreamState => ({
@@ -35,6 +38,7 @@ export const idleState = (): StreamState => ({
   playback: null,
 });
 export interface PlaybackOptions {
+  reconnecting?: boolean;
   compatible?: boolean;
   probe?: Probe;
   encoder?: Encoder;
@@ -54,10 +58,13 @@ export class StreamEngine extends EventEmitter {
   private endTimer: NodeJS.Timeout | null = null;
   private sourceInfo: Probe | null = null;
   private held = false;
+  private reserveHeld = false;
   private encodingEnded = false;
   private tick: NodeJS.Timeout | null = null;
   private clockAt = 0;
   private checking = false;
+  private reconnecting = false;
+  private mediaOrigin = 0;
   private playlistClocks = new Map<string, { start: number; shift: number; scale: number }>();
   constructor(
     readonly root: string,
@@ -67,6 +74,8 @@ export class StreamEngine extends EventEmitter {
     super();
   }
   private update(patch: Partial<StreamState>) {
+    if (this.reconnecting && (patch.phase === 'probing' || patch.phase === 'preparing'))
+      patch = { ...patch, phase: 'reconnecting', message: 'Reconectando…' };
     this.state = { ...this.state, ...patch };
     this.emit('state', this.state);
   }
@@ -139,7 +148,7 @@ export class StreamEngine extends EventEmitter {
       (options.subtitle !== playback.subtitle && (oldBitmap || nextBitmap))
     )
       return false;
-    this.clockAt = Date.now();
+    this.clockAt = performance.now();
     this.update({
       playback: {
         ...playback,
@@ -148,7 +157,7 @@ export class StreamEngine extends EventEmitter {
         paused: options.paused ?? false,
       },
     });
-    this.hold(Boolean(this.state.playback?.paused));
+    this.syncHold();
     return true;
   }
   reportLocal(generation: string, position: number, paused: boolean) {
@@ -169,7 +178,7 @@ export class StreamEngine extends EventEmitter {
         paused: playback.seekable ? paused : false,
       },
     });
-    this.hold(Boolean(this.state.playback?.paused));
+    this.syncHold();
   }
   async playlist(name: string, _local = false) {
     const path = resolve(this.hlsRoot, this.state.generation!, mediaStorageName(name));
@@ -182,7 +191,17 @@ export class StreamEngine extends EventEmitter {
       else throw error;
     }
     const playback = this.state.playback;
-    if (name === 'master.m3u8') return addSubtitleGroups(original, playback?.subtitleTracks ?? []);
+    if (name === 'master.m3u8') {
+      const master = addSubtitleGroups(original, playback?.subtitleTracks ?? []);
+      // EVENT playlists remain "live" until encoding ends. Give every rendition
+      // the requested VOD start, so delayed audio never starts at the live edge.
+      return this.localOnly && playback?.seekable
+        ? master.replace(
+            '#EXTM3U',
+            `#EXTM3U\n#EXT-X-START:TIME-OFFSET=${Math.max(0, playback.position - playback.offset)},PRECISE=NO`,
+          )
+        : master;
+    }
     const clock = this.playlistClocks.get(name.split('/')[0]);
     if (this.localOnly && clock !== undefined) return addProgramDateTime(original, clock.start);
     return original;
@@ -196,6 +215,14 @@ export class StreamEngine extends EventEmitter {
     if (name.endsWith('.mp4')) removeMp4Edits(bytes);
     else retimeMp4Fragment(bytes, clock.scale, clock.shift);
     return bytes;
+  }
+  async localSubtitle(name: string) {
+    if (!this.localOnly) throw new Error('Los subtítulos locales no están disponibles.');
+    const text = await readFile(
+      resolve(this.hlsRoot, this.state.generation!, mediaStorageName(name)),
+      'utf8',
+    );
+    return retimeWebVtt(text, -this.mediaOrigin);
   }
   private async readPlaylistClock(output: string, track: string) {
     const folder = resolve(output, track);
@@ -261,6 +288,7 @@ export class StreamEngine extends EventEmitter {
     }
     this.child = null;
     this.playlistClocks.clear();
+    this.mediaOrigin = 0;
     this.encodingEnded = false;
     this.abort = null;
     await this.clearOutput();
@@ -320,6 +348,7 @@ export class StreamEngine extends EventEmitter {
     demo = false,
     options: PlaybackOptions = {},
   ): Promise<void> {
+    this.reconnecting = Boolean(options.reconnecting);
     const controller = new AbortController();
     this.abort = controller;
     const signal = controller.signal;
@@ -373,6 +402,7 @@ export class StreamEngine extends EventEmitter {
       ? Math.max(0, Math.min(options.offset ?? 0, Math.max(0, (info.duration ?? 0) - 2)))
       : 0;
     this.held = false;
+    this.reserveHeld = false;
     this.encodingEnded = false;
     this.update({
       playback: {
@@ -447,7 +477,7 @@ export class StreamEngine extends EventEmitter {
       diagnostic = '',
       progressBuffer = '',
       lastOutputTime = -1;
-    this.progressAt = Date.now();
+    this.progressAt = performance.now();
     child.stdin.on('error', () => {});
     child.stderr.on('data', (chunk) => {
       diagnostic = (diagnostic + redact(chunk.toString())).slice(-5000);
@@ -460,9 +490,9 @@ export class StreamEngine extends EventEmitter {
         if (line.startsWith('out_time_us=')) {
           const outputTime = Number(line.slice(12));
           if (Number.isFinite(outputTime) && outputTime > lastOutputTime) {
-            this.progressAt = Date.now();
+            if (!this.localOnly) this.progressAt = performance.now();
             lastOutputTime = outputTime;
-            if (this.state.playback)
+            if (this.state.playback && !this.localOnly)
               this.state = {
                 ...this.state,
                 playback: {
@@ -491,7 +521,12 @@ export class StreamEngine extends EventEmitter {
     child.once('close', (code) => {
       exited = true;
       this.encodingEnded = code === 0;
-      if (code !== 0) failed = `La fuente no pudo emitirse (${code}). ${diagnostic.slice(-450)}`;
+      if (code !== 0) {
+        failed = `La fuente no pudo emitirse (${code}). ${diagnostic.slice(-450)}`;
+        if (!this.stopping) {
+          console.warn('E103', JSON.stringify({ event: 'media-process-exit', code }));
+        }
+      }
       if (!this.stopping && this.state.phase === 'live') this.finishOutput(failed || null);
     });
     const deadline = Date.now() + 45000;
@@ -513,9 +548,9 @@ export class StreamEngine extends EventEmitter {
               tracks.map((track) => this.readPlaylistClock(output, track)),
             );
             const origin = Math.min(
-              0,
               ...[...this.playlistClocks.values()].map((clock) => clock.start),
             );
+            this.mediaOrigin = origin;
             for (const clock of this.playlistClocks.values()) {
               clock.start -= origin;
               clock.shift -= origin;
@@ -525,7 +560,13 @@ export class StreamEngine extends EventEmitter {
             // so immediately pausing still permits reporting the played position.
             const prepared =
               offset +
-              Math.min(...ends.map((end, i) => end + this.playlistClocks.get(tracks[i])!.start));
+              Math.min(
+                ...ends.flatMap((end, i) =>
+                  this.requiredMediaTracks().has(tracks[i])
+                    ? [end + this.playlistClocks.get(tracks[i])!.start]
+                    : [],
+                ),
+              );
             this.state.playback!.encodedUntil = Math.max(
               this.state.playback!.encodedUntil,
               Math.min(info.duration ?? Infinity, prepared),
@@ -550,8 +591,9 @@ export class StreamEngine extends EventEmitter {
       startedAt: new Date().toISOString(),
       message: 'Emisión compartida activa en las redes seleccionadas.',
     });
-    this.clockAt = Date.now();
-    this.hold(Boolean(this.state.playback?.paused));
+    this.progressAt = performance.now();
+    this.clockAt = performance.now();
+    this.syncHold();
     this.tick = setInterval(() => this.advanceClock(), 500);
     this.tick.unref();
     this.sweep = setInterval(() => void this.checkOutput(output), 1500);
@@ -574,13 +616,12 @@ export class StreamEngine extends EventEmitter {
   }
   private async checkOutput(output: string) {
     if (this.state.phase !== 'live' || this.checking) return;
-    if (!this.held && !this.encodingEnded && Date.now() - this.progressAt > 25000) {
-      this.emit('ended', { error: 'La fuente dejó de enviar datos. Emisión detenida.' });
-      return;
-    }
+    const generation = this.state.generation;
     this.checking = true;
     try {
       let bytes = 0;
+      const mediaEnds: number[] = [];
+      const requiredTracks = this.requiredMediaTracks();
       for (const directory of await readdir(output, { withFileTypes: true })) {
         if (!directory.isDirectory()) continue;
         const folder = resolve(output, directory.name);
@@ -590,6 +631,19 @@ export class StreamEngine extends EventEmitter {
           ),
         );
         const retained = new Set(segments.map((segment) => mediaStorageName(segment.uri)));
+        const firstRetainedSequence = segments[0]?.sequence;
+        if (
+          this.localOnly &&
+          requiredTracks.has(directory.name) &&
+          this.playlistClocks.has(directory.name) &&
+          segments.length
+        ) {
+          const clock = this.playlistClocks.get(directory.name)!;
+          mediaEnds.push(
+            clock.start +
+              segments.reduce((end, segment) => Math.max(end, segment.start + segment.duration), 0),
+          );
+        }
         const played = this.localOnly
           ? this.state.playback!.position - this.state.playback!.offset - 8
           : -Infinity;
@@ -602,13 +656,35 @@ export class StreamEngine extends EventEmitter {
           const file = resolve(folder, name);
           const info = await stat(file).catch(() => null);
           if (!info) continue;
-          if (
-            /\.(?:ts|vtt|m4s)(?:\.tmp)?$/.test(name) &&
-            (consumed.has(name) || (!retained.has(name) && Date.now() - info.mtimeMs > 30000))
-          )
-            await rm(file, { force: true });
-          else bytes += info.size;
+          const sequence = /^segment_(\d+)\./.exec(name)?.[1];
+          // Age alone cannot identify garbage: sparse subtitles can keep an
+          // unlisted fragment open for minutes, especially during a pause.
+          const retired =
+            !retained.has(name) &&
+            firstRetainedSequence !== undefined &&
+            sequence !== undefined &&
+            Number(sequence) < firstRetainedSequence &&
+            Date.now() - info.mtimeMs > 30000;
+          if (/\.(?:ts|vtt|m4s)(?:\.tmp)?$/.test(name) && (consumed.has(name) || retired)) {
+            // Cleanup is best-effort. A reader/writer lock must never prevent
+            // the media clock below from observing newly completed fragments.
+            await rm(file, { force: true }).catch(() => {
+              bytes += info.size;
+            });
+          } else bytes += info.size;
         }
+      }
+      // FFmpeg's global out_time can run ahead of playable media with sparse
+      // subtitle outputs. Only completed video AND audio fragments bound local playback.
+      if (this.state.generation !== generation) return;
+      if (this.localOnly && this.state.playback && mediaEnds.length === requiredTracks.size) {
+        const playback = this.state.playback;
+        const encodedUntil = Math.min(
+          playback.duration ?? Infinity,
+          playback.offset + Math.min(...mediaEnds),
+        );
+        if (encodedUntil > playback.encodedUntil) this.progressAt = performance.now();
+        this.state = { ...this.state, playback: { ...playback, encodedUntil } };
       }
       if (bytes > 512 * 1024 * 1024)
         this.emit('ended', {
@@ -619,21 +695,79 @@ export class StreamEngine extends EventEmitter {
     } finally {
       this.checking = false;
     }
+    if (this.state.generation !== generation) return;
+    const playback = this.state.playback;
+    // Start the stall grace period when the player runs short of media, rather
+    // than while a paced source is waiting with a usable buffer still available.
+    if (playback?.seekable && playback.encodedUntil - playback.position > 4)
+      this.progressAt = performance.now();
+    if (
+      this.state.phase === 'live' &&
+      playback &&
+      playbackStalled({
+        now: performance.now(),
+        progressAt: this.progressAt,
+        held: this.held,
+        encodingEnded: this.encodingEnded,
+        seekable: playback.seekable,
+        position: playback.position,
+        encodedUntil: playback.encodedUntil,
+      })
+    ) {
+      console.warn(
+        'E101',
+        JSON.stringify({
+          event: 'playback-stalled',
+          idleSeconds: Math.round((performance.now() - this.progressAt) / 1000),
+          local: this.localOnly,
+          position: playback.position,
+          encodedUntil: playback.encodedUntil,
+        }),
+      );
+      this.emit('ended', { error: 'La fuente dejó de enviar datos. Emisión detenida.' });
+    }
+  }
+  private requiredMediaTracks() {
+    const tracks = new Set(this.state.variants.map((variant) => variant.name));
+    const audio = this.state.playback?.audio;
+    if (audio !== null && audio !== undefined) tracks.add(`audio${audio}`);
+    return tracks;
+  }
+  private syncHold() {
+    const playback = this.state.playback;
+    if (this.localOnly && playback?.seekable) {
+      const target = localVodBufferSeconds(this.sourceInfo?.bitrate);
+      const ahead = playback.encodedUntil - playback.position;
+      // Sparse input streams can make FFmpeg publish a large batch and enter
+      // its own long readrate sleep. Suspending that sleep would extend it and
+      // could starve playback later; let its native pacing drain such a batch.
+      if (ahead > target + 8) {
+        this.reserveHeld = false;
+        this.hold(Boolean(playback.paused));
+        return;
+      }
+      // Hysteresis lets a depleted reserve refill and then keeps it short. This
+      // also bounds FFmpeg's wall-clock catch-up after a long user pause, without
+      // changing the player's rate, its position, or the provider connection.
+      this.reserveHeld = this.reserveHeld ? ahead > Math.max(1, target - 3) : ahead >= target + 2;
+    } else this.reserveHeld = false;
+    this.hold(Boolean(playback?.paused) || this.reserveHeld);
   }
   private hold(value: boolean) {
     if (value === this.held || !this.child || this.encodingEnded) return;
     this.held = value;
-    this.progressAt = Date.now();
+    this.progressAt = performance.now();
     if (process.platform === 'win32')
       this.child.stdin.write(value ? 'pause\n' : 'resume\n', () => {});
     else this.child.kill(value ? 'SIGSTOP' : 'SIGCONT');
   }
   private advanceClock() {
-    const now = Date.now(),
+    const now = performance.now(),
       elapsed = (now - this.clockAt) / 1000;
     this.clockAt = now;
     const playback = this.state.playback;
     if (!playback || this.state.phase !== 'live') return;
+    this.syncHold();
     if (playback.seekable && !this.localOnly && !playback.paused)
       this.state = {
         ...this.state,

@@ -26,7 +26,7 @@ La segunda opción presupone que las dependencias npm ya están instaladas. El m
 
 El destino previsto es Windows 10/11 x64 con .NET Framework y un navegador predeterminado. El destinatario no necesita Node, npm, FFmpeg, el proyecto ni herramientas de desarrollo.
 
-1. Abre `Localcast.exe` normalmente.
+1. Abre `Localcast.exe` normalmente. Una ventana muestra la operación actual y una barra de progreso: extracción y comprobación con porcentaje, y barra animada mientras guarda la instalación o inicia el servidor. Se oculta al abrir el navegador. Los componentes están incluidos en el EXE; este arranque no necesita descargarlos.
 2. Se comprueba y extrae el contenido bajo `%LOCALAPPDATA%\Localcast\app\<compilación>`. Los archivos correctos se reutilizan en aperturas posteriores.
    También se guarda una copia estable en `%LOCALAPPDATA%\Localcast\Localcast.exe` y se crea `Desinstalar Localcast.exe` en esa misma carpeta. Los accesos **Localcast** y **Desinstalar Localcast** aparecen en el menú Inicio del usuario; Localcast se registra en **Aplicaciones instaladas** de Windows mediante una entrada propia en HKCU. No se necesita administrador para estos accesos ni para ese registro.
 3. El servidor arranca con permisos normales y el navegador abre `http://127.0.0.1:3000`.

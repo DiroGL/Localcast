@@ -38,6 +38,30 @@ export function addProgramDateTime(text: string, start: number) {
     })
     .join('\n');
 }
+
+/** Put text cues on the same normalized timeline as the local fMP4 renditions. */
+export function retimeWebVtt(text: string, shift: number) {
+  const stamp = '(?:\\d{2,}:)?\\d{2}:\\d{2}\\.\\d{3}';
+  const timing = new RegExp(`^(${stamp}) --> (${stamp})([^\\r\\n]*)$`, 'm');
+  const seconds = (value: string) =>
+    value.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  const format = (value: number) => {
+    const milliseconds = Math.max(0, Math.round(value * 1000));
+    return `${String(Math.floor(milliseconds / 3600000)).padStart(2, '0')}:${String(Math.floor(milliseconds / 60000) % 60).padStart(2, '0')}:${String(Math.floor(milliseconds / 1000) % 60).padStart(2, '0')}.${String(milliseconds % 1000).padStart(3, '0')}`;
+  };
+  return text
+    .split(/\r?\n\r?\n/)
+    .flatMap((block) => {
+      const match = timing.exec(block);
+      if (!match) return [block];
+      const end = seconds(match[2]) + shift;
+      if (end <= 0) return [];
+      return [
+        block.replace(timing, `${format(seconds(match[1]) + shift)} --> ${format(end)}${match[3]}`),
+      ];
+    })
+    .join('\n\n');
+}
 export function addSubtitleGroups(master: string, tracks: MediaTrack[]) {
   const text = tracks.filter((track) => track.supported && !track.bitmap);
   if (!text.length) return master;

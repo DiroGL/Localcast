@@ -13,6 +13,8 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 
 public sealed class PackageFile { public string path; public string sha256; public long size; }
 public sealed class PackageManifest { public int format; public string buildId; public string version; public PackageFile[] files; }
@@ -22,9 +24,39 @@ internal static class LocalcastLauncher
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly object LogGate = new object();
     private static PackageManifest Package;
+    private static StartupWindow Window;
+
+    private static void Report(string text, int percent)
+    {
+        if (Window == null) return;
+        Window.BeginInvoke(new Action(delegate {
+            Window.UpdateProgress(text, percent);
+        }));
+    }
 
     [STAThread]
     public static int Main(string[] args)
+    {
+        if (args.Length != 0) return Execute(args);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        int result = 1;
+        using (Window = new StartupWindow())
+        {
+            Window.Shown += delegate {
+                var worker = new Thread(delegate() {
+                    result = Execute(args);
+                    Window.BeginInvoke(new Action(delegate { Window.Close(); }));
+                });
+                worker.SetApartmentState(ApartmentState.STA);
+                worker.Start();
+            };
+            Application.Run(Window);
+        }
+        return result;
+    }
+
+    private static int Execute(string[] args)
     {
         bool diagnostic = args.Length != 0;
         try
@@ -73,6 +105,7 @@ internal static class LocalcastLauncher
                 try { owned = mutex.WaitOne(0); } catch (AbandonedMutexException) { owned = true; }
                 if (!owned)
                 {
+                    Report("Esperando a que Localcast termine de iniciarse...", -1);
                     DateTime deadline = DateTime.UtcNow.AddSeconds(60);
                     do
                     {
@@ -90,11 +123,13 @@ internal static class LocalcastLauncher
                     if (!Verify(application))
                     {
                         string staging = Path.Combine(cache, Package.buildId + ".new-" + Guid.NewGuid().ToString("N"));
+                        Report(File.Exists(Path.Combine(state, "installation.json")) ? "Actualizando Localcast..." : "Instalando Localcast...", -1);
                         Extract(staging);
                         // Preserve an incomplete old cache rather than deleting an unknown directory.
                         if (Directory.Exists(application)) Directory.Move(application, application + ".old-" + Guid.NewGuid().ToString("N"));
                         Directory.Move(staging, application);
                     }
+                    Report("Guardando la instalacion y los accesos de Inicio...", -1);
                     WindowsIntegration.Install(state, application, Assembly.GetExecutingAssembly().Location, Package, WindowsIntegration.ProgramsRoot, true);
                     Run(application, state, 3000, 3001, false);
                 }
@@ -145,10 +180,15 @@ internal static class LocalcastLauncher
 
     private static bool Verify(string directory)
     {
+        long total = 0, checkedBytes = 0;
+        foreach (var file in Package.files) total += file.size;
+        Report("Comprobando archivos...", 0);
         foreach (var file in Package.files)
         {
             string path = SafePath(directory, file.path);
             if (!File.Exists(path) || new FileInfo(path).Length != file.size || Hash(path) != file.sha256) return false;
+            checkedBytes += file.size;
+            Report("Comprobando archivos...", total == 0 ? 100 : (int)(checkedBytes * 100 / total));
         }
         return true;
     }
@@ -159,6 +199,10 @@ internal static class LocalcastLauncher
         Directory.CreateDirectory(directory);
         var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in Package.files) if (!expected.Add(file.path)) throw new Exception("Archivo duplicado en el paquete.");
+        long total = 0, written = 0;
+        foreach (var file in Package.files) total += file.size;
+        var buffer = new byte[131072];
+        int previousPercent = -1;
         using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
         using (var archive = new ZipArchive(input, ZipArchiveMode.Read))
         {
@@ -168,7 +212,21 @@ internal static class LocalcastLauncher
                 string destination = SafePath(directory, entry.FullName);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination));
                 using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write))
-                using (var content = entry.Open()) content.CopyTo(output);
+                using (var content = entry.Open())
+                {
+                    int count;
+                    while ((count = content.Read(buffer, 0, buffer.Length)) != 0)
+                    {
+                        output.Write(buffer, 0, count);
+                        written += count;
+                        int percent = total == 0 ? 100 : (int)Math.Min(100, written * 100 / total);
+                        if (percent != previousPercent)
+                        {
+                            Report("Extrayendo componentes (" + (written / 1048576) + " / " + (total / 1048576) + " MB)...", percent);
+                            previousPercent = percent;
+                        }
+                    }
+                }
             }
         }
         if (expected.Count != 0 || !Verify(directory)) throw new Exception("El paquete esta incompleto o danado. Vuelve a descargar Localcast.");
@@ -208,11 +266,14 @@ internal static class LocalcastLauncher
 
     private static void OpenBrowser()
     {
+        Report("Abriendo el navegador...", 100);
         Process.Start(new ProcessStartInfo("http://127.0.0.1:3000") { UseShellExecute = true });
+        if (Window != null) Window.BeginInvoke(new Action(delegate { Window.Hide(); }));
     }
 
     private static void Run(string application, string state, int admin, int viewer, bool smoke)
     {
+        Report("Iniciando el servidor de Localcast...", -1);
         string logs = Path.Combine(state, "runtime", "logs");
         Directory.CreateDirectory(logs);
         string outputLog = Path.Combine(logs, "server.log"), errorLog = Path.Combine(logs, "server-error.log");
@@ -318,4 +379,112 @@ internal sealed class OwnedJob : IDisposable
         if (!AssignProcessToJobObject(handle, process.Handle)) { process.Kill(); throw new Win32Exception(Marshal.GetLastWin32Error()); }
     }
     public void Dispose() { if (handle != IntPtr.Zero) { CloseHandle(handle); handle = IntPtr.Zero; } }
+}
+
+// Custom painting keeps the progress colors consistent across Windows themes.
+internal sealed class StartupWindow : Form
+{
+    private readonly Label status;
+    private readonly Label percentage;
+    private readonly System.Windows.Forms.Timer animation;
+    private readonly Image logo;
+    private int progress = -1;
+    private float phase;
+
+    public StartupWindow()
+    {
+        Text = "Localcast";
+        ClientSize = new Size(580, 310);
+        BackColor = Color.FromArgb(13, 23, 39);
+        ForeColor = Color.FromArgb(235, 243, 252);
+        Font = new Font("Segoe UI", 10);
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.None;
+        ControlBox = false;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        DoubleBuffered = true;
+        using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("startup-logo.png"))
+        {
+            if (input != null)
+            {
+                using (var original = Image.FromStream(input)) logo = new Bitmap(original);
+            }
+        }
+        var title = MakeLabel("Localcast", 132, 42, 390, 44, Color.White);
+        title.Font = new Font("Segoe UI", 25, FontStyle.Bold);
+        MakeLabel("ESTAMOS PREPARANDO TODO", 36, 157, 440, 24, Color.FromArgb(73, 213, 201)).Font = new Font("Segoe UI", 9, FontStyle.Bold);
+        status = MakeLabel("Preparando Localcast...", 36, 189, 444, 30, ForeColor);
+        status.AutoEllipsis = true;
+        percentage = MakeLabel("", 482, 189, 62, 30, Color.FromArgb(73, 213, 201));
+        percentage.TextAlign = ContentAlignment.TopRight;
+        MakeLabel("El panel se abrira automaticamente en tu navegador.", 36, 264, 508, 24, Color.FromArgb(137, 157, 180)).Font = new Font("Segoe UI", 9);
+        animation = new System.Windows.Forms.Timer { Interval = 30 };
+        animation.Tick += delegate { phase = (phase + 0.018f) % 2; Invalidate(); };
+        animation.Start();
+    }
+
+    private Label MakeLabel(string text, int x, int y, int width, int height, Color color)
+    {
+        var label = new Label { Text = text, ForeColor = color, BackColor = Color.Transparent };
+        label.SetBounds(x, y, width, height);
+        Controls.Add(label);
+        return label;
+    }
+
+    public void UpdateProgress(string text, int percent)
+    {
+        status.Text = text;
+        progress = percent < 0 ? -1 : Math.Max(0, Math.Min(100, percent));
+        percentage.Text = progress < 0 ? "" : progress + "%";
+        animation.Enabled = progress < 0 && Visible;
+        Invalidate();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (animation != null) animation.Enabled = Visible && progress < 0;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float sx = ClientSize.Width / 580f, sy = ClientSize.Height / 310f;
+        g.ScaleTransform(sx, sy);
+        using (var accent = new LinearGradientBrush(new Rectangle(0, 0, 580, 4), Color.FromArgb(48, 143, 238), Color.FromArgb(62, 223, 187), 0f))
+            g.FillRectangle(accent, 0, 0, 580, 4);
+        if (logo != null) g.DrawImage(logo, new Rectangle(32, 38, 88, 88));
+        using (var divider = new Pen(Color.FromArgb(31, 48, 67))) g.DrawLine(divider, 36, 139, 544, 139);
+        using (var track = new Pen(Color.FromArgb(32, 50, 70), 10))
+        {
+            track.StartCap = track.EndCap = LineCap.Round;
+            g.DrawLine(track, 41, 239, 539, 239);
+        }
+        float start = 41, end = 41 + 498 * Math.Max(0, progress) / 100f;
+        if (progress < 0)
+        {
+            float position = phase <= 1 ? phase : 2 - phase;
+            start += position * 378;
+            end = start + 120;
+        }
+        if (end > start)
+        using (var gradient = new LinearGradientBrush(new Rectangle(36, 230, 508, 18), Color.FromArgb(48, 143, 238), Color.FromArgb(62, 223, 187), 0f))
+        using (var fill = new Pen(gradient, 10))
+        {
+            fill.StartCap = fill.EndCap = LineCap.Round;
+            g.DrawLine(fill, start, 239, end, 239);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            if (animation != null) animation.Dispose();
+            if (logo != null) logo.Dispose();
+        }
+        base.Dispose(disposing);
+    }
 }

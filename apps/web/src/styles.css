@@ -2652,3 +2652,13 @@ input {
     gap: 6px;
   }
 }
+
+.catalog-update-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--text-muted, #a1a1aa);
+  flex-shrink: 0;
+}

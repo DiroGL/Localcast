@@ -656,6 +656,13 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
             'Cache-Control': 'no-store',
           });
           res.end(data);
+        } else if (path.endsWith('.vtt')) {
+          const text = await localEngine.localSubtitle(path.split('/').slice(3).join('/'));
+          res.writeHead(200, {
+            'Content-Type': 'text/vtt; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(text);
         } else await sendFile(res, localHls, path.slice('/local/'.length), false, true);
       } else if (path === '/api/bootstrap')
         json(res, {
@@ -813,6 +820,12 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
     } else if (path === '/api/local/stop') {
       await localCoordinator.stop();
       json(res, status());
+    } else if (path === '/api/local/retry' || path === '/api/retry') {
+      (path === '/api/local/retry' ? localCoordinator : coordinator).retry(
+        input.automatic === true,
+        typeof input.generation === 'string' ? input.generation : undefined,
+      );
+      json(res, { ok: true }, 202);
     } else if (path === '/api/local/progress') {
       localEngine.reportLocal(
         String(input.generation ?? ''),

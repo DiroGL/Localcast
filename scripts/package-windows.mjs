@@ -121,6 +121,7 @@ async function main() {
       '/target:winexe',
       '/platform:x64',
       '/r:System.Windows.Forms.dll',
+      '/r:System.Drawing.dll',
       '/r:System.IO.Compression.dll',
       '/r:System.Web.Extensions.dll',
       '/r:Microsoft.CSharp.dll',
@@ -288,6 +289,7 @@ async function main() {
       '/main:LocalcastLauncher',
       `/resource:${resolve(work, 'payload.zip')},payload.zip`,
       `/resource:${resolve(work, 'package-manifest.json')},package-manifest.json`,
+      `/resource:${logo},startup-logo.png`,
       `/out:${candidate}`,
       ...csharpSources,
     ]);

@@ -39,3 +39,59 @@ test('television entry point keeps ES5 syntax and contains no module imports', a
   };
   inspect(tree);
 });
+
+test('native subtitle selection ignores metadata tracks when matching the selected language', async () => {
+  const source = await readFile('apps/web/public/viewer/viewer.js', 'utf8');
+  const tree = ts.createSourceFile(
+    'viewer.js',
+    source,
+    ts.ScriptTarget.ES5,
+    true,
+    ts.ScriptKind.JS,
+  );
+  let apply: ts.FunctionDeclaration | undefined;
+  const find = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'applyTracks') apply = node;
+    ts.forEachChild(node, find);
+  };
+  find(tree);
+  assert.ok(apply);
+  const invoke = new Function(
+    'state',
+    'video',
+    'hls',
+    'compatibilityStream',
+    'lastAudio',
+    `${apply.getText(tree)}\napplyTracks();`,
+  );
+  const video = {
+    muted: false,
+    audioTracks: [],
+    textTracks: [
+      { kind: 'metadata', mode: 'hidden' },
+      { kind: 'subtitles', mode: 'disabled' },
+      { kind: 'subtitles', mode: 'disabled' },
+    ],
+  };
+  const playback = {
+    audio: null,
+    audioTracks: [],
+    subtitle: 7 as number | null,
+    subtitleTracks: [
+      { index: 4, supported: true, bitmap: false },
+      { index: 6, supported: true, bitmap: true },
+      { index: 7, supported: true, bitmap: false },
+    ],
+  };
+  invoke({ playback }, video, null, false, undefined);
+  assert.deepEqual(
+    video.textTracks.map((track) => track.mode),
+    ['hidden', 'disabled', 'showing'],
+  );
+  playback.subtitle = null;
+  invoke({ playback }, video, null, false, null);
+  assert.deepEqual(
+    video.textTracks.map((track) => track.mode),
+    ['hidden', 'disabled', 'disabled'],
+  );
+});

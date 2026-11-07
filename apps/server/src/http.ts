@@ -2,8 +2,11 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { resolve, sep, extname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { describeError } from '../../../packages/shared/src/errors.js';
 
 export function json(res: ServerResponse, value: unknown, status = 200) {
+  if (value && typeof value === 'object' && 'error' in value && typeof value.error === 'string')
+    value = { ...value, error: describeError(value.error) };
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',

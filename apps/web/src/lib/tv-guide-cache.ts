@@ -33,7 +33,11 @@ export function preloadTvGuide(revision?: number, force = false): Promise<void> 
       });
     })
     .catch((error) => {
-      if (current === generation) publish({ data: snapshot.data, error: error.message });
+      if (current === generation) {
+        // A busy catalog is normal during startup, not a failed guide load.
+        const message = String(error.message ?? '');
+        publish({ data: snapshot.data, error: /^E504\b/.test(message) ? '' : message });
+      }
     })
     .finally(() => {
       if (current === generation) pending = null;

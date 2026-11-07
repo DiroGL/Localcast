@@ -1,6 +1,7 @@
 import type { Encoder, PrivateChannel, Settings, Variant } from '../../shared/src/index.js';
 import { inputArgs, type Probe } from './media.js';
 import { archiveDate } from '../../shared/src/catchup.js';
+import { localVodBufferSeconds } from '../../shared/src/playback-buffer.js';
 
 export function sourceVariant(probe: Probe): Variant {
   if (![probe.width, probe.height].every((n) => Number.isFinite(n) && n >= 2))
@@ -77,20 +78,23 @@ export function buildHlsArgs(options: {
       'sine=frequency=440:sample_rate=48000',
     );
   else {
+    if (sourceQuality) args.push('-copyts', '-start_at_zero');
     const mode = channel!.catchup
       ? 'vod'
       : settings.sourceMode === 'auto'
         ? channel!.kind
         : settings.sourceMode;
-    // Prime only the short HLS startup buffer, then read at playback speed.
-    // No burst catch-up after a pause and no multi-minute prefetch.
+    // Local VOD may replenish a lost reserve slightly faster than playback.
+    // The engine bounds it against the played position, including after a pause.
     if (sourceQuality || mode === 'vod' || (mode !== 'live' && probe.duration))
       args.push(
         '-re',
         '-readrate_initial_burst',
-        mode === 'vod' || (mode !== 'live' && probe.duration) ? '3' : '0',
+        mode === 'vod' || (mode !== 'live' && probe.duration)
+          ? String(sourceQuality ? localVodBufferSeconds(probe.bitrate) : 3)
+          : '0',
         '-readrate_catchup',
-        '1',
+        sourceQuality && (mode === 'vod' || (mode !== 'live' && probe.duration)) ? '1.25' : '1',
       );
     let input = channel!.url;
     let seek = options.offset ?? 0;
@@ -114,6 +118,14 @@ export function buildHlsArgs(options: {
       '1',
       '-reconnect_streamed',
       '1',
+      '-reconnect_on_network_error',
+      '1',
+      '-reconnect_on_http_error',
+      '5xx,408',
+      '-reconnect_max_retries',
+      '3',
+      '-reconnect_delay_total_max',
+      '8',
       '-reconnect_delay_max',
       '2',
       '-i',
@@ -225,7 +237,14 @@ export function buildHlsArgs(options: {
     ),
   ];
   if (sourceQuality)
-    args.push('-hls_playlist_type', 'event', '-hls_fmp4_init_filename', 'init_%v.mp4.tmp');
+    args.push(
+      '-avoid_negative_ts',
+      'disabled',
+      '-hls_playlist_type',
+      'event',
+      '-hls_fmp4_init_filename',
+      'init_%v.mp4.tmp',
+    );
   args.push(
     '-max_muxing_queue_size',
     '2048',
@@ -252,6 +271,7 @@ export function buildHlsArgs(options: {
   for (const track of probe.subtitleTracks?.filter((track) => track.supported && !track.bitmap) ??
     []) {
     args.push(
+      ...(sourceQuality ? ['-avoid_negative_ts', 'disabled'] : []),
       '-map',
       `0:${track.index}`,
       '-c:s',

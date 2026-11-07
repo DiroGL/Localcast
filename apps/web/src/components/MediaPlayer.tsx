@@ -1,5 +1,7 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
+import { describeError } from '../../../../packages/shared/src/errors.js';
+import { localVodBufferSeconds } from '../../../../packages/shared/src/playback-buffer.js';
 import {
   AlertCircle,
   Play,
@@ -22,6 +24,7 @@ export function MediaPlayer({
   connected = true,
   local = false,
   onControl,
+  onRetry,
   onProgress,
   onError,
 }: {
@@ -29,6 +32,7 @@ export function MediaPlayer({
   connected?: boolean;
   local?: boolean;
   onControl?: (input: PlaybackControl) => Promise<unknown>;
+  onRetry?: (automatic: boolean, generation?: string) => Promise<unknown>;
   onProgress?: (input: {
     generation: string;
     position: number;
@@ -39,8 +43,9 @@ export function MediaPlayer({
   const video = useRef<HTMLVideoElement>(null),
     container = useRef<HTMLDivElement>(null),
     player = useRef<Hls | null>(null);
-  const latest = useRef({ stream, connected, onControl, onProgress, onError });
-  latest.current = { stream, connected, onControl, onProgress, onError };
+  const latest = useRef({ stream, connected, onControl, onRetry, onProgress, onError });
+  latest.current = { stream, connected, onControl, onRetry, onProgress, onError };
+  const networkRetry = useRef<string | null>(null);
   const loadedGeneration = useRef<string | null>(null);
   const recovered = useRef(false);
   const compatibilityAttempt = useRef<string | null>(null);
@@ -287,10 +292,28 @@ export function MediaPlayer({
       });
       return true;
     };
+    const retryNetwork = () => {
+      const current = latest.current;
+      const generation = current.stream?.generation;
+      if (!local || !current.connected || !current.onRetry || !generation) return false;
+      if (networkRetry.current === generation) return true;
+      networkRetry.current = generation;
+      player.current?.stopLoad();
+      void current.onRetry(true, generation).catch((error: Error) => {
+        if (latest.current.stream?.generation === generation) setError(describeError(error));
+      });
+      return true;
+    };
     const nativeError = () => {
       if (latest.current.connected && latest.current.stream?.phase === 'live') {
+        if (element.error?.code === 2 && retryNetwork()) return;
         if ([3, 4].includes(element.error?.code ?? 0) && useCompatible()) return;
-        if (!player.current) setError('El navegador no pudo reproducir esta fuente.');
+        if (!player.current)
+          setError(
+            element.error?.code === 2
+              ? 'E304 · No se pudo cargar el vídeo. Reintenta.'
+              : 'El navegador no pudo reproducir esta fuente.',
+          );
       }
     };
     element.addEventListener('error', nativeError);
@@ -349,6 +372,7 @@ export function MediaPlayer({
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (latest.current.stream?.phase !== 'live' || !latest.current.connected) return;
         if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryNetwork()) return;
         if (isLocalFormatError(data) && useCompatible()) return;
         if (
           data.type === Hls.ErrorTypes.MEDIA_ERROR &&
@@ -359,11 +383,13 @@ export function MediaPlayer({
           hls.recoverMediaError();
         } else {
           setError(
-            local
-              ? latest.current.stream?.playback?.compatible
-                ? 'El navegador tampoco pudo reproducir esta fuente en modo compatible.'
-                : 'No se pudo reproducir la fuente. Comprueba la conexión o vuelve a intentarlo.'
-              : 'No se pudo reproducir la señal. Comprueba la fuente o vuelve a intentarlo.',
+            data.type === Hls.ErrorTypes.NETWORK_ERROR
+              ? 'E304 · No se pudo cargar el vídeo. Reintenta.'
+              : local
+                ? latest.current.stream?.playback?.compatible
+                  ? 'El navegador tampoco pudo reproducir esta fuente en modo compatible.'
+                  : 'No se pudo reproducir la fuente. Comprueba la conexión o vuelve a intentarlo.'
+                : 'No se pudo reproducir la señal. Comprueba la fuente o vuelve a intentarlo.',
           );
           hls.stopLoad();
           hls.detachMedia();
@@ -427,6 +453,10 @@ export function MediaPlayer({
     loadedGeneration.current = stream.generation;
     const source = `/${local ? 'local' : 'live'}/${stream.generation}/master.m3u8`;
     if (hls) {
+      const reserve =
+        local && stream.playback?.seekable ? localVodBufferSeconds(stream.variants[0]?.bitrate) : 4;
+      hls.config.maxBufferLength = reserve;
+      hls.config.maxMaxBufferLength = reserve;
       hls.config.startPosition = local
         ? Math.max(0, (stream.playback?.position ?? 0) - (stream.playback?.offset ?? 0))
         : -1;
@@ -648,7 +678,7 @@ export function MediaPlayer({
             <h2>
               {switchingCompatible
                 ? 'Adaptando el vídeo a tu navegador…'
-                : error
+                : error || stream?.phase === 'error'
                   ? 'No podemos reproducir la señal'
                   : needsPlay
                     ? 'Dale al play.'
@@ -659,13 +689,34 @@ export function MediaPlayer({
                         : 'Esperando la próxima emisión'}
             </h2>
             <p>
-              {(switchingCompatible ? 'Preparando el modo compatible automáticamente.' : error) ||
+              {(switchingCompatible
+                ? 'Preparando el modo compatible automáticamente.'
+                : error
+                  ? describeError(error)
+                  : '') ||
                 (needsPlay
                   ? 'Tu navegador necesita una pulsación para reproducir con sonido.'
                   : connected
-                    ? stream?.message
+                    ? stream?.phase === 'error'
+                      ? describeError(stream.message)
+                      : stream?.message
                     : 'Esperando a que el servidor vuelva a emitir.')}
             </p>
+            {local && onRetry && (error || stream?.phase === 'error') && (
+              <button
+                className="button primary"
+                onClick={() => {
+                  setError('');
+                  setControlBusy(true);
+                  void onRetry(false)
+                    .catch((error: Error) => setError(describeError(error)))
+                    .finally(() => setControlBusy(false));
+                }}
+                disabled={controlBusy}
+              >
+                Reintentar
+              </button>
+            )}
           </div>
         )}
         {live && (

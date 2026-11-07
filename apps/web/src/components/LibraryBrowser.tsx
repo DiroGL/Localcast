@@ -82,14 +82,16 @@ export function LibraryBrowser(props: Props) {
   const guideChannels =
     guideSnapshot.data?.channels.filter((c) => c.programmes > 0).map((c) => c.id) || [];
   useEffect(() => {
+    if (props.importing) return;
     void preloadTvGuide(revision);
     const timer = setInterval(() => void checkTvGuideUpdates(revision), 60000);
     return () => clearInterval(timer);
-  }, [revision]);
+  }, [revision, props.importing]);
   useEffect(() => {
     setGuideSelection(null);
   }, [location.category, favorites]);
   const input = useRef<HTMLInputElement>(null);
+  const previousRequest = useRef('');
   const global = Boolean(search.trim()) || !!props.assistantResults;
   useEffect(() => {
     if (props.assistantResults) setPage(1);
@@ -131,8 +133,11 @@ export function LibraryBrowser(props: Props) {
     return () => window.removeEventListener('keydown', handler);
   }, []);
   useEffect(() => {
-    setSeries(null);
-    if (!location.seriesId) return;
+    if (!location.seriesId) {
+      setSeries(null);
+      return;
+    }
+    setSeries((current) => (current?.id === location.seriesId ? current : null));
     const abort = new AbortController();
     get<SeriesDetail>(`/api/series/${location.seriesId}`, abort.signal)
       .then(setSeries)
@@ -143,7 +148,17 @@ export function LibraryBrowser(props: Props) {
   }, [location.seriesId, revision]);
   useEffect(() => {
     setError('');
-    setData(null);
+    const requestKey = JSON.stringify([
+      location,
+      favorites,
+      search,
+      page,
+      pageSize,
+      sort,
+      props.assistantResults,
+    ]);
+    if (previousRequest.current !== requestKey) setData(null);
+    previousRequest.current = requestKey;
     if (seasonsView || !pageSize) return;
     const abort = new AbortController();
     const params = new URLSearchParams({
@@ -254,6 +269,17 @@ export function LibraryBrowser(props: Props) {
           <p>{subtitle}</p>
         </div>
         <div className="heading-actions">
+          {props.importing && (
+            <span
+              className="catalog-update-indicator"
+              role="status"
+              aria-label="Actualizando catálogo"
+              title="Actualizando catálogo"
+              tabIndex={0}
+            >
+              <LoaderCircle size={18} className="spin" aria-hidden="true" />
+            </span>
+          )}
           {location.category === 'tv' && !favorites && (
             <button
               className="secondary compact"
@@ -288,12 +314,6 @@ export function LibraryBrowser(props: Props) {
         <p className="notice error" role="alert">
           {guideSnapshot.error}
         </p>
-      )}
-      {props.importing && (
-        <div className="notice">
-          <LoaderCircle size={17} className="spin" />
-          <span>Organizando el catálogo y sus temporadas…</span>
-        </div>
       )}
       {props.importError && (
         <div className="notice error">

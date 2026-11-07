@@ -16,6 +16,8 @@ export async function mediaFixture(
     videoCodec?: 'libx264' | 'mpeg2video';
     bFrames?: number;
     container?: 'matroska' | 'mpegts';
+    subtitleInterval?: number;
+    secondAudioDuration?: number;
   } = {},
 ) {
   const {
@@ -27,6 +29,8 @@ export async function mediaFixture(
     videoCodec = 'libx264',
     bFrames = 0,
     container = 'matroska',
+    subtitleInterval = 2,
+    secondAudioDuration = duration,
   } = options;
   const runtime = resolve('runtime');
   const dir = await mkdtemp(resolve(runtime, 'test-playback-'));
@@ -34,9 +38,16 @@ export async function mediaFixture(
   const file = resolve(dir, `fixture.${extension}.tmp`);
   const subtitles = resolve(dir, 'fixture.srt.tmp');
   let requests = 0;
+  let unavailable = 0;
   const server = createServer(async (req, res) => {
     try {
       requests++;
+      if (unavailable > 0) {
+        unavailable--;
+        res.writeHead(503);
+        res.end();
+        return;
+      }
       const size = (await stat(file)).size;
       const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '');
       const start = range ? Number(range[1]) : 0;
@@ -67,9 +78,9 @@ export async function mediaFixture(
     await writeFile(
       subtitles,
       Array.from(
-        { length: Math.ceil(duration / 2) },
+        { length: Math.ceil(duration / subtitleInterval) },
         (_, i) =>
-          `${i + 1}\n${stamp(i * 2)} --> ${stamp(i * 2 + 2)}\nSubtítulos de prueba ${i + 1}\n`,
+          `${i + 1}\n${stamp(i * subtitleInterval)} --> ${stamp(Math.min(duration, i * subtitleInterval + 2))}\nSubtítulos de prueba ${i + 1}\n`,
       ).join('\n'),
     );
     await capture(
@@ -89,7 +100,7 @@ export async function mediaFixture(
         '-f',
         'lavfi',
         '-i',
-        `sine=frequency=880:duration=${duration}`,
+        `sine=frequency=880:duration=${secondAudioDuration}`,
         '-f',
         'srt',
         '-i',
@@ -134,6 +145,9 @@ export async function mediaFixture(
       url: `http://127.0.0.1:${port}/fixture.${extension}`,
       close,
       requests: () => requests,
+      failRequests: (count: number) => {
+        unavailable = count;
+      },
     };
   } catch (error) {
     await close();

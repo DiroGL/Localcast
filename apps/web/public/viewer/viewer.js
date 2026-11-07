@@ -116,6 +116,16 @@
     wake();
   }
   function error(description, code) {
+    code =
+      code === 'LC-FORMATO' || code === 'LC-VIDEO'
+        ? 'E104'
+        : code.indexOf('LC-HLS-') === 0
+          ? 'E304'
+          : 'E001';
+    description =
+      code === 'E104'
+        ? 'Formato no compatible. Prueba otro contenido.'
+        : 'No se pudo cargar el vídeo. Reintenta.';
     fatal = true;
     notice.hidden = false;
     retry.hidden = false;
@@ -173,10 +183,12 @@
         for (i = 0; i < tracks.length; i++)
           if (tracks[i].supported && !tracks[i].bitmap) available.push(tracks[i]);
         tracks = video.textTracks;
+        var subtitleOrdinal = 0;
         if (tracks)
           for (i = 0; i < tracks.length; i++)
             if (tracks[i].kind === 'subtitles') {
-              var mode = available[i] && available[i].index === p.subtitle ? 'showing' : 'disabled';
+              var subtitle = available[subtitleOrdinal++];
+              var mode = subtitle && subtitle.index === p.subtitle ? 'showing' : 'disabled';
               if (tracks[i].mode !== mode) tracks[i].mode = mode;
             }
       }

@@ -352,10 +352,14 @@ export function SettingsPage({
           <button
             className="secondary compact"
             disabled={!file || importingList}
+            title={updating || status.importing ? 'Actualizando catálogo' : 'Actualizar catálogo'}
+            aria-label={
+              updating || status.importing ? 'Actualizando catálogo' : 'Actualizar catálogo'
+            }
             onClick={() => void reimport()}
           >
             <RefreshCw size={15} className={updating || status.importing ? 'spin' : ''} />
-            {updating ? 'Actualizando…' : status.importing ? 'Importando…' : 'Actualizar catálogo'}
+            {!updating && !status.importing && 'Actualizar catálogo'}
           </button>
         </div>
         <p className="field-note">
