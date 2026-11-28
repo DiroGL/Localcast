@@ -10,14 +10,24 @@
     <main>
       <img src="icon.png" alt="" />
       <h1>Localcast</h1>
-      <form id="form" novalidate>
-        <label for="address">Dirección IP del ordenador</label>
-        <input id="address" type="text" autocomplete="off" />
-        <button type="submit">Conectar</button>
-      </form>
-      <p id="message" role="status">
-        Es la que aparece en el enlace para espectadores de Localcast.
-      </p>
+      <label for="address">Dirección IP del ordenador</label>
+      <input id="address" type="text" readonly tabindex="-1" />
+      <div class="keypad">
+        <button type="button" id="key-1">1</button>
+        <button type="button" id="key-2">2</button>
+        <button type="button" id="key-3">3</button>
+        <button type="button" id="key-4">4</button>
+        <button type="button" id="key-5">5</button>
+        <button type="button" id="key-6">6</button>
+        <button type="button" id="key-7">7</button>
+        <button type="button" id="key-8">8</button>
+        <button type="button" id="key-9">9</button>
+        <button type="button" id="key-dot">.</button>
+        <button type="button" id="key-0">0</button>
+        <button type="button" id="key-del">Borrar</button>
+      </div>
+      <button type="button" id="connect">Conectar</button>
+      <p id="message" role="status">Muévete con las flechas y pulsa OK.</p>
     </main>
     <script src="app.js"></script>
   </body>

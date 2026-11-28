@@ -16,7 +16,9 @@ function launch(saved?: string) {
     (elements[id] ??= {
       value: '',
       textContent: '',
-      focus() {},
+      focus() {
+        focused = id;
+      },
       addEventListener: (type: string, handler: (event: any) => void) => {
         listeners[`${id}:${type}`] = handler;
       },
@@ -24,6 +26,8 @@ function launch(saved?: string) {
   const requests: any[] = [];
   const timers = new Map<number, () => void>();
   let nextTimer = 0;
+  let focused = '';
+  const registered: string[] = [];
   const store = new Map<string, string>(saved ? [['localcast.server', saved]] : []);
   const opened: string[] = [];
   let exits = 0;
@@ -58,7 +62,10 @@ function launch(saved?: string) {
       },
     },
     location: { replace: (url: string) => opened.push(url) },
-    tizen: { application: { getCurrentApplication: () => ({ exit: () => exits++ }) } },
+    tizen: {
+      application: { getCurrentApplication: () => ({ exit: () => exits++ }) },
+      tvinputdevice: { registerKey: (name: string) => void registered.push(name) },
+    },
     setTimeout: (handler: () => void) => {
       timers.set(++nextTimer, handler);
       return nextTimer;
@@ -71,10 +78,13 @@ function launch(saved?: string) {
     opened,
     store,
     exits: () => exits,
+    focused: () => focused,
+    registered,
     submit(value: string) {
       element('address').value = value;
-      listeners['form:submit']({ preventDefault() {} });
+      listeners['connect:click']({ preventDefault() {} });
     },
+    click: (id: string) => listeners[`${id}:click`]({ preventDefault() {} }),
     key: (keyCode: number) => listeners.keydown({ keyCode, preventDefault() {} }),
     reply(status: number, body: string, index = requests.length - 1) {
       Object.assign(requests[index], { status, responseText: body });
@@ -143,9 +153,62 @@ test('an unexpected reply keeps waiting, and a new address cancels the previous 
   assert.equal(app.opened.length, 0);
 });
 
+const LEFT = 37,
+  UP = 38,
+  RIGHT = 39,
+  DOWN = 40,
+  OK = 13;
+
+test('the arrows and OK of the remote type an address and connect without a system keyboard', () => {
+  const app = launch();
+  assert.equal(app.focused(), 'key-1');
+  const press = (...keys: number[]) => keys.forEach((key) => app.key(key));
+  press(OK); // 1
+  press(RIGHT, OK); // 2
+  press(DOWN, DOWN, DOWN, LEFT, OK); // .
+  press(RIGHT, OK); // 0
+  press(RIGHT, OK); // delete
+  assert.equal(app.element('address').value, '12.');
+  assert.equal(app.requests.length, 0);
+  app.element('address').value = '192.0.2.2';
+  press(LEFT, OK); // 0
+  press(DOWN);
+  assert.equal(app.focused(), 'connect');
+  press(OK);
+  assert.equal(app.requests[0].url, 'http://192.0.2.20:3001/view-api/status');
+});
+
+test('the selection stays inside the keypad and returns from the connect button', () => {
+  const app = launch();
+  for (const key of [LEFT, UP]) app.key(key);
+  assert.equal(app.focused(), 'key-1');
+  for (const key of [RIGHT, RIGHT, RIGHT]) app.key(key);
+  assert.equal(app.focused(), 'key-3');
+  for (const key of [DOWN, DOWN, DOWN, DOWN, DOWN]) app.key(key);
+  assert.equal(app.focused(), 'connect');
+  app.key(UP);
+  assert.equal(app.focused(), 'key-del');
+});
+
+test('number buttons on the remote are registered and typed, and the keys can be clicked', () => {
+  const app = launch();
+  assert.deepEqual(app.registered, ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+  app.key(48 + 7);
+  app.key(96 + 5);
+  app.click('key-dot');
+  app.click('key-9');
+  assert.equal(app.element('address').value, '75.9');
+  app.click('key-del');
+  assert.equal(app.element('address').value, '75.');
+});
+
+test('a remembered address starts on the connect button', () => {
+  assert.equal(launch('192.0.2.20').focused(), 'connect');
+});
+
 test('the remote Back key leaves the application', () => {
   const app = launch();
-  app.key(13);
+  app.key(OK);
   assert.equal(app.exits(), 0);
   app.key(10009);
   assert.equal(app.exits(), 1);
@@ -158,10 +221,20 @@ test('the package declares what the television needs and ships ES5 only', () => 
     '<access origin="*" subdomains="true"',
     '<tizen:allow-navigation>*</tizen:allow-navigation>',
     '<content src="index.html"',
+    'http://tizen.org/privilege/tv.inputdevice',
     '<icon src="icon.png"',
   ])
     assert.ok(config.includes(needed), needed);
   assert.ok(readFileSync(new URL('icon.png', folder)).length > 1000);
+  const page = read('index.html');
+  for (const id of [
+    'address',
+    'connect',
+    'key-dot',
+    'key-del',
+    ...'0123456789'.split('').map((n) => `key-${n}`),
+  ])
+    assert.ok(page.includes(`id="${id}"`), id);
   for (const file of ['app.js', 'index.html', 'style.css', 'config.xml'])
     assert.doesNotMatch(read(file), /192\.168\./, `${file} must not hardcode an address`);
   const source = ts.createSourceFile('app.js', read('app.js'), ts.ScriptTarget.Latest, true);

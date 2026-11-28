@@ -1,8 +1,8 @@
 # App para televisores Samsung (Tizen)
 
-`tv/tizen/` es una app pequeña: pide la IP del ordenador una vez, espera a que haya una emisión y abre el visor de televisión (`/ver?tv=1`). El vídeo lo sigue sirviendo Localcast; no cambia el servidor ni el firewall. Atrás cierra la app mientras está en la pantalla de conexión; dentro del visor, usa la tecla Salir del mando.
+`tv/tizen/` es una app pequeña: pide la IP del ordenador una vez, espera a que haya una emisión y abre el visor de televisión (`/ver?tv=1`). El vídeo lo sigue sirviendo Localcast; no cambia el servidor ni el firewall. La IP se escribe con el teclado de la propia app (flechas y OK) o con los números del mando. Atrás cierra la app mientras está en la pantalla de conexión; dentro del visor, usa la tecla Salir del mando.
 
-**Estado (28 de noviembre de 2026):** instalada en un UE50J5500 de 2015 (Tizen 2.3.0). **Todavía no se ha comprobado que se abra, conecte ni reproduzca vídeo.** La lógica solo tiene pruebas automáticas (`tests/tizen-app.test.ts`) sobre una página simulada. La compatibilidad con otros modelos no se ha probado.
+**Estado (28 de noviembre de 2026):** instalada en un UE50J5500 de 2015 (Tizen 2.3.0). La versión 1.0.0 se abrió, pero no respondía al mando porque no gestionaba las flechas ni OK. La 1.0.1 lo corrige y se ha probado con teclado en Edge; **en el televisor todavía no se ha comprobado el mando, la conexión ni el vídeo.** La lógica solo tiene pruebas automáticas (`tests/tizen-app.test.ts`) sobre una página simulada. La compatibilidad con otros modelos no se ha probado.
 
 Antes de instalarla, comprueba en el navegador del televisor que `http://IP_DEL_PC:3001/ver?tv=1` reproduce una emisión.
 
