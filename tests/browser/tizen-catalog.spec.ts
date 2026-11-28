@@ -24,7 +24,9 @@ const data: Record<string, unknown> = {
   ],
 };
 
-async function open(page: Page, saved?: typeof account) {
+async function open(page: Page, saved?: typeof account, preset = '') {
+  if (preset)
+    await page.addInitScript((value) => ((window as any).LocalcastProvider = value), preset);
   const requests: URL[] = [];
   const errors: string[] = [];
   const state = { status: 200, auth: 1 };
@@ -139,6 +141,80 @@ test('the account is typed on the television, checked and kept only on it', asyn
   await expect(items(page).first()).toHaveText('TV');
   expect(tv.requests.at(-1)!.searchParams.get('username')).toBe(account.user);
   expect(tv.requests.at(-1)!.searchParams.get('password')).toBe(account.password);
+  expect(tv.errors).toEqual([]);
+});
+
+test('with the provider set in the package only the user and password are asked', async ({
+  page,
+}) => {
+  const tv = await open(page, undefined, provider);
+  await expect(page.locator('#catalog .field')).toHaveCount(2);
+  await expect(page.locator('[data-field="server"]')).toHaveCount(0);
+  await expect(page.locator('#catalog')).not.toContainText('proveedor.test');
+  // The cursor starts on the letters, ready to type the user.
+  expect(await tv.focused()).toBe('q');
+  await page.click('[data-key="save"]');
+  await expect(page.locator('#catalog .note')).toHaveText('Falta rellenar: Usuario.');
+  await tv.type(account.user);
+  await page.click('[data-key="next"]');
+  await expect(page.locator('#catalog .field.active')).toHaveAttribute('data-field', 'password');
+  await tv.type(account.password);
+  await fits(page, 'artifacts/tizen/cuenta.png');
+  await page.click('[data-key="next"]');
+  expect(await tv.focused()).toBe('Entrar');
+  await tv.press('Enter');
+  await expect(items(page).first()).toHaveText('TV');
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('localcast.provider')!)),
+  ).toEqual(account);
+  expect(tv.errors).toEqual([]);
+});
+
+test('the keyboard follows the screen, wraps round and takes the remote numbers', async ({
+  page,
+}) => {
+  const tv = await open(page, undefined, provider);
+  const user = page.locator('[data-field="user"]');
+  // Up and down go to the key drawn closest, and come back to the same one.
+  await tv.press('ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight');
+  expect(await tv.focused()).toBe('t');
+  await tv.press('ArrowDown', 'ArrowDown');
+  expect(await tv.focused()).toBe('c');
+  await tv.press('ArrowUp', 'ArrowUp');
+  expect(await tv.focused()).toBe('t');
+  // Every edge continues on the opposite side.
+  await tv.press('ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight');
+  expect(await tv.focused()).toBe('p');
+  await tv.press('ArrowRight');
+  expect(await tv.focused()).toBe('q');
+  await tv.press('ArrowLeft');
+  expect(await tv.focused()).toBe('p');
+  await tv.press('4', '2');
+  await expect(user).toHaveText('Usuario: 42▏');
+  await tv.press('Back');
+  await expect(user).toHaveText('Usuario: 4▏');
+  await page.click('[data-field="password"]');
+  expect(await tv.focused()).toBe('q');
+  await tv.press('Enter');
+  const password = page.locator('[data-field="password"]');
+  await expect(password).toHaveText('Contraseña: •▏');
+  await page.click('[data-key="reveal"]');
+  await expect(password).toHaveText('Contraseña: q▏');
+  await page.click('[data-key="reveal"]');
+  await page.click('[data-key="clear"]');
+  await expect(password).toHaveText('Contraseña: ▏');
+  await expect(user).toHaveText('Usuario: 4');
+  // What was typed is still there after a visit to the computer's screen.
+  await page.click('[data-key="pc"]');
+  await tv.press('Back');
+  await expect(user).toHaveText('Usuario: 4▏');
+  expect(await tv.calls()).toEqual([]);
+  // Back only leaves once there is nothing left to erase.
+  await tv.press('Back');
+  expect(await tv.calls()).toEqual([]);
+  await tv.press('Back');
+  expect(await tv.calls()).toEqual(['exit']);
+  expect(tv.requests).toEqual([]);
   expect(tv.errors).toEqual([]);
 });
 

@@ -63,6 +63,7 @@
         if (c !== -1) {
           screen.row = r;
           screen.column = c;
+          screen.x = null;
         }
       }
       select();
@@ -335,28 +336,47 @@
     });
   }
 
-  var KEYS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', '.:/-_@!#$%', '&*+=?'];
+  var KEYS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', '.-_@!#$%&*', '+=?:/,;()~'];
+  // Set when the package is built (provider.js), so only the user and password are typed.
+  var PROVIDER = String(window.LocalcastProvider || '');
   var FIELDS = [
-    ['server', 'Dirección'],
     ['user', 'Usuario'],
     ['password', 'Contraseña'],
   ];
+  if (!PROVIDER) FIELDS.unshift(['server', 'Dirección']);
+  // What is being typed survives a visit to "Mi PC". It is never stored.
+  var draft = {};
+
+  function forget() {
+    draft = { server: '', user: '', password: '' };
+  }
+  forget();
 
   function loginScreen() {
-    var values = { server: '', user: '', password: '' };
-    var active = 'server';
+    var active = FIELDS[0][0];
     var upper = false;
+    var reveal = false;
     var fields = {};
+    var named = {};
     var letters = [];
+    var HINT =
+      'Pulsa OK en cada letra. Los números del mando también escriben y Volver borra. ' +
+      'Tu cuenta solo se guarda en este televisor.';
     var current = show(
       'Iniciar sesión',
       function () {
+        // Back erases while there is something to erase; on an empty field it leaves.
+        if (draft[active]) {
+          erase();
+          return;
+        }
         cancel();
         tizen.application.getCurrentApplication().exit();
       },
-      'Escribe los datos de tu proveedor. Solo se guardan en este televisor.'
+      HINT
     );
     current.body.className = 'body account';
+    current.free = true;
 
     function note(text) {
       root.querySelector('.note').textContent = text;
@@ -364,12 +384,51 @@
     function draw() {
       for (var i = 0; i < FIELDS.length; i++) {
         var name = FIELDS[i][0];
-        var value =
-          name === 'password' ? new Array(values[name].length + 1).join('•') : values[name];
-        fields[name].textContent = (active === name ? '▶ ' : '') + FIELDS[i][1] + ': ' + value;
+        var value = draft[name];
+        if (name === 'password' && !reveal) value = new Array(value.length + 1).join('•');
+        var chosen = active === name;
+        fields[name].className = chosen ? 'field active' : 'field';
+        fields[name].textContent = FIELDS[i][1] + ': ' + value + (chosen ? '▏' : '');
       }
       for (var k = 0; k < letters.length; k++)
         letters[k].node.textContent = upper ? letters[k].key.toUpperCase() : letters[k].key;
+      named.shift.node.textContent = upper ? 'Mayúsculas: sí' : 'Mayúsculas';
+      named.shift.node.className = upper ? 'key wide on' : 'key wide';
+      named.reveal.node.textContent = reveal ? 'Ocultar clave' : 'Ver clave';
+    }
+    function type(character) {
+      if (draft[active].length < 200) draft[active] += character;
+      note(HINT);
+      draw();
+    }
+    function erase() {
+      draft[active] = draft[active].slice(0, -1);
+      draw();
+    }
+    function focusKey(name) {
+      for (var r = 0; r < current.rows.length; r++) {
+        var c = current.rows[r].indexOf(named[name]);
+        if (c !== -1) {
+          current.row = r;
+          current.column = c;
+          current.x = null;
+        }
+      }
+      select();
+    }
+    // Choosing a field leaves the cursor on the letters, ready to type.
+    function edit(name) {
+      active = name;
+      draw();
+      focusKey('q');
+    }
+    function next() {
+      for (var i = 0; i < FIELDS.length - 1; i++)
+        if (FIELDS[i][0] === active) {
+          edit(FIELDS[i + 1][0]);
+          return;
+        }
+      focusKey('save');
     }
     function row() {
       var node = element('div', 'row');
@@ -381,8 +440,7 @@
     function addField(name) {
       var line = row();
       var entry = button(line.node, 'field', '', function () {
-        active = name;
-        draw();
+        edit(name);
       });
       entry.node.setAttribute('data-field', name);
       fields[name] = entry.node;
@@ -392,23 +450,27 @@
       var entry = button(line.node, label ? 'key wide' : 'key', label || key, action);
       entry.node.setAttribute('data-key', key);
       line.entries.push(entry);
+      named[key] = entry;
       return entry;
     }
     function addCharacter(line, key) {
       var entry = addKey(line, key, '', function () {
-        if (values[active].length < 200) values[active] += upper ? key.toUpperCase() : key;
-        draw();
+        type(upper ? key.toUpperCase() : key);
       });
       if (/[a-z]/.test(key)) letters.push({ node: entry.node, key: key });
     }
     function save() {
-      var server = values.server.replace(/\/player_api\.php.*$/i, '').replace(/\/+$/, '');
-      if (server && !/^https?:\/\//i.test(server)) server = 'https://' + server;
-      if (!server || !values.user || !values.password) {
-        note('Rellena la dirección, el usuario y la contraseña.');
-        return;
-      }
-      var candidate = { server: server, user: values.user, password: values.password };
+      for (var i = 0; i < FIELDS.length; i++)
+        if (!draft[FIELDS[i][0]]) {
+          edit(FIELDS[i][0]);
+          note('Falta rellenar: ' + FIELDS[i][1] + '.');
+          return;
+        }
+      var server = (PROVIDER || draft.server)
+        .replace(/\/player_api\.php.*$/i, '')
+        .replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(server)) server = 'https://' + server;
+      var candidate = { server: server, user: draft.user, password: draft.password };
       note('Comprobando la cuenta…');
       ask(
         candidate,
@@ -419,6 +481,7 @@
             return;
           }
           localStorage.setItem(KEY, JSON.stringify(candidate));
+          forget();
           homeView.index = 0;
           home();
         },
@@ -431,23 +494,31 @@
       var line = row();
       for (var c = 0; c < KEYS[r].length; c++) addCharacter(line, KEYS[r].charAt(c));
     }
-    var actions = row();
-    addKey(actions, 'shift', 'Mayúsculas', function () {
+    var tools = row();
+    addKey(tools, 'shift', 'Mayúsculas', function () {
       upper = !upper;
       draw();
     });
-    addKey(actions, 'delete', 'Borrar', function () {
-      values[active] = values[active].slice(0, -1);
+    addKey(tools, 'delete', 'Borrar', erase);
+    addKey(tools, 'clear', 'Borrar todo', function () {
+      draft[active] = '';
       draw();
     });
+    addKey(tools, 'reveal', 'Ver clave', function () {
+      reveal = !reveal;
+      draw();
+    });
+    addKey(tools, 'next', 'Siguiente', next);
+    var actions = row();
     addKey(actions, 'save', 'Entrar', save);
     // The computer's broadcast needs no provider account.
     addKey(actions, 'pc', 'Mi PC', function () {
       cancel();
       openPC();
     });
+    current.type = type;
     draw();
-    select();
+    focusKey('q');
   }
 
   function openPC() {
@@ -508,7 +579,39 @@
   }
   shell.leavePC = home;
 
+  function center(entry) {
+    var box = entry.node.getBoundingClientRect();
+    return box.left + box.width / 2;
+  }
+
+  // On the keyboard the rows differ in length: up and down go to the key drawn closest, and
+  // every edge wraps round to the opposite one.
+  function moveFreely(rows, columns) {
+    var count = screen.rows.length;
+    if (columns) {
+      var width = screen.rows[screen.row].length;
+      screen.column = (screen.column + columns + width) % width;
+      screen.x = null;
+    } else {
+      // Remembered while going up and down, so that a wide row does not shift the cursor.
+      if (screen.x === null || screen.x === undefined)
+        screen.x = center(screen.rows[screen.row][screen.column]);
+      screen.row = (screen.row + rows + count) % count;
+      var line = screen.rows[screen.row];
+      var best = 0;
+      for (var i = 1; i < line.length; i++)
+        if (Math.abs(center(line[i]) - screen.x) < Math.abs(center(line[best]) - screen.x))
+          best = i;
+      screen.column = best;
+    }
+    select();
+  }
+
   function move(rows, columns) {
+    if (screen.free) {
+      moveFreely(rows, columns);
+      return;
+    }
     if (columns) {
       var next = screen.column + columns;
       var width = screen.rows[screen.row].length;
@@ -537,6 +640,8 @@
     else if (code === 39) move(0, 1);
     else if (code === 40) move(1, 0);
     else if (code === 13) screen.rows[screen.row][screen.column].action();
+    else if (screen.type && code >= 48 && code <= 57) screen.type(String(code - 48));
+    else if (screen.type && code >= 96 && code <= 105) screen.type(String(code - 96));
     else return;
     event.preventDefault();
   });
