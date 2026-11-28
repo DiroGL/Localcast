@@ -394,14 +394,10 @@ test('the package declares what the television needs and ships ES5 only', () => 
   assert.ok(page.indexOf('src="provider.js"') < page.indexOf('src="catalog.js"'));
   // A provider address belongs only to a package built privately, never to the repository.
   assert.doesNotMatch(read('provider.js'), /:\/\//);
-  for (const file of [
-    'app.js',
-    'catalog.js',
-    'provider.js',
-    'index.html',
-    'style.css',
-    'config.xml',
-  ])
+  const scripts = ['app.js', 'catalog.js', 'browse.js', 'player.js', 'provider.js'];
+  for (const script of ['browse.js', 'player.js'])
+    assert.ok(page.indexOf(`src="${script}"`) < page.indexOf('src="catalog.js"'), script);
+  for (const file of [...scripts, 'index.html', 'style.css', 'config.xml'])
     assert.doesNotMatch(read(file), /192\.168\./, `${file} must not hardcode an address`);
   const modern: string[] = [];
   let source: ts.SourceFile;
@@ -423,7 +419,7 @@ test('the package declares what the television needs and ships ES5 only', () => 
       modern.push(`coma final: ${node.getText(source).slice(0, 60)}`);
     ts.forEachChild(node, visit);
   };
-  for (const file of ['app.js', 'catalog.js', 'provider.js']) {
+  for (const file of scripts) {
     source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
     visit(source);
   }

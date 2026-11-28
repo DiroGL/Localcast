@@ -7,43 +7,73 @@ import { resolve } from 'node:path';
 const app = pathToFileURL(resolve('tv/tizen/index.html')).href;
 const provider = 'https://proveedor.test';
 const account = { server: provider, user: 'Ana1', password: 'S3creta!' };
+const KEY = {
+  back: 10009,
+  playPause: 10252,
+  play: 415,
+  pause: 19,
+  stop: 413,
+  forward: 417,
+  channelUp: 427,
+  channelDown: 428,
+};
 
 const data: Record<string, unknown> = {
-  get_live_categories: Array.from({ length: 12 }, (_, i) => ({
+  get_live_categories: Array.from({ length: 13 }, (_, i) => ({
     category_id: String(i + 1),
     category_name: i === 0 ? '<img src=x onerror="window.injected=1">Noticias' : `Grupo ${i + 1}`,
   })),
-  get_live_streams: Array.from({ length: 13 }, (_, i) => ({
+  get_live_streams: Array.from({ length: 23 }, (_, i) => ({
     stream_id: 700 + i,
     name: `Canal ${i + 1}`,
     stream_icon: `${provider}/logo/${i}.png`,
   })),
   get_vod_categories: [{ category_id: '9', category_name: 'Cine' }],
-  get_vod_streams: [
-    { stream_id: 55, name: 'Una película', stream_icon: '', container_extension: 'mkv' },
-  ],
+  get_vod_streams: Array.from({ length: 12 }, (_, i) => ({
+    stream_id: 55 + i,
+    name: i === 0 ? 'Una película' : `Película ${i + 1}`,
+    stream_icon: i % 3 === 2 ? '' : `${provider}/poster/${i}.png`,
+    container_extension: 'mkv',
+    rating: i === 0 ? '7.14' : '0',
+  })),
 };
+
+const picture =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="150"><rect width="200" height="150" fill="#355f8a"/></svg>';
 
 async function open(page: Page, saved?: typeof account, preset = '') {
   if (preset)
     await page.addInitScript((value) => ((window as any).LocalcastProvider = value), preset);
   const requests: URL[] = [];
   const errors: string[] = [];
-  const state = { status: 200, auth: 1 };
+  const state = { status: 200, auth: 1, delay: 0 };
   page.on('pageerror', (error) => errors.push(error.message));
+  await page.clock.install();
   await page.addInitScript((stored) => {
     const calls: string[] = [];
-    const player: any = { calls, fail: '', listener: null };
+    const player: any = {
+      calls,
+      fail: '',
+      listener: null,
+      registered: [],
+      position: 0,
+      duration: 5_400_000,
+      seekFails: false,
+    };
     const note = (name: string) => (value?: unknown) =>
       void calls.push(value === undefined ? name : `${name} ${value}`);
     Object.assign(window, {
       player,
       tizen: {
         application: { getCurrentApplication: () => ({ exit: () => calls.push('exit') }) },
+        tvinputdevice: { registerKey: (name: string) => player.registered.push(name) },
       },
       webapis: {
         avplay: {
-          open: note('open'),
+          open: (url: string) => {
+            player.position = 0;
+            note('open')(url);
+          },
           setDisplayRect: () => {},
           setListener: (listener: unknown) => (player.listener = listener),
           prepareAsync: (ok: () => void, fail: (error: unknown) => void) =>
@@ -52,8 +82,16 @@ async function open(page: Page, saved?: typeof account, preset = '') {
           pause: note('pause'),
           stop: note('stop'),
           close: note('close'),
-          jumpForward: note('jumpForward'),
-          jumpBackward: note('jumpBackward'),
+          getDuration: () => player.duration,
+          getCurrentTime: () => player.position,
+          seekTo: (ms: number, ok: () => void, fail: () => void) => {
+            note('seekTo')(ms);
+            if (player.seekFails) fail();
+            else {
+              player.position = ms;
+              ok();
+            }
+          },
         },
       },
     });
@@ -65,29 +103,43 @@ async function open(page: Page, saved?: typeof account, preset = '') {
   await page.route('**/webapis.js', (route) => route.fulfill({ body: '' }));
   await page.route(`${provider}/**`, async (route) => {
     const url = new URL(route.request().url());
-    if (!url.pathname.endsWith('/player_api.php')) return route.fulfill({ status: 404 });
+    if (!url.pathname.endsWith('/player_api.php')) {
+      // One logo is missing on purpose.
+      if (url.pathname === '/logo/1.png') return route.fulfill({ status: 404 });
+      return route.fulfill({ contentType: 'image/svg+xml', body: picture });
+    }
     requests.push(url);
     const action = url.searchParams.get('action');
-    await route.fulfill({
-      status: state.status,
-      headers: { 'access-control-allow-origin': '*' },
-      json: action
-        ? data[action]
-        : { user_info: { auth: state.auth, status: 'Active' }, server_info: {} },
-    });
+    if (state.delay) await new Promise((done) => setTimeout(done, state.delay));
+    await route
+      .fulfill({
+        status: state.status,
+        headers: { 'access-control-allow-origin': '*' },
+        json: action
+          ? data[action]
+          : { user_info: { auth: state.auth, status: 'Active' }, server_info: {} },
+      })
+      // The application may have cancelled the request meanwhile.
+      .catch(() => {});
   });
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(app);
-  const press = async (...keys: string[]) => {
-    for (const key of keys)
-      if (key === 'Back')
-        await page.evaluate(() =>
-          document.dispatchEvent(new KeyboardEvent('keydown', { keyCode: 10009 })),
+  const press = async (...keys: (string | number)[]) => {
+    for (const key of keys) {
+      const code = key === 'Back' ? KEY.back : key;
+      if (typeof code === 'number')
+        await page.evaluate(
+          (value) => document.dispatchEvent(new KeyboardEvent('keydown', { keyCode: value })),
+          code,
         );
-      else await page.keyboard.press(key);
+      else await page.keyboard.press(code);
+    }
   };
   const focused = () => page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
   const calls = () => page.evaluate(() => (window as any).player.calls as string[]);
+  const forgetCalls = () => page.evaluate(() => void ((window as any).player.calls.length = 0));
+  const set = (values: Record<string, unknown>) =>
+    page.evaluate((next) => void Object.assign((window as any).player, next), values);
   const type = async (text: string) => {
     for (const character of text) {
       const upper = character !== character.toLowerCase();
@@ -96,27 +148,51 @@ async function open(page: Page, saved?: typeof account, preset = '') {
       if (upper) await page.click('[data-key="shift"]');
     }
   };
-  return { requests, errors, state, press, focused, calls, type };
+  return { requests, errors, state, press, focused, calls, forgetCalls, set, type };
 }
 /** Nothing may fall outside a 1080p television screen. */
 async function fits(page: Page, screenshot: string) {
   expect(
     await page.evaluate(() => [
       document.documentElement.scrollWidth,
-      Math.ceil(document.getElementById('catalog')!.getBoundingClientRect().bottom) <= 1080,
+      Array.from(document.querySelectorAll('button'))
+        .filter((node) => node.offsetParent !== null || node.closest('#player'))
+        .every((node) => {
+          const box = node.getBoundingClientRect();
+          return box.width === 0 || (box.right <= 1920 && box.bottom <= 1080);
+        }),
     ]),
   ).toEqual([1920, true]);
   await page.screenshot({ path: screenshot });
 }
 const title = (page: Page) => page.locator('#catalog h2');
-const items = (page: Page) => page.locator('#catalog .item');
+const tabs = (page: Page) => page.locator('#catalog .tab');
+const folders = (page: Page) => page.locator('#catalog .folder');
+const cards = (page: Page) => page.locator('#catalog .card');
+const osd = (page: Page) => page.locator('#player .osd');
+const time = (page: Page) => page.locator('#player .time');
+const control = (page: Page, name: string) => page.locator(`#player [data-action="${name}"]`);
+const focusedName = (tv: { focused(): Promise<string> }) => expect.poll(() => tv.focused());
+const progress = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('localcast.progress') || '{}'));
+
+/** From the start screen to the first card of a section's first folder. */
+async function openFirstFolder(page: Page, tv: Awaited<ReturnType<typeof open>>, films = false) {
+  await expect(folders(page).first()).toBeFocused();
+  if (films) {
+    await tv.press('Back', 'ArrowRight', 'Enter');
+    await expect(folders(page)).toHaveText(['Cine']);
+    await expect(folders(page).first()).toBeFocused();
+  }
+  await tv.press('Enter');
+  await expect(cards(page).first()).toBeFocused();
+}
 
 test('the account is typed on the television, checked and kept only on it', async ({ page }) => {
   const tv = await open(page);
   // Without a session the application opens on the sign-in screen.
   await expect(title(page)).toHaveText('Iniciar sesión');
   await expect(page.locator('[data-key="save"]')).toHaveText('Entrar');
-  await expect(page.locator('[data-key="forget"]')).toHaveCount(0);
   await tv.type('proveedor.test');
   await page.click('[data-field="user"]');
   await tv.type(account.user);
@@ -132,13 +208,14 @@ test('the account is typed on the television, checked and kept only on it', asyn
 
   tv.state.auth = 1;
   await page.click('[data-key="save"]');
-  await expect(items(page)).toHaveText(['TV', 'Películas', 'Mi PC', 'Cerrar sesión']);
+  await expect(tabs(page)).toHaveText(['TV', 'Películas', 'Mi PC', 'Cerrar sesión']);
+  await expect(folders(page).first()).toBeFocused();
   expect(
     await page.evaluate(() => JSON.parse(localStorage.getItem('localcast.provider')!)),
   ).toEqual(account);
   // The next start goes straight in.
   await page.reload();
-  await expect(items(page).first()).toHaveText('TV');
+  await expect(folders(page).first()).toBeFocused();
   expect(tv.requests.at(-1)!.searchParams.get('username')).toBe(account.user);
   expect(tv.requests.at(-1)!.searchParams.get('password')).toBe(account.password);
   expect(tv.errors).toEqual([]);
@@ -163,7 +240,7 @@ test('with the provider set in the package only the user and password are asked'
   await page.click('[data-key="next"]');
   expect(await tv.focused()).toBe('Entrar');
   await tv.press('Enter');
-  await expect(items(page).first()).toHaveText('TV');
+  await expect(folders(page).first()).toBeFocused();
   expect(
     await page.evaluate(() => JSON.parse(localStorage.getItem('localcast.provider')!)),
   ).toEqual(account);
@@ -218,112 +295,343 @@ test('the keyboard follows the screen, wraps round and takes the remote numbers'
   expect(tv.errors).toEqual([]);
 });
 
-test('channels are browsed by folder and page with the remote and played directly', async ({
+test('folders stay on the left and their pictures on the right, scrolling with the remote', async ({
   page,
 }) => {
   const tv = await open(page, account);
-  await tv.press('Enter');
-  await expect(title(page)).toHaveText('TV · carpetas (1/2)');
-  await expect(items(page)).toHaveCount(10);
+  await expect(folders(page).first()).toBeFocused();
+  await expect(folders(page)).toHaveCount(11);
+  await expect(page.locator('#catalog .side-count')).toHaveText('1 de 13');
   // Provider text is shown as text, never as markup.
-  await expect(items(page).first()).toContainText('<img src=x');
+  await expect(folders(page).first()).toContainText('<img src=x');
   expect(await page.evaluate(() => (window as any).injected)).toBeUndefined();
-  await tv.press('ArrowRight');
-  await expect(title(page)).toHaveText('TV · carpetas (2/2)');
-  await expect(items(page)).toHaveText(['Grupo 11', 'Grupo 12']);
-  await tv.press('ArrowLeft', 'ArrowDown', 'Enter');
-  await expect(title(page)).toHaveText('Grupo 2 (1/2)');
-  await expect(items(page)).toHaveCount(10);
-  await expect(page.locator('#catalog .item img')).toHaveCount(10);
+  await tv.press(KEY.channelDown, 'ArrowDown');
+  await focusedName(tv).toBe('Grupo 13');
+  await expect(page.locator('#catalog .side-count')).toHaveText('13 de 13');
+  await tv.press(KEY.channelUp, KEY.channelUp, 'ArrowDown', 'Enter');
+  await expect(title(page)).toHaveText('Grupo 2');
+  await expect(cards(page).first()).toBeFocused();
+  await expect(cards(page)).toHaveCount(15);
+  await expect(page.locator('#catalog .subtitle')).toHaveText('23 canales · 1 de 23');
   expect(tv.requests.at(-1)!.searchParams.get('category_id')).toBe('2');
+  // A missing logo is replaced by the channel's initials.
+  await expect(cards(page).nth(1).locator('.placeholder')).toHaveText('C2');
+  await expect(cards(page).first().locator('img')).toHaveCount(1);
+  await expect(cards(page).first().locator('.badge')).toHaveText('TV');
   await fits(page, 'artifacts/tizen/rejilla.png');
-  await tv.press('ArrowRight', 'ArrowDown');
-  expect(await tv.focused()).toBe('Canal 7');
-  await tv.press('Enter');
-  await expect(page.locator('body')).toHaveClass('playing');
-  expect(await tv.calls()).toEqual([`open ${provider}/live/Ana1/S3creta!/706.ts`, 'play']);
+  // Going down past the last row scrolls; the list never changes screen.
+  await tv.press('ArrowDown', 'ArrowDown', 'ArrowDown');
+  await expect(page.locator('#catalog .subtitle')).toHaveText('23 canales · 16 de 23');
+  await expect(cards(page).first()).toContainText('Canal 6');
+  await expect(folders(page).nth(1)).toBeVisible();
+  await tv.press('ArrowDown', 'ArrowRight', 'ArrowDown');
+  await expect(page.locator('#catalog .subtitle')).toHaveText('23 canales · 22 de 23');
+  await tv.press(KEY.channelUp);
+  await expect(page.locator('#catalog .subtitle')).toHaveText('23 canales · 7 de 23');
+  // The left edge goes back to the folders, and the right arrow returns to the same card.
+  await tv.press('ArrowLeft', 'ArrowLeft');
+  await focusedName(tv).toBe('Grupo 2');
+  await tv.press('ArrowRight');
+  await focusedName(tv).toContain('Canal 6');
+  await tv.press('ArrowUp', 'ArrowUp');
+  await focusedName(tv).toBe('TV');
+  await tv.press('ArrowDown');
+  await focusedName(tv).toBe('Grupo 2');
   await tv.press('Back');
-  await expect(page.locator('body')).not.toHaveClass('playing');
-  expect(await tv.focused()).toBe('Canal 7');
-  await tv.press('Back');
-  expect(await tv.focused()).toBe('Grupo 2');
-  await tv.press('Back');
-  expect(await tv.focused()).toBe('TV');
+  await focusedName(tv).toBe('TV');
   await tv.press('Back');
   expect((await tv.calls()).at(-1)).toBe('exit');
   expect(tv.errors).toEqual([]);
 });
 
-test('a film can be paused and moved through, and a failure never shows its address', async ({
+test('live channels show their controls, change without leaving and have a list', async ({
   page,
 }) => {
   const tv = await open(page, account);
-  await tv.press('ArrowDown', 'Enter');
-  await expect(items(page)).toHaveText(['Cine']);
-  await tv.press('Enter');
-  await expect(items(page)).toHaveText(['Una película']);
-  await tv.press('Enter');
+  await openFirstFolder(page, tv);
+  await tv.press('ArrowRight', 'Enter');
   await expect(page.locator('body')).toHaveClass('playing');
-  await tv.press('ArrowRight', 'ArrowLeft', 'Enter', 'Enter', 'Back');
+  await expect(osd(page)).toBeVisible();
+  await expect(page.locator('#player h2')).toHaveText('Canal 2');
+  await expect(page.locator('#player .osd-top p')).toContainText('2 de 23');
+  await expect(page.locator('#player .timeline')).toBeHidden();
+  await expect(page.locator('#player .control')).toHaveText([
+    'Canal anterior',
+    'Pausa',
+    'Canal siguiente',
+    'Lista de canales',
+    'Salir',
+  ]);
+  await fits(page, 'artifacts/tizen/directo.png');
+  const registered = await page.evaluate(() => (window as any).player.registered as string[]);
+  expect(registered).toEqual(expect.arrayContaining(['MediaPlayPause', 'MediaStop', 'ChannelUp']));
+  // The controls hide on their own.
+  await page.clock.fastForward(6000);
+  await expect(osd(page)).toBeHidden();
+  await tv.forgetCalls();
+  await tv.press('ArrowUp');
+  await expect(page.locator('#player h2')).toHaveText('Canal 3');
+  await expect(page.locator('body')).toHaveClass('playing');
   expect(await tv.calls()).toEqual([
-    `open ${provider}/movie/Ana1/S3creta!/55.mkv`,
-    'play',
-    'jumpForward 30000',
-    'jumpBackward 30000',
-    'pause',
-    'play',
     'stop',
     'close',
+    `open ${provider}/live/Ana1/S3creta!/702.ts`,
+    'play',
   ]);
-  await page.evaluate(() => ((window as any).player.fail = 'PLAYER_ERROR_CONNECTION_FAILED'));
+  await tv.press(KEY.channelDown, KEY.channelDown, KEY.channelDown);
+  await expect(page.locator('#player h2')).toHaveText('Canal 23');
+  await expect(page.locator('body')).toHaveClass('playing');
+  // Pause with the on-screen button, which stays visible while paused.
+  await expect(control(page, 'toggle')).toBeFocused();
   await tv.press('Enter');
-  await expect(page.locator('#catalog .note')).toContainText('PLAYER_ERROR_CONNECTION_FAILED');
-  await expect(page.locator('#catalog .note')).toContainText('detén la emisión del PC');
-  await expect(page.locator('body')).not.toContainText(account.password);
+  await expect(control(page, 'toggle')).toHaveText('Reanudar');
+  await page.clock.fastForward(20000);
+  await expect(osd(page)).toBeVisible();
+  await tv.press(KEY.playPause);
+  await expect(control(page, 'toggle')).toHaveText('Pausa');
+  await tv.press('ArrowRight', 'ArrowRight', 'Enter');
+  await expect(page.locator('#player .panel h3')).toContainText('Noticias');
+  await expect(page.locator('#player .channel')).toHaveCount(9);
+  await focusedName(tv).toBe('23. Canal 23');
+  await fits(page, 'artifacts/tizen/lista-canales.png');
+  await tv.press('ArrowDown', 'ArrowDown', 'Enter');
+  await expect(page.locator('#player h2')).toHaveText('Canal 2');
+  await expect(page.locator('body')).toHaveClass('playing');
+  await expect(page.locator('#player .panel')).toBeHidden();
+  // Back first hides the controls and then leaves, on the channel being watched.
+  await tv.press('Back');
+  await expect(osd(page)).toBeHidden();
+  await tv.press('Back');
+  await expect(page.locator('body')).not.toHaveClass('playing');
+  await expect(page.locator('#player')).toBeHidden();
+  await focusedName(tv).toContain('Canal 2');
+  await expect(page.locator('#catalog .subtitle')).toHaveText('23 canales · 2 de 23');
+  expect(await progress(page)).toEqual({});
   expect(tv.errors).toEqual([]);
 });
 
-test('a refused catalogue shows the status, and leaving cancels what was loading', async ({
+test('a film shows its time, and the chosen minute is jumped to when the keys stop', async ({
   page,
 }) => {
   const tv = await open(page, account);
+  await openFirstFolder(page, tv, true);
+  await expect(cards(page)).toHaveCount(10);
+  await expect(cards(page).first()).toContainText('★ 7.1');
+  await expect(cards(page).first().locator('.badge')).toHaveText('PELÍCULA');
+  await expect(cards(page).nth(2).locator('.placeholder')).toHaveText('P3');
+  await fits(page, 'artifacts/tizen/peliculas.png');
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  await expect(time(page)).toHaveText('00:00 / 1:30:00');
+  await expect(page.locator('#player .timeline')).toBeFocused();
+  await expect(page.locator('#player .control')).toHaveText([
+    'Retroceder 30 s',
+    'Pausa',
+    'Adelantar 30 s',
+    'Desde el principio',
+    'Salir',
+  ]);
+  await tv.forgetCalls();
+  await tv.press('ArrowRight');
+  await expect(time(page)).toHaveText('Ir a 00:10 / 1:30:00');
+  expect(await tv.calls()).toEqual([]);
+  await page.clock.fastForward(1000);
+  await expect(time(page)).toHaveText('00:10 / 1:30:00');
+  expect(await tv.calls()).toEqual(['seekTo 10000']);
+  // Repeated presses make longer steps: four of 10 s and then two of 30 s.
+  await page.clock.fastForward(1000);
+  await tv.forgetCalls();
+  for (let i = 0; i < 6; i++) await tv.press(KEY.forward);
+  await expect(time(page)).toHaveText('Ir a 01:50 / 1:30:00');
+  await fits(page, 'artifacts/tizen/reproductor.png');
+  await tv.press('Enter');
+  expect(await tv.calls()).toEqual(['seekTo 110000']);
+  // Back forgets a minute that has not been jumped to yet.
+  await tv.press('ArrowLeft', 'Back');
+  await page.clock.fastForward(2000);
+  expect(await tv.calls()).toEqual(['seekTo 110000']);
+  await tv.forgetCalls();
+  await tv.press('Enter');
+  await expect(control(page, 'toggle')).toHaveText('Reanudar');
+  await tv.press(KEY.play, KEY.pause, KEY.playPause);
+  expect(await tv.calls()).toEqual(['pause', 'play', 'pause', 'play']);
+  await tv.forgetCalls();
+  await tv.press('ArrowDown', 'ArrowRight', 'Enter');
+  await page.clock.fastForward(1000);
+  expect(await tv.calls()).toEqual(['seekTo 140000']);
+  await tv.press('ArrowRight', 'Enter');
+  await page.clock.fastForward(1000);
+  expect(await tv.calls()).toEqual(['seekTo 140000', 'seekTo 0']);
+  // With the controls hidden the arrows still move through the film.
+  await page.clock.fastForward(8000);
+  await expect(osd(page)).toBeHidden();
+  await tv.set({ seekFails: true });
+  await tv.press('ArrowRight');
+  await expect(osd(page)).toBeVisible();
+  await page.clock.fastForward(1000);
+  await expect(page.locator('#player .notice')).toHaveText('Este vídeo no permite saltar.');
+  await tv.press(KEY.stop);
+  await expect(page.locator('#player')).toBeHidden();
+  await expect(cards(page).first()).toBeFocused();
+  expect(tv.errors).toEqual([]);
+});
+
+test('a film left half way can be resumed, and finishing it forgets the position', async ({
+  page,
+}) => {
+  const tv = await open(page, account);
+  await openFirstFolder(page, tv, true);
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  await tv.set({ position: 600_000 });
+  await page.clock.fastForward(1000);
+  await expect(time(page)).toHaveText('10:00 / 1:30:00');
+  await tv.press(KEY.stop);
+  const stored = await progress(page);
+  expect(stored['movie:55']).toMatchObject({ p: 600_000, d: 5_400_000 });
+  expect(JSON.stringify(stored)).not.toContain(account.password);
+  expect(JSON.stringify(stored)).not.toContain('proveedor');
+  await expect(cards(page).first()).toContainText('Vas por 10:00');
+  await expect(cards(page).first().locator('.progress .done')).toHaveAttribute('style', /11%/);
+
+  await tv.press('Enter');
+  await expect(page.locator('#catalog .item')).toHaveText([
+    'Continuar desde 10:00',
+    'Desde el principio',
+  ]);
+  await tv.press('Back');
+  await expect(cards(page).first()).toBeFocused();
+  await tv.forgetCalls();
+  await tv.press('Enter', 'Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  await expect(time(page)).toHaveText('10:00 / 1:30:00');
+  expect(await tv.calls()).toEqual([
+    `open ${provider}/movie/Ana1/S3creta!/55.mkv`,
+    'play',
+    'seekTo 600000',
+  ]);
+  // Reaching the end goes back to the grid and forgets the film's position.
+  await tv.set({ position: 5_390_000 });
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => (window as any).player.listener.onstreamcompleted());
+  await expect(page.locator('#player')).toBeHidden();
+  expect(await progress(page)).toEqual({});
+  await expect(cards(page).first()).not.toContainText('Vas por');
+  expect(tv.errors).toEqual([]);
+});
+
+test('a failure offers to try again from the same place and never shows an address', async ({
+  page,
+}) => {
+  const tv = await open(page, account);
+  await openFirstFolder(page, tv, true);
+  await tv.set({ fail: 'PLAYER_ERROR_CONNECTION_FAILED' });
+  await tv.press('Enter');
+  const failure = page.locator('#player .failure');
+  await expect(failure).toContainText('PLAYER_ERROR_CONNECTION_FAILED');
+  await expect(failure).toContainText('detén la emisión del PC');
+  await expect(page.locator('body')).not.toContainText(account.password);
+  await expect(control(page, 'retry')).toBeFocused();
+  await fits(page, 'artifacts/tizen/error.png');
+  await tv.set({ fail: '' });
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  // A film cut short is a failure too, and continues where it was.
+  await tv.set({ position: 900_000 });
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => (window as any).player.listener.onstreamcompleted());
+  await expect(failure).toContainText('se cortó');
+  await tv.forgetCalls();
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  expect((await tv.calls()).at(-1)).toBe('seekTo 900000');
+  await page.evaluate(() =>
+    (window as any).player.listener.onerror(`fallo en ${'https://proveedor.test/x/S3creta!'}`),
+  );
+  await expect(failure).toContainText('[dirección]');
+  await expect(page.locator('body')).not.toContainText(account.password);
+  await tv.press('ArrowRight', 'Enter');
+  await expect(page.locator('#player')).toBeHidden();
+  await expect(cards(page).first()).toBeFocused();
+  expect(tv.errors).toEqual([]);
+});
+
+test('a refused catalogue shows the status and can be asked again', async ({ page }) => {
+  const tv = await open(page, undefined, provider);
+  await tv.type(account.user);
+  await page.click('[data-key="next"]');
+  await tv.type(account.password);
+  await page.click('[data-key="save"]');
+  await expect(folders(page).first()).toBeFocused();
   tv.state.status = 403;
   await tv.press('Enter');
   await expect(page.locator('#catalog .note')).toContainText('403');
   await expect(page.locator('body')).not.toContainText(account.password);
-  await tv.press('Back');
-  await expect(items(page).first()).toHaveText('TV');
+  await expect(folders(page).first()).toBeFocused();
+  tv.state.status = 200;
+  await tv.press('Enter');
+  await expect(cards(page).first()).toBeFocused();
+  // The section list itself can fail as well.
+  tv.state.status = 500;
+  await tv.press('ArrowUp', 'ArrowRight', 'Enter');
+  await expect(page.locator('#catalog .note')).toContainText('500');
+  await focusedName(tv).toBe('Películas');
+  tv.state.status = 200;
+  await tv.press('Enter');
+  await expect(folders(page)).toHaveText(['Cine']);
+  expect(tv.errors).toEqual([]);
 });
 
-test('Mi PC keeps the previous behaviour and Back returns to the menu', async ({ page }) => {
+test('changing section while something loads leaves nothing stuck', async ({ page }) => {
   const tv = await open(page, account);
+  await expect(folders(page).first()).toBeFocused();
+  tv.state.delay = 400;
+  await tv.press('Enter');
+  await expect(page.locator('#catalog .note')).toHaveText('Cargando…');
+  await tv.press('Back', 'ArrowRight', 'Enter');
+  await expect(folders(page)).toHaveText(['Cine']);
+  tv.state.delay = 0;
+  await tv.press('Back', 'ArrowLeft', 'Enter');
+  await expect(title(page)).toHaveText('TV');
+  await expect(page.locator('#catalog .note')).not.toContainText('Cargando');
+  await tv.press('Enter');
+  await expect(cards(page).first()).toBeFocused();
+  expect(tv.errors).toEqual([]);
+});
+
+test('Mi PC keeps the previous behaviour and Back returns to the catalogue', async ({ page }) => {
+  const tv = await open(page, account);
+  await expect(folders(page).first()).toBeFocused();
   await expect(page.locator('#setup')).toBeHidden();
-  await tv.press('ArrowDown', 'ArrowDown', 'Enter');
+  await tv.press('Back', 'ArrowRight', 'ArrowRight', 'Enter');
   await expect(page.locator('#setup')).toBeVisible();
   await expect(page.locator('#catalog')).toBeHidden();
   await tv.press('Enter');
   await expect(page.locator('#address')).toHaveValue('1');
   await tv.press('Back');
   await expect(page.locator('#setup')).toBeHidden();
-  expect(await tv.focused()).toBe('Mi PC');
+  await focusedName(tv).toBe('Mi PC');
   expect(await tv.calls()).toEqual([]);
-  expect(tv.requests).toEqual([]);
+  expect(tv.requests).toHaveLength(1);
   expect(tv.errors).toEqual([]);
 });
 
-test('signing out asks first, forgets the account and returns to the sign-in screen', async ({
-  page,
-}) => {
+test('signing out asks first, forgets the account and what was watched', async ({ page }) => {
   const tv = await open(page, account);
-  await tv.press('ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
-  await expect(items(page)).toHaveText(['No, volver', 'Sí, cerrar sesión']);
+  await expect(folders(page).first()).toBeFocused();
+  await page.evaluate(() =>
+    localStorage.setItem('localcast.progress', '{"movie:55":{"p":70000,"d":90000,"t":1}}'),
+  );
+  await tv.press('Back', 'ArrowLeft', 'Enter');
+  await expect(page.locator('#catalog .item')).toHaveText(['No, volver', 'Sí, cerrar sesión']);
   await tv.press('Enter');
-  expect(await tv.focused()).toBe('Cerrar sesión');
+  await focusedName(tv).toBe('Cerrar sesión');
   expect(await page.evaluate(() => localStorage.getItem('localcast.provider'))).not.toBeNull();
   await tv.press('Enter', 'ArrowDown', 'Enter');
   await expect(title(page)).toHaveText('Iniciar sesión');
   await expect(page.locator('#catalog')).not.toContainText(account.user);
   expect(await page.evaluate(() => localStorage.getItem('localcast.provider'))).toBeNull();
+  expect(await progress(page)).toEqual({});
   await tv.press('Back');
   expect((await tv.calls()).at(-1)).toBe('exit');
 });

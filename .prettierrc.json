@@ -4,7 +4,13 @@
   "trailingComma": "all",
   "overrides": [
     {
-      "files": ["apps/web/public/viewer/viewer.js", "tv/tizen/app.js", "tv/tizen/catalog.js"],
+      "files": [
+        "apps/web/public/viewer/viewer.js",
+        "tv/tizen/app.js",
+        "tv/tizen/catalog.js",
+        "tv/tizen/browse.js",
+        "tv/tizen/player.js"
+      ],
       "options": { "trailingComma": "es5" }
     }
   ]
