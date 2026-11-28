@@ -26,13 +26,14 @@ test('the broadcast pane finds a Chromecast, sends the emission, shows its state
     const boot = await response.json();
     await route.fulfill({ response, json: { ...boot, status: withCast(boot.status) } });
   });
-  await page.route('**/api/events', async (route) => {
-    const response = await page.request.get('/api/status');
-    await route.fulfill({
+  // Read once: asking again from inside the mock fails when a reload discards the request.
+  const base: AppStatus = await (await page.request.get('/api/status')).json();
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
       contentType: 'text/event-stream',
-      body: `retry: 200\ndata: ${JSON.stringify(withCast(await response.json()))}\n\n`,
-    });
-  });
+      body: `retry: 200\ndata: ${JSON.stringify(withCast(base))}\n\n`,
+    }),
+  );
   await page.route('**/api/cast/discover', (route) =>
     route.fulfill({
       json: { devices: [{ name: 'Salón', address: '192.0.2.10', model: 'Chromecast' }] },
