@@ -42,7 +42,7 @@
       if (request !== current) return;
       retry(
         server,
-        'No responde ' + server.saved + '. Inicia una emisión en el ordenador. Reintentando…',
+        'No responde ' + server.saved + '. Inicia una emisión en el ordenador. Reintentando…'
       );
     }
     current.onerror = unreachable;

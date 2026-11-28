@@ -247,6 +247,14 @@ test('the package declares what the television needs and ships ES5 only', () => 
       (ts.isVariableDeclarationList(node) && node.flags & ts.NodeFlags.BlockScoped)
     )
       modern.push(node.getText(source));
+    // A comma after the last argument or parameter is ES2017. The 2015 engine rejects the
+    // whole file, which leaves the page visible but deaf to the remote.
+    const lists = [
+      ...(ts.isCallExpression(node) || ts.isNewExpression(node) ? [node.arguments] : []),
+      ...(ts.isFunctionLike(node) ? [node.parameters] : []),
+    ];
+    if (lists.some((list) => list?.hasTrailingComma))
+      modern.push(`coma final: ${node.getText(source).slice(0, 60)}`);
     ts.forEachChild(node, visit);
   };
   visit(source);
