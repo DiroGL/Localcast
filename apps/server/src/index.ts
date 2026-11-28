@@ -53,6 +53,11 @@ import { PanelLifecycle } from './panel-lifecycle.js';
 import { PlaylistStore, MAX_PLAYLIST_BYTES } from './playlist-store.js';
 import { CatchupService } from './catchup.js';
 import { AssistantService } from './assistant/service.js';
+import { CastService, castBaseUrl } from './cast/service.js';
+import { CastClient } from './cast/client.js';
+import { castAccess } from './cast/http.js';
+import { castMasterPlaylist } from './cast/playlist.js';
+import { discoverCasts } from './cast/discovery.js';
 
 const session = process.env.LOCALCAST_SESSION_ID || randomUUID();
 const catalog = new Catalog(DB);
@@ -115,6 +120,7 @@ function status(): AppStatus {
     viewers: viewerEvents.size,
     viewerUrl,
     viewerUrls,
+    cast: cast.state,
     importing: importing || uploading,
     importError,
     testMode: TEST_MODE,
@@ -184,7 +190,9 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
       res.end();
       return;
     }
-    if (req.method !== 'GET') {
+    const access = castAccess((peer) => cast.allows(peer), req, res, url.pathname);
+    if (access === 'handled') return;
+    if (req.method !== 'GET' && access !== 'cast') {
       json(res, { error: 'Método no permitido.' }, 405);
       return;
     }
@@ -237,7 +245,7 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
     } else if (url.pathname === '/view-api/status') json(res, publicStatus());
     else if (url.pathname === '/view-api/events') sse(req, res, viewerEvents, publicStatus());
     else if (
-      /^\/live\/[0-9a-f-]{36}\/(master\.m3u8|(?:\d+p|audio\d+|sub\d+)\/[a-zA-Z0-9_-]+\.(?:m3u8|ts|vtt))$/.test(
+      /^\/live\/[0-9a-f-]{36}\/(master\.m3u8|cast\.m3u8|(?:\d+p|audio\d+|sub\d+)\/[a-zA-Z0-9_-]+\.(?:m3u8|ts|vtt))$/.test(
         url.pathname,
       )
     ) {
@@ -246,8 +254,19 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
         json(res, { error: 'La emisión ha cambiado.' }, 410);
         return;
       }
+      const name = url.pathname.split('/').slice(3).join('/');
+      if (name === 'cast.m3u8' && access !== 'cast') {
+        json(res, { error: 'Recurso no encontrado.' }, 404);
+        return;
+      }
       if (url.pathname.endsWith('.m3u8')) {
-        const text = await engine.playlist(url.pathname.split('/').slice(3).join('/'));
+        const text =
+          name === 'cast.m3u8'
+            ? castMasterPlaylist(await engine.playlist('master.m3u8'), {
+                maxHeight: cast.maxHeight,
+                audio: engine.state.playback?.audio ?? null,
+              })
+            : await engine.playlist(name);
         res.writeHead(200, {
           'Content-Type': 'application/vnd.apple.mpegurl',
           'Cache-Control': 'no-store',
@@ -378,7 +397,29 @@ const coordinator = new Coordinator(
   closeViewers,
   TEST_MODE,
 );
-coordinator.on('state', broadcast);
+const cast = new CastService(
+  () => ({
+    active: coordinator.active,
+    phase: engine.state.phase,
+    generation: engine.state.generation,
+    audio: engine.state.playback?.audio ?? null,
+    title: engine.state.channel?.name ?? 'Localcast',
+    baseUrl: (address) =>
+      castBaseUrl(
+        address,
+        (TEST_MODE ? loopbackNetworks(process.env.LOCALCAST_TEST_INTERFACES) : networks()).filter(
+          (network) => viewerServers.has(network.address),
+        ),
+        VIEWER_PORT,
+      ),
+  }),
+  (address) => CastClient.connect(address),
+);
+cast.on('state', broadcast);
+coordinator.on('state', () => {
+  cast.sync();
+  broadcast();
+});
 const localCoordinator = new Coordinator(
   localEngine,
   firewall,
@@ -833,6 +874,22 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         input.paused as boolean,
       );
       json(res, { ok: true });
+    } else if (path === '/api/cast/discover') {
+      // Test mode never sends traffic outside loopback.
+      const interfaces = TEST_MODE ? [] : networks().filter(managementNetwork);
+      json(res, { devices: await discoverCasts(interfaces.map((network) => network.address)) });
+    } else if (path === '/api/cast/start') {
+      cast.start(
+        {
+          address: String(input.address ?? '').trim(),
+          name: String(input.name || 'Chromecast').slice(0, 80),
+        },
+        input.quality === undefined ? undefined : Number(input.quality),
+      );
+      json(res, { ok: true }, 202);
+    } else if (path === '/api/cast/stop') {
+      await cast.stop();
+      json(res, status());
     } else if (path === '/api/stop') {
       await coordinator.stop();
       json(res, status());
@@ -913,6 +970,7 @@ async function shutdown() {
   await assistant.close();
   await initialization;
   if (worker) await worker.terminate();
+  await cast.close();
   await coordinator.stop();
   await legacyHls.close();
   await localCoordinator.stop();

@@ -36,6 +36,10 @@ Si rechazas UAC, el catálogo y **Ver yo** siguen funcionando; **Emitir** permit
 
 El auxiliar retira su regla al detener, terminar el contenido, salir o detectar que el servidor murió. También limpia el antiguo bloqueo de perfiles públicos si existe de una versión anterior. Si desaparece el auxiliar, el servidor cierra el acceso y detiene la señal. Un cierre forzado del auxiliar o un apagón puede dejar reglas pendientes: el siguiente arranque autorizado las comprueba y retira.
 
+## Chromecast
+
+En **Tu emisión → Chromecast**, pulsa **Buscar** o escribe la IP del aparato y pulsa **Enviar al televisor** mientras emites. El envío sigue los cambios de contenido y de audio, y termina al detener la emisión. No necesita reglas de firewall adicionales. Consulta [uso, seguridad y límites](docs/CHROMECAST.md).
+
 ## Hamachi
 
 Conecta el servidor y los espectadores a la misma red de Hamachi y comprueba que estén en línea. Con **Todas mis redes** la misma emisión se ofrece a la vez por la LAN y por la interfaz de Hamachi. El panel muestra ambos enlaces y un botón para copiar cada uno. No necesitas redirigir puertos del router para acceder por el túnel de Hamachi.

@@ -2,24 +2,28 @@
 
 Los avisos usan E y tres cifras, con una explicación breve y genérica. No atribuyen un fallo desconocido al wifi ni muestran información de FFmpeg, enlaces o credenciales. Tabla común: `packages/shared/src/errors.ts`. La traducción de códigos LC antiguos solo mantiene compatibilidad.
 
-| Código | Significado interno |
-| --- | --- |
-| E001 | Fallo sin clasificación específica. |
-| E101 | Falta de avance durante 25 s, sin margen utilizable. No demuestra un fallo de red. |
-| E102 | FFmpeg no se pudo iniciar o faltan herramientas. |
-| E103 | Proceso multimedia interrumpido o finalizado antes de iniciar. |
-| E104 | Formato, decodificador o contenido no compatible. |
-| E106 | Recuperación automática agotada; permite reintento manual. |
-| E201 | Acceso rechazado por el servicio (401/403). |
-| E202 | Límite del servicio o cuota (incluido 429). |
-| E203 | Tiempo de espera agotado. |
-| E204 | Error HTTP 5xx de la fuente. |
-| E301 / E302 / E303 | Permiso de firewall perdido / red sin elegir / fallo explícito de conexión. |
-| E304 | Descarga de vídeo fallida en el navegador. |
-| E401 / E402 / E403 / E404 | Límite interno de temporales / disco lleno / permisos / limpieza. |
-| E501 / E502 / E503 / E504 | Sin selección / control no admitido / pista no disponible / preparación. |
-| E505 | Recuperación solicitada para una generación antigua. |
-| E601 / E701 | Autorización del panel / solicitud inválida. |
+| Código                    | Significado interno                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| E001                      | Fallo sin clasificación específica.                                                |
+| E101                      | Falta de avance durante 25 s, sin margen utilizable. No demuestra un fallo de red. |
+| E102                      | FFmpeg no se pudo iniciar o faltan herramientas.                                   |
+| E103                      | Proceso multimedia interrumpido o finalizado antes de iniciar.                     |
+| E104                      | Formato, decodificador o contenido no compatible.                                  |
+| E106                      | Recuperación automática agotada; permite reintento manual.                         |
+| E201                      | Acceso rechazado por el servicio (401/403).                                        |
+| E202                      | Límite del servicio o cuota (incluido 429).                                        |
+| E203                      | Tiempo de espera agotado.                                                          |
+| E204                      | Error HTTP 5xx de la fuente.                                                       |
+| E301 / E302 / E303        | Permiso de firewall perdido / red sin elegir / fallo explícito de conexión.        |
+| E304                      | Descarga de vídeo fallida en el navegador.                                         |
+| E401 / E402 / E403 / E404 | Límite interno de temporales / disco lleno / permisos / limpieza.                  |
+| E501 / E502 / E503 / E504 | Sin selección / control no admitido / pista no disponible / preparación.           |
+| E505                      | Recuperación solicitada para una generación antigua.                               |
+| E601 / E701               | Autorización del panel / solicitud inválida.                                       |
+| E801                      | Chromecast: dirección o calidad no válida, o fuera de las redes de la emisión.     |
+| E802                      | Chromecast: no hay una emisión en directo que enviar.                              |
+| E803                      | Chromecast: no responde o se perdió la conexión.                                   |
+| E804                      | Chromecast: rechazó o no pudo reproducir la emisión.                               |
 
 ## Recuperación
 

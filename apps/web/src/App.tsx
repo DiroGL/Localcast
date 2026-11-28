@@ -57,6 +57,7 @@ import { LibraryBrowser, type LibraryLocation } from './components/LibraryBrowse
 import { CATEGORY_LABELS, type Category } from '../../../packages/shared/src/index.js';
 import { SettingsPage } from './components/SettingsPage.js';
 import { PlaybackControls } from './components/PlaybackControls.js';
+import { CastPanel } from './components/CastPanel.js';
 import { ResumeDialog } from './components/ResumeDialog.js';
 import { AssistantPanel } from './components/AssistantPanel.js';
 import {
@@ -532,6 +533,12 @@ export function App() {
                   </div>
                 )}
               </div>
+              <CastPanel
+                cast={status.cast}
+                live={live}
+                post={post}
+                onError={(message) => announce(message, true)}
+              />
               <div className="broadcast-quick-status">
                 <span>
                   <Users size={14} />

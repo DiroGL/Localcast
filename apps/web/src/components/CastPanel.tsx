@@ -1,0 +1,173 @@
+import { useState } from 'react';
+import { LoaderCircle, Search, Square, TvMinimalPlay } from 'lucide-react';
+import {
+  CAST_QUALITIES,
+  type CastDevice,
+  type CastState,
+} from '../../../../packages/shared/src/index.js';
+
+const STORAGE = 'localcast.chromecast';
+
+function remembered(): { address: string; name: string; quality: number } {
+  try {
+    const value = JSON.parse(localStorage.getItem(STORAGE) ?? '{}');
+    return {
+      address: String(value.address ?? ''),
+      name: String(value.name ?? ''),
+      quality: CAST_QUALITIES.includes(value.quality) ? value.quality : 720,
+    };
+  } catch {
+    return { address: '', name: '', quality: 720 };
+  }
+}
+
+export function CastPanel({
+  cast,
+  live,
+  post,
+  onError,
+}: {
+  cast: CastState;
+  live: boolean;
+  post: <T>(path: string, input?: unknown) => Promise<T>;
+  onError: (message: string) => void;
+}) {
+  const [initial] = useState(remembered);
+  const [address, setAddress] = useState(initial.address);
+  const [name, setName] = useState(initial.name);
+  const [quality, setQuality] = useState(initial.quality);
+  const [devices, setDevices] = useState<CastDevice[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const active = !['idle', 'error'].includes(cast.phase);
+
+  const choose = (device: CastDevice) => {
+    setAddress(device.address);
+    setName(device.name);
+  };
+  const run = async (action: () => Promise<unknown>, pending: (value: boolean) => void) => {
+    pending(true);
+    try {
+      await action();
+    } catch (error) {
+      onError((error as Error).message);
+    } finally {
+      pending(false);
+    }
+  };
+  const search = () =>
+    run(async () => {
+      const result = await post<{ devices: CastDevice[] }>('/api/cast/discover');
+      setDevices(result.devices);
+      if (result.devices.length && !result.devices.some((item) => item.address === address))
+        choose(result.devices[0]);
+    }, setSearching);
+  const send = () =>
+    run(async () => {
+      const device = { address: address.trim(), name: name || 'Chromecast' };
+      await post('/api/cast/start', { ...device, quality });
+      try {
+        localStorage.setItem(STORAGE, JSON.stringify({ ...device, name, quality }));
+      } catch {
+        /* Remembering the receiver is optional. */
+      }
+    }, setBusy);
+
+  return (
+    <div className="cast-box" role="group" aria-label="Chromecast">
+      <div className="cast-title">
+        <TvMinimalPlay size={17} aria-hidden="true" />
+        <strong>Chromecast</strong>
+        {!active && (
+          <button className="text-button" onClick={() => void search()} disabled={searching}>
+            {searching ? <LoaderCircle className="spin" size={13} /> : <Search size={13} />}
+            {searching ? 'Buscando…' : 'Buscar'}
+          </button>
+        )}
+      </div>
+      {active ? (
+        <>
+          <p className="cast-device">{cast.device?.name}</p>
+          <p className="cast-message" aria-live="polite">
+            {cast.message}
+          </p>
+          <button
+            className="secondary"
+            onClick={() => void run(() => post('/api/cast/stop'), setBusy)}
+            disabled={busy}
+          >
+            <Square size={13} />
+            Detener envío
+          </button>
+        </>
+      ) : (
+        <>
+          {devices && devices.length > 0 && (
+            <label>
+              <span>Aparatos encontrados</span>
+              <select
+                value={devices.some((item) => item.address === address) ? address : ''}
+                onChange={(event) => {
+                  const device = devices.find((item) => item.address === event.target.value);
+                  if (device) choose(device);
+                }}
+              >
+                <option value="" disabled>
+                  Elige un aparato
+                </option>
+                {devices.map((device) => (
+                  <option key={device.address} value={device.address}>
+                    {device.name} · {device.address}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {devices?.length === 0 && (
+            <p className="cast-message">No se encontró ningún Chromecast. Escribe su dirección.</p>
+          )}
+          <label>
+            <span>Dirección IP del Chromecast</span>
+            <input
+              value={address}
+              inputMode="decimal"
+              placeholder="La muestra la app Google Home"
+              onChange={(event) => {
+                setAddress(event.target.value);
+                setName('');
+              }}
+            />
+          </label>
+          <label>
+            <span>Calidad en el televisor</span>
+            <select value={quality} onChange={(event) => setQuality(Number(event.target.value))}>
+              {CAST_QUALITIES.map((height) => (
+                <option key={height} value={height}>
+                  {height}p{height === 720 ? ' · recomendada' : ''}
+                  {height === 1080 ? ' · no en Chromecast antiguos' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="secondary"
+            onClick={() => void send()}
+            disabled={!live || !address.trim() || busy}
+          >
+            <TvMinimalPlay size={14} />
+            Enviar al televisor
+          </button>
+          {!live && <p className="cast-message">Inicia una emisión para poder enviarla.</p>}
+          {(cast.phase === 'error' || cast.device) && (
+            <p
+              className={`cast-message ${cast.phase === 'error' ? 'failed' : ''}`}
+              aria-live="polite"
+            >
+              {cast.message}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

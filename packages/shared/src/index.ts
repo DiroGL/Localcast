@@ -168,7 +168,23 @@ export interface ViewerLink {
   address: string;
   url: string;
 }
+export type CastPhase =
+  'idle' | 'connecting' | 'loading' | 'waiting' | 'playing' | 'buffering' | 'paused' | 'error';
+/** Highest video variant to send. 1080p did not play on the old receiver that was tried. */
+export const CAST_QUALITIES = [480, 720, 1080];
+export interface CastDevice {
+  name: string;
+  address: string;
+  model?: string;
+}
+export interface CastState {
+  phase: CastPhase;
+  device: CastDevice | null;
+  quality: number;
+  message: string;
+}
 export interface AppStatus {
+  cast: CastState;
   stream: StreamState;
   local: StreamState;
   firewall: FirewallState;
