@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://github.com/DiroGL/Localcast" version="1.0.0" viewmodes="maximized">
+  <tizen:application id="LclCast001.Localcast" package="LclCast001" required_version="2.3"/>
+  <name>Localcast</name>
+  <description>Visor de la emisión de Localcast en tu red local.</description>
+  <content src="index.html"/>
+  <icon src="icon.png"/>
+  <tizen:profile name="tv-samsung"/>
+  <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <!-- The viewer page is served by the user's own computer, whose address is not fixed. -->
+  <access origin="*" subdomains="true"/>
+  <tizen:allow-navigation>*</tizen:allow-navigation>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

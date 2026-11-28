@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Localcast</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <img src="icon.png" alt="" />
+      <h1>Localcast</h1>
+      <form id="form" novalidate>
+        <label for="address">Dirección IP del ordenador</label>
+        <input id="address" type="text" autocomplete="off" />
+        <button type="submit">Conectar</button>
+      </form>
+      <p id="message" role="status">
+        Es la que aparece en el enlace para espectadores de Localcast.
+      </p>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

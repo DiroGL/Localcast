@@ -40,6 +40,10 @@ El auxiliar retira su regla al detener, terminar el contenido, salir o detectar 
 
 En **Tu emisión → Chromecast**, pulsa **Buscar** o escribe la IP del aparato y pulsa **Enviar al televisor** mientras emites. El envío sigue los cambios de contenido y de audio, y termina al detener la emisión. No necesita reglas de firewall adicionales. Consulta [uso, seguridad y límites](docs/CHROMECAST.md).
 
+## Televisores Samsung
+
+`tv/tizen/` contiene una app para instalar en tu televisor que abre el visor al empezar la emisión. Todavía no se ha probado en un aparato: consulta [instalación y estado](docs/SAMSUNG.md).
+
 ## Hamachi
 
 Conecta el servidor y los espectadores a la misma red de Hamachi y comprueba que estén en línea. Con **Todas mis redes** la misma emisión se ofrece a la vez por la LAN y por la interfaz de Hamachi. El panel muestra ambos enlaces y un botón para copiar cada uno. No necesitas redirigir puertos del router para acceder por el túnel de Hamachi.
