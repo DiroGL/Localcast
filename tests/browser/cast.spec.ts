@@ -62,8 +62,11 @@ test('the broadcast pane finds a Chromecast, sends the emission, shows its state
   await page.goto('/');
   const panel = page.getByRole('group', { name: 'Chromecast' });
   const send = panel.getByRole('button', { name: 'Enviar al televisor' });
+  // Folded while unused, so the broadcast pane stays compact.
   await expect(panel).toBeVisible();
-  await panel.getByRole('button', { name: 'Buscar' }).click();
+  await expect(send).toBeHidden();
+  await panel.getByText('Chromecast', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Buscar aparatos' }).click();
   await expect(panel.getByLabel('Dirección IP del Chromecast')).toHaveValue('192.0.2.10');
   await expect(send).toBeDisabled();
   await expect(panel.getByText('Inicia una emisión para poder enviarla.')).toBeVisible();
@@ -83,6 +86,7 @@ test('the broadcast pane finds a Chromecast, sends the emission, shows its state
 
   // The last receiver is remembered, and an address can be typed when discovery finds nothing.
   await page.reload();
+  await panel.getByText('Chromecast', { exact: true }).click();
   const address = panel.getByLabel('Dirección IP del Chromecast');
   await expect(address).toHaveValue('192.0.2.10');
   await address.fill('192.0.2.44');

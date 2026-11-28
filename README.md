@@ -38,7 +38,7 @@ El auxiliar retira su regla al detener, terminar el contenido, salir o detectar 
 
 ## Chromecast
 
-En **Tu emisión → Chromecast**, pulsa **Buscar** o escribe la IP del aparato y pulsa **Enviar al televisor** mientras emites. El envío sigue los cambios de contenido y de audio, y termina al detener la emisión. No necesita reglas de firewall adicionales. Consulta [uso, seguridad y límites](docs/CHROMECAST.md).
+En **Tu emisión**, despliega **Chromecast**, pulsa **Buscar aparatos** o escribe la IP del aparato y pulsa **Enviar al televisor** mientras emites. El envío sigue los cambios de contenido y de audio, y termina al detener la emisión. No necesita reglas de firewall adicionales. Consulta [uso, seguridad y límites](docs/CHROMECAST.md).
 
 ## Televisores Samsung
 

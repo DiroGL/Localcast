@@ -3,7 +3,7 @@
 ## Uso
 
 1. Inicia una emisión.
-2. En **Tu emisión → Chromecast**, pulsa **Buscar** y elige el aparato. Si no aparece, escribe su dirección IP (la muestra la app Google Home en la información del dispositivo).
+2. En **Tu emisión**, despliega **Chromecast**, pulsa **Buscar aparatos** y elige el aparato. Si no aparece, escribe su dirección IP (la muestra la app Google Home en la información del dispositivo).
 3. Elige la calidad y pulsa **Enviar al televisor**.
 4. **Detener envío** cierra el reproductor del televisor. Detener la emisión o salir de Localcast también lo cierra.
 

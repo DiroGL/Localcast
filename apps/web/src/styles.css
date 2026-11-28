@@ -2665,27 +2665,24 @@ input {
   color: var(--text-muted, #a1a1aa);
   flex-shrink: 0;
 }
-.cast-box {
-  border-top: 1px solid var(--line);
-  margin-top: 16px;
-  padding-top: 18px;
+.cast-box summary {
+  cursor: pointer;
+  padding: 7px 0;
+  font-size: 11px;
+  color: #c2d3c7;
+}
+.cast-box summary > svg {
+  vertical-align: middle;
+  margin: 0 6px 2px 2px;
+}
+.cast-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+  padding: 6px 0 12px;
 }
-.cast-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #9db9a7;
-}
-.cast-title strong {
-  font-size: 13px;
-  font-weight: 500;
-  color: #c2d3c7;
-}
-.cast-title .text-button {
-  margin-left: auto;
+.cast-content > .text-button {
+  justify-self: start;
 }
 .cast-box label {
   display: grid;
