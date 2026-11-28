@@ -6,7 +6,15 @@
 
 ## Reproducción directa sin ordenador (prueba de viabilidad)
 
-El 28 de noviembre de 2026, una app temporal con AVPlay abrió desde el UE50J5500 un canal TS y una película MKV directamente del proveedor del usuario, quien confirmó imagen y sonido en ambos. Con la emisión del ordenador activa los dos fallaban con `PLAYER_ERROR_CONNECTION_FAILED`; al detenerla funcionaron, lo que apunta (sin demostrarlo) a un límite de conexiones de la cuenta. Es una sola muestra de cada tipo: no garantiza otros códecs de vídeo o audio. La app de prueba se desinstaló y **no hay catálogo en el televisor**; la app 1.1.0 sigue necesitando el ordenador.
+El 28 de noviembre de 2026, una app temporal con AVPlay abrió desde el UE50J5500 un canal TS y una película MKV directamente del proveedor del usuario, quien confirmó imagen y sonido en ambos. Con la emisión del ordenador activa los dos fallaban con `PLAYER_ERROR_CONNECTION_FAILED`; al detenerla funcionaron, lo que apunta (sin demostrarlo) a un límite de conexiones de la cuenta. Es una sola muestra de cada tipo: no garantiza otros códecs de vídeo o audio. La app de prueba se desinstaló y la app 1.1.0 de entonces aún necesitaba el ordenador.
+
+## Catálogo en el televisor (1.2.0)
+
+La app abre un menú con **TV**, **Películas**, **Mi PC** y **Cuenta**. **Mi PC** es la función descrita arriba; ya no se conecta sola al abrir la app. TV y Películas usan la API compatible con Xtream del proveedor del usuario: carpetas, y dentro de cada una sus elementos con imágenes, diez por página, reproducidos directamente con AVPlay. Durante el vídeo, OK pausa y reanuda, izquierda y derecha saltan 30 s en películas y Atrás vuelve a la rejilla.
+
+La dirección, el usuario y la contraseña se escriben en **Cuenta** con un teclado en pantalla. Sin esquema se usa HTTPS. Se guardan en el almacenamiento de la app en el televisor, sin cifrado propio; **Quitar cuenta** los borra. No van en el código ni en el paquete. La API y los vídeos reciben las credenciales en la dirección; con HTTP viajan sin cifrar. La app no muestra direcciones, y la contraseña aparece oculta.
+
+Sin incluir: series, búsqueda, favoritos, guía, subtítulos, elección de audio ni filtro de contenido para adultos (la opción del ordenador no se aplica). **Pendiente de comprobar en el televisor:** que el proveedor acepte las consultas de la app, el catálogo real, las imágenes y los saltos. Las pruebas (`tests/browser/tizen-catalog.spec.ts`) usan un proveedor y un reproductor simulados. Desde el ordenador, una consulta directa de prueba recibió 403, mientras la función Catch up de Localcast sí obtuvo canales.
 
 ## Instalación
 

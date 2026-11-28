@@ -42,7 +42,7 @@ En **Tu emisión**, despliega **Chromecast**, pulsa **Buscar aparatos** o escrib
 
 ## Televisores Samsung
 
-`tv/tizen/` contiene una app para instalar en tu televisor que abre el visor al empezar la emisión. En un modelo de 2015 se ha confirmado que el vídeo se ve; el resto está por comprobar: consulta [instalación y estado](docs/SAMSUNG.md).
+`tv/tizen/` contiene una app para instalar en tu televisor que abre el visor al empezar la emisión. Incluye un catálogo de TV y películas del proveedor, aún sin probar en un aparato; en un modelo de 2015 se ha confirmado que el vídeo se ve: consulta [instalación y estado](docs/SAMSUNG.md).
 
 ## Hamachi
 

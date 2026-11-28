@@ -390,10 +390,11 @@ test('the package declares what the television needs and ships ES5 only', () => 
     assert.ok(page.includes(`id="${id}"`), id);
   for (const digit of '0123456789') assert.ok(page.includes(`id="key-${digit}"`), digit);
   assert.ok(readFileSync(new URL('icon.png', folder)).length > 1000);
-  for (const file of ['app.js', 'index.html', 'style.css', 'config.xml'])
+  assert.ok(page.indexOf('src="catalog.js"') < page.indexOf('src="app.js"'));
+  for (const file of ['app.js', 'catalog.js', 'index.html', 'style.css', 'config.xml'])
     assert.doesNotMatch(read(file), /192\.168\./, `${file} must not hardcode an address`);
-  const source = ts.createSourceFile('app.js', read('app.js'), ts.ScriptTarget.Latest, true);
   const modern: string[] = [];
+  let source: ts.SourceFile;
   const visit = (node: ts.Node) => {
     if (
       ts.isArrowFunction(node) ||
@@ -412,6 +413,9 @@ test('the package declares what the television needs and ships ES5 only', () => 
       modern.push(`coma final: ${node.getText(source).slice(0, 60)}`);
     ts.forEachChild(node, visit);
   };
-  visit(source);
+  for (const file of ['app.js', 'catalog.js']) {
+    source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+    visit(source);
+  }
   assert.deepEqual(modern, []);
 });

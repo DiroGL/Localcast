@@ -1,0 +1,242 @@
+// The Samsung catalogue, driven in a real page with the keys of a television remote.
+// The provider and Samsung's player are simulated; no real account or media is contacted.
+import { test, expect, type Page } from '@playwright/test';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+
+const app = pathToFileURL(resolve('tv/tizen/index.html')).href;
+const provider = 'https://proveedor.test';
+const account = { server: provider, user: 'Ana1', password: 'S3creta!' };
+
+const data: Record<string, unknown> = {
+  get_live_categories: Array.from({ length: 12 }, (_, i) => ({
+    category_id: String(i + 1),
+    category_name: i === 0 ? '<img src=x onerror="window.injected=1">Noticias' : `Grupo ${i + 1}`,
+  })),
+  get_live_streams: Array.from({ length: 13 }, (_, i) => ({
+    stream_id: 700 + i,
+    name: `Canal ${i + 1}`,
+    stream_icon: `${provider}/logo/${i}.png`,
+  })),
+  get_vod_categories: [{ category_id: '9', category_name: 'Cine' }],
+  get_vod_streams: [
+    { stream_id: 55, name: 'Una película', stream_icon: '', container_extension: 'mkv' },
+  ],
+};
+
+async function open(page: Page, saved?: typeof account) {
+  const requests: URL[] = [];
+  const errors: string[] = [];
+  const state = { status: 200, auth: 1 };
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript((stored) => {
+    const calls: string[] = [];
+    const player: any = { calls, fail: '', listener: null };
+    const note = (name: string) => (value?: unknown) =>
+      void calls.push(value === undefined ? name : `${name} ${value}`);
+    Object.assign(window, {
+      player,
+      tizen: {
+        application: { getCurrentApplication: () => ({ exit: () => calls.push('exit') }) },
+      },
+      webapis: {
+        avplay: {
+          open: note('open'),
+          setDisplayRect: () => {},
+          setListener: (listener: unknown) => (player.listener = listener),
+          prepareAsync: (ok: () => void, fail: (error: unknown) => void) =>
+            setTimeout(() => (player.fail ? fail({ name: player.fail }) : ok()), 20),
+          play: note('play'),
+          pause: note('pause'),
+          stop: note('stop'),
+          close: note('close'),
+          jumpForward: note('jumpForward'),
+          jumpBackward: note('jumpBackward'),
+        },
+      },
+    });
+    if (stored && !sessionStorage.getItem('seeded')) {
+      localStorage.setItem('localcast.provider', JSON.stringify(stored));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, saved ?? null);
+  await page.route('**/webapis.js', (route) => route.fulfill({ body: '' }));
+  await page.route(`${provider}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.endsWith('/player_api.php')) return route.fulfill({ status: 404 });
+    requests.push(url);
+    const action = url.searchParams.get('action');
+    await route.fulfill({
+      status: state.status,
+      headers: { 'access-control-allow-origin': '*' },
+      json: action
+        ? data[action]
+        : { user_info: { auth: state.auth, status: 'Active' }, server_info: {} },
+    });
+  });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto(app);
+  const press = async (...keys: string[]) => {
+    for (const key of keys)
+      if (key === 'Back')
+        await page.evaluate(() =>
+          document.dispatchEvent(new KeyboardEvent('keydown', { keyCode: 10009 })),
+        );
+      else await page.keyboard.press(key);
+  };
+  const focused = () => page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+  const calls = () => page.evaluate(() => (window as any).player.calls as string[]);
+  const type = async (text: string) => {
+    for (const character of text) {
+      const upper = character !== character.toLowerCase();
+      if (upper) await page.click('[data-key="shift"]');
+      await page.click(`[data-key="${character.toLowerCase()}"]`);
+      if (upper) await page.click('[data-key="shift"]');
+    }
+  };
+  return { requests, errors, state, press, focused, calls, type };
+}
+/** Nothing may fall outside a 1080p television screen. */
+async function fits(page: Page, screenshot: string) {
+  expect(
+    await page.evaluate(() => [
+      document.documentElement.scrollWidth,
+      Math.ceil(document.getElementById('catalog')!.getBoundingClientRect().bottom) <= 1080,
+    ]),
+  ).toEqual([1920, true]);
+  await page.screenshot({ path: screenshot });
+}
+const title = (page: Page) => page.locator('#catalog h2');
+const items = (page: Page) => page.locator('#catalog .item');
+
+test('the account is typed on the television, checked and kept only on it', async ({ page }) => {
+  const tv = await open(page);
+  await expect(items(page)).toHaveText(['TV', 'Películas', 'Mi PC', 'Cuenta']);
+  await tv.press('Enter');
+  await expect(title(page)).toHaveText('Cuenta del proveedor');
+  await tv.type('proveedor.test');
+  await page.click('[data-field="user"]');
+  await tv.type(account.user);
+  await page.click('[data-field="password"]');
+  await tv.type(account.password);
+  await expect(page.locator('#catalog')).not.toContainText(account.password);
+
+  await fits(page, 'artifacts/tizen/cuenta.png');
+  tv.state.auth = 0;
+  await page.click('[data-key="save"]');
+  await expect(page.locator('#catalog .note')).toContainText('rechazó');
+  expect(await page.evaluate(() => localStorage.getItem('localcast.provider'))).toBeNull();
+
+  tv.state.auth = 1;
+  await page.click('[data-key="save"]');
+  await expect(items(page).first()).toHaveText('TV');
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('localcast.provider')!)),
+  ).toEqual(account);
+  expect(tv.requests.at(-1)!.searchParams.get('username')).toBe(account.user);
+  expect(tv.requests.at(-1)!.searchParams.get('password')).toBe(account.password);
+  expect(tv.errors).toEqual([]);
+});
+
+test('channels are browsed by folder and page with the remote and played directly', async ({
+  page,
+}) => {
+  const tv = await open(page, account);
+  await tv.press('Enter');
+  await expect(title(page)).toHaveText('TV · carpetas (1/2)');
+  await expect(items(page)).toHaveCount(10);
+  // Provider text is shown as text, never as markup.
+  await expect(items(page).first()).toContainText('<img src=x');
+  expect(await page.evaluate(() => (window as any).injected)).toBeUndefined();
+  await tv.press('ArrowRight');
+  await expect(title(page)).toHaveText('TV · carpetas (2/2)');
+  await expect(items(page)).toHaveText(['Grupo 11', 'Grupo 12']);
+  await tv.press('ArrowLeft', 'ArrowDown', 'Enter');
+  await expect(title(page)).toHaveText('Grupo 2 (1/2)');
+  await expect(items(page)).toHaveCount(10);
+  await expect(page.locator('#catalog .item img')).toHaveCount(10);
+  expect(tv.requests.at(-1)!.searchParams.get('category_id')).toBe('2');
+  await fits(page, 'artifacts/tizen/rejilla.png');
+  await tv.press('ArrowRight', 'ArrowDown');
+  expect(await tv.focused()).toBe('Canal 7');
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  expect(await tv.calls()).toEqual([`open ${provider}/live/Ana1/S3creta!/706.ts`, 'play']);
+  await tv.press('Back');
+  await expect(page.locator('body')).not.toHaveClass('playing');
+  expect(await tv.focused()).toBe('Canal 7');
+  await tv.press('Back');
+  expect(await tv.focused()).toBe('Grupo 2');
+  await tv.press('Back');
+  expect(await tv.focused()).toBe('TV');
+  await tv.press('Back');
+  expect((await tv.calls()).at(-1)).toBe('exit');
+  expect(tv.errors).toEqual([]);
+});
+
+test('a film can be paused and moved through, and a failure never shows its address', async ({
+  page,
+}) => {
+  const tv = await open(page, account);
+  await tv.press('ArrowDown', 'Enter');
+  await expect(items(page)).toHaveText(['Cine']);
+  await tv.press('Enter');
+  await expect(items(page)).toHaveText(['Una película']);
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  await tv.press('ArrowRight', 'ArrowLeft', 'Enter', 'Enter', 'Back');
+  expect(await tv.calls()).toEqual([
+    `open ${provider}/movie/Ana1/S3creta!/55.mkv`,
+    'play',
+    'jumpForward 30000',
+    'jumpBackward 30000',
+    'pause',
+    'play',
+    'stop',
+    'close',
+  ]);
+  await page.evaluate(() => ((window as any).player.fail = 'PLAYER_ERROR_CONNECTION_FAILED'));
+  await tv.press('Enter');
+  await expect(page.locator('#catalog .note')).toContainText('PLAYER_ERROR_CONNECTION_FAILED');
+  await expect(page.locator('#catalog .note')).toContainText('detén la emisión del PC');
+  await expect(page.locator('body')).not.toContainText(account.password);
+  expect(tv.errors).toEqual([]);
+});
+
+test('a refused catalogue shows the status, and leaving cancels what was loading', async ({
+  page,
+}) => {
+  const tv = await open(page, account);
+  tv.state.status = 403;
+  await tv.press('Enter');
+  await expect(page.locator('#catalog .note')).toContainText('403');
+  await expect(page.locator('body')).not.toContainText(account.password);
+  await tv.press('Back');
+  await expect(items(page).first()).toHaveText('TV');
+});
+
+test('Mi PC keeps the previous behaviour and Back returns to the menu', async ({ page }) => {
+  const tv = await open(page, account);
+  await expect(page.locator('#setup')).toBeHidden();
+  await tv.press('ArrowDown', 'ArrowDown', 'Enter');
+  await expect(page.locator('#setup')).toBeVisible();
+  await expect(page.locator('#catalog')).toBeHidden();
+  await tv.press('Enter');
+  await expect(page.locator('#address')).toHaveValue('1');
+  await tv.press('Back');
+  await expect(page.locator('#setup')).toBeHidden();
+  expect(await tv.focused()).toBe('Mi PC');
+  expect(await tv.calls()).toEqual([]);
+  expect(tv.requests).toEqual([]);
+  expect(tv.errors).toEqual([]);
+});
+
+test('the saved account can be changed and removed from the television', async ({ page }) => {
+  const tv = await open(page, account);
+  await tv.press('ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
+  await expect(page.locator('[data-field="server"]')).toContainText(provider);
+  await expect(page.locator('#catalog')).not.toContainText(account.password);
+  await page.click('[data-key="forget"]');
+  await expect(items(page).first()).toHaveText('TV');
+  expect(await page.evaluate(() => localStorage.getItem('localcast.provider'))).toBeNull();
+});

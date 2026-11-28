@@ -13,6 +13,8 @@
   var video = null;
   var misses = 0;
   var lastProblem = '';
+  // With catalog.js loaded this screen is "Mi PC", opened from its menu.
+  var shell = typeof LocalcastShell === 'undefined' ? null : LocalcastShell;
 
   function parse(value) {
     var text = String(value)
@@ -258,7 +260,8 @@
     cancel();
     stopVideo();
     if (!watching) {
-      tizen.application.getCurrentApplication().exit();
+      if (shell) shell.leavePC();
+      else tizen.application.getCurrentApplication().exit();
       return;
     }
     message.textContent = 'Pulsa Conectar para volver a la emisión.';
@@ -268,6 +271,7 @@
   }
 
   document.addEventListener('keydown', function (event) {
+    if (shell && !shell.pc) return;
     var code = event.keyCode;
     if (code === BACK) back();
     else if (video) return;
@@ -292,8 +296,13 @@
     }
   }
 
-  address.value = localStorage.getItem(KEY) || '';
-  if (address.value) row = ROWS.length - 1;
-  select();
-  if (address.value) connect();
+  function open() {
+    address.value = localStorage.getItem(KEY) || '';
+    row = address.value ? ROWS.length - 1 : 0;
+    column = 0;
+    select();
+    if (address.value) connect();
+  }
+  if (shell) shell.openPC = open;
+  else open();
 })();
