@@ -1,4 +1,4 @@
-// Menu and catalogue played directly from the user's provider (Xtream-compatible API), without
+// Sign-in, menu and catalogue played directly from the user's provider (Xtream-compatible API), without
 // the computer. Plain ES5 for the 2015 engine. The account is typed on the television and stays
 // in its storage; addresses carry it, so they are never drawn or logged. Loads before app.js.
 (function () {
@@ -314,10 +314,6 @@
 
   function folders(kind, back) {
     var account = load();
-    if (!account) {
-      accountScreen(back);
-      return;
-    }
     var title = kind.name + ' · carpetas';
     var action = kind.live ? 'get_live_categories' : 'get_vod_categories';
     fetchList(account, title, '&action=' + action, back, function (data) {
@@ -346,20 +342,19 @@
     ['password', 'Contraseña'],
   ];
 
-  function accountScreen(back) {
-    var saved = load() || { server: '', user: '', password: '' };
-    var values = { server: saved.server, user: saved.user, password: saved.password };
+  function loginScreen() {
+    var values = { server: '', user: '', password: '' };
     var active = 'server';
     var upper = false;
     var fields = {};
     var letters = [];
     var current = show(
-      'Cuenta del proveedor',
+      'Iniciar sesión',
       function () {
         cancel();
-        back();
+        tizen.application.getCurrentApplication().exit();
       },
-      'Elige un campo y escribe. Los datos solo se guardan en este televisor.'
+      'Escribe los datos de tu proveedor. Solo se guardan en este televisor.'
     );
     current.body.className = 'body account';
 
@@ -424,7 +419,8 @@
             return;
           }
           localStorage.setItem(KEY, JSON.stringify(candidate));
-          back();
+          homeView.index = 0;
+          home();
         },
         note
       );
@@ -444,14 +440,40 @@
       values[active] = values[active].slice(0, -1);
       draw();
     });
-    addKey(actions, 'save', 'Guardar', save);
-    addKey(actions, 'forget', 'Quitar cuenta', function () {
+    addKey(actions, 'save', 'Entrar', save);
+    // The computer's broadcast needs no provider account.
+    addKey(actions, 'pc', 'Mi PC', function () {
       cancel();
-      localStorage.removeItem(KEY);
-      back();
+      openPC();
     });
     draw();
     select();
+  }
+
+  function openPC() {
+    shell.pc = true;
+    root.style.display = 'none';
+    setup.style.display = '';
+    shell.openPC();
+  }
+
+  // Asked first: signing in again means typing everything with the remote.
+  function confirmSignOut(restore) {
+    list({
+      title: '¿Cerrar sesión?',
+      back: restore,
+      entries: [
+        { label: 'No, volver', open: restore },
+        {
+          label: 'Sí, cerrar sesión',
+          open: function () {
+            localStorage.removeItem(KEY);
+            homeView.index = 0;
+            home();
+          },
+        },
+      ],
+    });
   }
 
   var homeView = {
@@ -472,21 +494,8 @@
           folders({ name: 'Películas', live: false }, restore);
         },
       },
-      {
-        label: 'Mi PC',
-        open: function () {
-          shell.pc = true;
-          root.style.display = 'none';
-          setup.style.display = '';
-          shell.openPC();
-        },
-      },
-      {
-        label: 'Cuenta',
-        open: function (restore) {
-          accountScreen(restore);
-        },
-      },
+      { label: 'Mi PC', open: openPC },
+      { label: 'Cerrar sesión', open: confirmSignOut },
     ],
   };
 
@@ -494,7 +503,8 @@
     shell.pc = false;
     setup.style.display = 'none';
     root.style.display = '';
-    list(homeView);
+    if (load()) list(homeView);
+    else loginScreen();
   }
   shell.leavePC = home;
 

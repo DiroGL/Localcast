@@ -111,9 +111,10 @@ const items = (page: Page) => page.locator('#catalog .item');
 
 test('the account is typed on the television, checked and kept only on it', async ({ page }) => {
   const tv = await open(page);
-  await expect(items(page)).toHaveText(['TV', 'Películas', 'Mi PC', 'Cuenta']);
-  await tv.press('Enter');
-  await expect(title(page)).toHaveText('Cuenta del proveedor');
+  // Without a session the application opens on the sign-in screen.
+  await expect(title(page)).toHaveText('Iniciar sesión');
+  await expect(page.locator('[data-key="save"]')).toHaveText('Entrar');
+  await expect(page.locator('[data-key="forget"]')).toHaveCount(0);
   await tv.type('proveedor.test');
   await page.click('[data-field="user"]');
   await tv.type(account.user);
@@ -129,10 +130,13 @@ test('the account is typed on the television, checked and kept only on it', asyn
 
   tv.state.auth = 1;
   await page.click('[data-key="save"]');
-  await expect(items(page).first()).toHaveText('TV');
+  await expect(items(page)).toHaveText(['TV', 'Películas', 'Mi PC', 'Cerrar sesión']);
   expect(
     await page.evaluate(() => JSON.parse(localStorage.getItem('localcast.provider')!)),
   ).toEqual(account);
+  // The next start goes straight in.
+  await page.reload();
+  await expect(items(page).first()).toHaveText('TV');
   expect(tv.requests.at(-1)!.searchParams.get('username')).toBe(account.user);
   expect(tv.requests.at(-1)!.searchParams.get('password')).toBe(account.password);
   expect(tv.errors).toEqual([]);
@@ -231,12 +235,30 @@ test('Mi PC keeps the previous behaviour and Back returns to the menu', async ({
   expect(tv.errors).toEqual([]);
 });
 
-test('the saved account can be changed and removed from the television', async ({ page }) => {
+test('signing out asks first, forgets the account and returns to the sign-in screen', async ({
+  page,
+}) => {
   const tv = await open(page, account);
   await tv.press('ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
-  await expect(page.locator('[data-field="server"]')).toContainText(provider);
-  await expect(page.locator('#catalog')).not.toContainText(account.password);
-  await page.click('[data-key="forget"]');
-  await expect(items(page).first()).toHaveText('TV');
+  await expect(items(page)).toHaveText(['No, volver', 'Sí, cerrar sesión']);
+  await tv.press('Enter');
+  expect(await tv.focused()).toBe('Cerrar sesión');
+  expect(await page.evaluate(() => localStorage.getItem('localcast.provider'))).not.toBeNull();
+  await tv.press('Enter', 'ArrowDown', 'Enter');
+  await expect(title(page)).toHaveText('Iniciar sesión');
+  await expect(page.locator('#catalog')).not.toContainText(account.user);
   expect(await page.evaluate(() => localStorage.getItem('localcast.provider'))).toBeNull();
+  await tv.press('Back');
+  expect((await tv.calls()).at(-1)).toBe('exit');
+});
+
+test('Mi PC can be used from the sign-in screen without an account', async ({ page }) => {
+  const tv = await open(page);
+  await page.click('[data-key="pc"]');
+  await expect(page.locator('#setup')).toBeVisible();
+  await tv.press('Back');
+  await expect(title(page)).toHaveText('Iniciar sesión');
+  await expect(page.locator('#setup')).toBeHidden();
+  expect(tv.requests).toEqual([]);
+  expect(tv.errors).toEqual([]);
 });
