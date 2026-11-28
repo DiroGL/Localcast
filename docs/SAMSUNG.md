@@ -4,8 +4,6 @@
 
 **Estado (28 de noviembre de 2026), UE50J5500 de 2015 (Tizen 2.3.0):** las versiones 1.0.0 y 1.0.1 no respondían al mando porque una coma final en una llamada (ES2017) hacía que el televisor descartara todo `app.js`; al editarlo, mantén `trailingComma: es5` en Prettier. Con la 1.0.3 el usuario conectó y el visor web respondió «Formato no compatible» al usar el reproductor nativo con la lista adaptativa. La 1.1.0 reproduce la salida compatible con AVPlay: tiene pruebas automáticas con un reproductor simulado y **todavía no se ha comprobado en el televisor**. En la emisión examinada esa salida era H.264 Main nivel 4.2 a 720p con AAC estéreo; no está confirmado que este modelo decodifique ese nivel.
 
-Antes de instalarla, comprueba en el navegador del televisor que `http://IP_DEL_PC:3001/ver?tv=1` reproduce una emisión.
-
 ## Instalación
 
 Los nombres de menús y herramientas pueden variar según la versión. Consulta la documentación de Samsung sobre [dispositivos de TV](https://developer.samsung.com/tv/develop/getting-started/using-sdk/tv-device) y [certificados](https://developer.samsung.com/tv/develop/getting-started/setting-up-sdk/creating-certificates).
