@@ -7,7 +7,9 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <main>
+    <object id="av-player" type="application/avplayer"></object>
+    <div id="banner"></div>
+    <main id="setup">
       <img src="icon.png" alt="" />
       <h1>Localcast</h1>
       <label for="address">Dirección IP del ordenador</label>
@@ -29,6 +31,7 @@
       <button type="button" id="connect">Conectar</button>
       <p id="message" role="status">Muévete con las flechas y pulsa OK.</p>
     </main>
+    <script src="$WEBAPIS/webapis/webapis.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://github.com/DiroGL/Localcast" version="1.0.3" viewmodes="maximized">
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://github.com/DiroGL/Localcast" version="1.1.0" viewmodes="maximized">
   <tizen:application id="LclCast001.Localcast" package="LclCast001" required_version="2.3"/>
   <name>Localcast</name>
-  <description>Visor de la emisión de Localcast en tu red local.</description>
+  <description>La emisión de Localcast de tu red local, a pantalla completa.</description>
   <content src="index.html"/>
   <icon src="icon.png"/>
   <tizen:profile name="tv-samsung"/>
@@ -10,8 +10,9 @@
   <tizen:privilege name="http://tizen.org/privilege/internet"/>
   <!-- Lets the number buttons of the remote type the address. -->
   <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
-  <!-- The viewer page is served by the user's own computer, whose address is not fixed. -->
+  <!-- Samsung's player. -->
+  <tizen:privilege name="http://developer.samsung.com/privilege/avplay"/>
+  <!-- The video comes from the user's own computer, whose address is not fixed. -->
   <access origin="*" subdomains="true"/>
-  <tizen:allow-navigation>*</tizen:allow-navigation>
   <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
 </widget>

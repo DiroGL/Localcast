@@ -62,3 +62,35 @@ p {
   line-height: 1.4;
   color: #9eb7a5;
 }
+#av-player {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  visibility: hidden;
+}
+#banner {
+  position: fixed;
+  left: 40px;
+  bottom: 40px;
+  z-index: 2;
+  font-size: 28px;
+  color: #ffffff;
+  text-shadow: 0 0 8px #000000;
+}
+body.preparing #av-player,
+body.playing #av-player {
+  visibility: visible;
+}
+main {
+  position: relative;
+  z-index: 1;
+}
+/* The television draws the video behind the page, so nothing may be painted over it. */
+body.playing {
+  background: transparent;
+}
+body.playing main {
+  display: none;
+}
