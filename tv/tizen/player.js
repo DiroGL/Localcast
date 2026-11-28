@@ -7,6 +7,8 @@
   // Short presses move in small steps; keeping the key down makes them longer.
   var COMMIT_AFTER = 900;
   var LIST_ROWS = 9;
+  var CAST_ROWS = 8;
+  var CAST_COLUMNS = 3;
   var CODE = {
     back: 10009,
     ok: 13,
@@ -22,6 +24,21 @@
     rewind: 412,
     channelUp: 427,
     channelDown: 428,
+  };
+  // Fixed drawings of this application; nothing from the provider is ever read as markup.
+  var SHAPES = {
+    play: '<path d="M16 10 40 24 16 38z"/>',
+    pause: '<path d="M14 11h7v26h-7zM27 11h7v26h-7z"/>',
+    previous: '<path d="M11 11h6v26h-6zM39 11 19 24l20 13z"/>',
+    next: '<path d="M31 11h6v26h-6zM9 11l20 13L9 37z"/>',
+    back10:
+      '<path d="M15 11a18 18 0 1 1-8 15" fill="none" stroke="currentColor" stroke-width="4"/>' +
+      '<path d="M18 2 8 11l11 7z"/>' +
+      '<text x="24" y="31" text-anchor="middle" font-size="15" font-weight="bold">10</text>',
+    forward10:
+      '<path d="M33 11a18 18 0 1 0 8 15" fill="none" stroke="currentColor" stroke-width="4"/>' +
+      '<path d="m30 2 10 9-11 7z"/>' +
+      '<text x="24" y="31" text-anchor="middle" font-size="15" font-weight="bold">10</text>',
   };
   var root = document.getElementById('player');
   var video = null;
@@ -50,15 +67,19 @@
     return value < 10 ? '0' + value : String(value);
   }
 
-  function clock(milliseconds) {
+  /** "long" always shows the hours, so that both ends of the bar read alike. */
+  function clock(milliseconds, long) {
     var seconds = Math.max(0, Math.floor(milliseconds / 1000));
     var hours = Math.floor(seconds / 3600);
     return (
-      (hours ? hours + ':' : '') + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60)
+      (hours || long ? hours + ':' : '') +
+      two(Math.floor(seconds / 60) % 60) +
+      ':' +
+      two(seconds % 60)
     );
   }
 
-  // Where each film was left, in this television only. Keys never contain addresses.
+  // Where each title was left, in this television only. Keys never contain addresses.
   function readProgress() {
     try {
       return JSON.parse(localStorage.getItem(STORE)) || {};
@@ -117,7 +138,7 @@
   }
 
   function item() {
-    return video.items[video.index];
+    return video.session.items[video.index];
   }
 
   function save() {
@@ -138,7 +159,7 @@
 
   function build() {
     root.textContent = '';
-    parts = { buttons: [] };
+    parts = { pills: [], main: [] };
     parts.loading = element('div', 'loading');
     parts.loading.appendChild(element('div', 'spinner'));
     parts.status = element('p', 'status');
@@ -162,16 +183,23 @@
     var bottom = element('div', 'osd-bottom');
     parts.notice = element('p', 'notice');
     bottom.appendChild(parts.notice);
+    parts.pillRow = element('div', 'pills');
+    bottom.appendChild(parts.pillRow);
     parts.timeline = element('button', 'timeline');
     parts.timeline.type = 'button';
-    var track = element('span', 'track');
-    parts.fill = element('span', 'fill');
-    track.appendChild(parts.fill);
-    parts.timeline.appendChild(track);
     parts.time = element('span', 'time');
     parts.timeline.appendChild(parts.time);
+    var track = element('span', 'track');
+    parts.fill = element('span', 'fill');
+    parts.knob = element('span', 'knob');
+    track.appendChild(parts.fill);
+    track.appendChild(parts.knob);
+    parts.timeline.appendChild(track);
+    parts.total = element('span', 'total');
+    parts.timeline.appendChild(parts.total);
     parts.timeline.addEventListener('click', function (event) {
       event.preventDefault();
+      video.glance = false;
       video.zone = 'bar';
       if (video.pending !== null) commit();
       else toggle();
@@ -190,22 +218,39 @@
   }
 
   var ACTIONS = {
-    back30: {
-      label: 'Retroceder 30 s',
+    back10: {
+      label: 'Retroceder 10 s',
+      icon: 'back10',
       run: function () {
-        move(-30000);
+        move(-10000);
       },
     },
     toggle: {
       label: 'Pausa',
+      icon: 'pause',
       run: function () {
         toggle();
       },
     },
-    forward30: {
-      label: 'Adelantar 30 s',
+    forward10: {
+      label: 'Adelantar 10 s',
+      icon: 'forward10',
       run: function () {
-        move(30000);
+        move(10000);
+      },
+    },
+    previous: {
+      label: 'Canal anterior',
+      icon: 'previous',
+      run: function () {
+        zap(-1);
+      },
+    },
+    next: {
+      label: 'Canal siguiente',
+      icon: 'next',
+      run: function () {
+        zap(1);
       },
     },
     restart: {
@@ -214,16 +259,23 @@
         move(-Infinity);
       },
     },
-    previous: {
-      label: 'Canal anterior',
+    following: {
+      label: 'Siguiente episodio',
       run: function () {
-        zap(-1);
+        following();
       },
     },
-    next: {
-      label: 'Canal siguiente',
+    cast: {
+      label: 'Reparto',
       run: function () {
-        zap(1);
+        openCast();
+      },
+    },
+    favorite: {
+      label: 'Añadir a favoritos',
+      run: function () {
+        video.session.favorite.toggle(item());
+        labels();
       },
     },
     channels: {
@@ -240,33 +292,77 @@
     },
   };
 
-  function addButton(name, position) {
-    var node = element('button', 'control', ACTIONS[name].label);
+  function shownPills() {
+    return parts.pills.filter(function (entry) {
+      return entry.node.style.display !== 'none';
+    });
+  }
+
+  function addButton(name, group) {
+    var round = group === 'main';
+    var node = element('button', round ? 'control ' + name : 'pill');
     node.type = 'button';
     node.setAttribute('data-action', name);
+    var entry = { name: name, node: node };
     node.addEventListener('click', function (event) {
       event.preventDefault();
-      video.zone = 'buttons';
-      video.button = position;
+      video.glance = false;
+      video.zone = group;
+      var list = group === 'main' ? parts.main : shownPills();
+      video[group === 'main' ? 'button' : 'pill'] = list.indexOf(entry);
       reveal();
       ACTIONS[name].run();
     });
-    parts.controls.appendChild(node);
-    parts.buttons.push({ name: name, node: node });
+    if (round) {
+      parts.controls.appendChild(node);
+      parts.main.push(entry);
+    } else {
+      node.textContent = ACTIONS[name].label;
+      parts.pillRow.appendChild(node);
+      parts.pills.push(entry);
+    }
+    return entry;
+  }
+
+  function picture(entry, icon, label) {
+    if (entry.icon !== icon) {
+      entry.icon = icon;
+      entry.node.innerHTML = '<svg viewBox="0 0 48 48">' + SHAPES[icon] + '</svg>';
+    }
+    entry.node.setAttribute('aria-label', label);
+    entry.node.title = label;
+  }
+
+  function labels() {
+    for (var i = 0; i < parts.main.length; i++) {
+      var entry = parts.main[i];
+      var action = ACTIONS[entry.name];
+      if (entry.name !== 'toggle') picture(entry, action.icon, action.label);
+      else if (video.paused) picture(entry, 'play', 'Reanudar');
+      else picture(entry, 'pause', 'Pausa');
+    }
+    for (var p = 0; p < parts.pills.length; p++)
+      if (parts.pills[p].name === 'favorite')
+        parts.pills[p].node.textContent = video.session.favorite.has(item())
+          ? '★ Quitar de favoritos'
+          : '☆ Añadir a favoritos';
   }
 
   function describe() {
+    var session = video.session;
     var current = item();
     parts.title.textContent = current.title;
+    var kind = video.live ? 'EN DIRECTO' : session.episodes ? 'SERIE' : 'PELÍCULA';
     parts.subtitle.textContent =
-      (video.live ? 'EN DIRECTO · ' : 'PELÍCULA · ') +
-      video.folder +
-      (video.live ? ' · ' + (video.index + 1) + ' de ' + video.items.length : '');
+      kind +
+      ' · ' +
+      session.folder +
+      (video.live ? ' · ' + (video.index + 1) + ' de ' + session.items.length : '');
     var image = /^https?:\/\//i.test(current.image || '') ? current.image : '';
     parts.picture.style.display = image ? '' : 'none';
     if (image) parts.picture.src = image;
     parts.hint.textContent = video.live
-      ? 'Arriba y abajo cambian de canal. Volver oculta los controles o sale.'
+      ? 'Arriba y abajo cambian de canal. Izquierda o derecha entran en los controles.'
       : 'Izquierda y derecha buscan el minuto. OK pausa. Volver oculta los controles o sale.';
   }
 
@@ -274,28 +370,30 @@
     if (video.live) return;
     var shown = video.pending !== null ? video.pending : video.position;
     var part = video.duration ? Math.min(1, shown / video.duration) : 0;
-    parts.fill.style.width = (part * 100).toFixed(2) + '%';
-    var text = clock(shown) + (video.duration ? ' / ' + clock(video.duration) : '');
-    if (video.pending !== null) text = 'Ir a ' + text;
-    parts.time.textContent = text;
-  }
-
-  function labels() {
-    for (var i = 0; i < parts.buttons.length; i++)
-      if (parts.buttons[i].name === 'toggle')
-        parts.buttons[i].node.textContent = video.paused ? 'Reanudar' : 'Pausa';
+    var width = (part * 100).toFixed(2) + '%';
+    parts.fill.style.width = width;
+    parts.knob.style.left = width;
+    var long = video.duration >= 3600000;
+    var text = clock(shown, long);
+    parts.time.textContent = video.pending !== null ? 'Ir a ' + text : text;
+    parts.total.textContent = video.duration ? clock(video.duration, long) : '--:--';
   }
 
   function aim() {
-    if (!video.visible || video.listing !== null || video.failed) return;
+    if (!video.visible || video.listing !== null || video.casting !== null || video.failed) return;
     if (video.zone === 'bar') parts.timeline.focus();
-    else parts.buttons[video.button].node.focus();
+    else if (video.zone === 'main') parts.main[video.button].node.focus();
+    else shownPills()[video.pill].node.focus();
   }
 
   function hide() {
     clearTimeout(video.hideTimer);
     video.visible = false;
     parts.osd.style.display = 'none';
+  }
+
+  function panelOpen() {
+    return video.listing !== null || video.casting !== null;
   }
 
   function waitToHide() {
@@ -305,15 +403,15 @@
       if (video !== current) return;
       // Controls stay while paused, while choosing a minute and while still loading.
       if (video.paused || video.pending !== null || !video.ready) waitToHide();
-      else if (video.listing === null && !video.failed) hide();
+      else if (!panelOpen() && !video.failed) hide();
     }, HIDE_AFTER);
   }
 
   function reveal(zone) {
     if (!video.visible) {
-      video.zone = zone || (video.live ? 'buttons' : 'bar');
-      for (var i = 0; i < parts.buttons.length; i++)
-        if (parts.buttons[i].name === 'toggle') video.button = i;
+      video.zone = zone || 'main';
+      video.button = 1;
+      video.pill = 0;
     }
     video.visible = true;
     parts.osd.style.display = 'block';
@@ -426,19 +524,21 @@
     move(direction * step);
   }
 
-  function closeList() {
+  function closePanel() {
     video.listing = null;
+    video.casting = null;
     parts.panel.style.display = 'none';
   }
 
   function drawList() {
-    var total = video.items.length;
-    var first = Math.max(0, Math.min(video.listing - 4, total - LIST_ROWS));
+    var items = video.session.items;
+    var first = Math.max(0, Math.min(video.listing - 4, items.length - LIST_ROWS));
+    parts.panel.className = 'panel';
     parts.panel.textContent = '';
-    parts.panel.appendChild(element('h3', '', video.folder));
+    parts.panel.appendChild(element('h3', '', video.session.folder));
     var chosen = null;
     function add(position) {
-      var text = position + 1 + '. ' + video.items[position].title;
+      var text = position + 1 + '. ' + items[position].title;
       var node = element('button', position === video.index ? 'channel current' : 'channel', text);
       node.type = 'button';
       node.addEventListener('click', function (event) {
@@ -448,7 +548,7 @@
       parts.panel.appendChild(node);
       if (position === video.listing) chosen = node;
     }
-    for (var i = first; i < Math.min(total, first + LIST_ROWS); i++) add(i);
+    for (var i = first; i < Math.min(items.length, first + LIST_ROWS); i++) add(i);
     parts.panel.style.display = 'block';
     if (chosen) chosen.focus();
   }
@@ -459,17 +559,70 @@
     drawList();
   }
 
+  function drawCast() {
+    var names = video.cast;
+    parts.panel.className = 'panel cast';
+    parts.panel.textContent = '';
+    parts.panel.appendChild(element('h3', '', 'Reparto (' + names.length + ')'));
+    var first = video.casting * CAST_COLUMNS;
+    var last = Math.min(names.length, first + CAST_ROWS * CAST_COLUMNS);
+    for (var i = first; i < last; i++) parts.panel.appendChild(element('span', 'person', names[i]));
+    var close = element('button', 'pill', 'Cerrar');
+    close.type = 'button';
+    close.addEventListener('click', function (event) {
+      event.preventDefault();
+      closePanel();
+      reveal();
+    });
+    parts.panel.appendChild(close);
+    parts.panel.style.display = 'block';
+    close.focus();
+  }
+
+  function openCast() {
+    if (!video.cast) return;
+    hide();
+    video.casting = 0;
+    drawCast();
+  }
+
+  // The names are asked for once the picture is on; the button appears only if there are any.
+  function findCast(current) {
+    if (!current.session.cast) return;
+    current.session.cast(current.session.items[current.index], function (names) {
+      if (video !== current || current.failed || !names.length) return;
+      current.cast = names;
+      for (var i = 0; i < parts.pills.length; i++)
+        if (parts.pills[i].name === 'cast') {
+          parts.pills[i].node.textContent = 'Reparto (' + names.length + ')';
+          parts.pills[i].node.style.display = '';
+          // The new button goes first: keep the cursor on the one it was on.
+          if (current.zone === 'pills') current.pill++;
+        }
+    });
+  }
+
   function pick(position) {
     var same = position === video.index && !video.failed;
-    closeList();
+    closePanel();
     if (same) reveal();
     else start(position, 0);
   }
 
   function zap(step) {
-    var total = video.items.length;
+    var total = video.session.items.length;
     if (total < 2) return;
     start((video.index + step + total) % total, 0);
+  }
+
+  function following() {
+    var next = video.index + 1;
+    if (next >= video.session.items.length) {
+      notice('Es el último episodio de la temporada.');
+      return;
+    }
+    var watched = saved(video.session.items[next].id);
+    start(next, watched ? watched.p : 0);
   }
 
   function fail(current, error) {
@@ -483,7 +636,7 @@
     document.body.className = 'preparing';
     busy('');
     hide();
-    closeList();
+    closePanel();
     parts.panel.className = 'panel failure';
     parts.panel.textContent = '';
     parts.panel.appendChild(element('h3', '', 'No se pudo reproducir'));
@@ -497,7 +650,7 @@
       )
     );
     function choice(action, text, run) {
-      var node = element('button', 'control', text);
+      var node = element('button', 'choice', text);
       node.type = 'button';
       node.setAttribute('data-action', action);
       node.addEventListener('click', function (event) {
@@ -525,7 +678,8 @@
     else {
       drop(item().id);
       current.ready = false;
-      leave();
+      if (current.session.episodes && current.index + 1 < current.session.items.length) following();
+      else leave();
     }
   }
 
@@ -541,6 +695,21 @@
     }
   }
 
+  function addControls() {
+    var session = video.session;
+    var pills;
+    if (video.live) pills = ['channels', 'favorite', 'exit'];
+    else if (session.episodes) pills = ['cast', 'following', 'restart', 'exit'];
+    else pills = ['cast', 'restart', 'favorite', 'exit'];
+    for (var i = 0; i < pills.length; i++)
+      if (pills[i] !== 'favorite' || session.favorite) {
+        var entry = addButton(pills[i], 'pills');
+        if (pills[i] === 'cast') entry.node.style.display = 'none';
+      }
+    var main = video.live ? ['previous', 'toggle', 'next'] : ['back10', 'toggle', 'forward10'];
+    for (var m = 0; m < main.length; m++) addButton(main[m], 'main');
+  }
+
   function start(index, from) {
     var previous = video;
     if (!previous.failed && previous.opened) {
@@ -548,18 +717,19 @@
       release();
     }
     video = {
-      live: previous.live,
-      items: previous.items,
-      folder: previous.folder,
-      onExit: previous.onExit,
+      session: previous.session,
+      live: previous.session.live,
       index: index,
       opened: true,
       ready: false,
       failed: false,
       paused: false,
       visible: false,
-      zone: 'buttons',
-      button: 0,
+      // Right after changing channel, up and down keep changing it.
+      glance: previous.session.live,
+      zone: 'main',
+      button: 1,
+      pill: 0,
       position: from,
       duration: 0,
       pending: null,
@@ -569,14 +739,13 @@
       repeats: 0,
       nudged: 0,
       listing: null,
+      casting: null,
+      cast: null,
       savedAt: Date.now(),
     };
     var current = video;
     build();
-    var shown = video.live
-      ? ['previous', 'toggle', 'next', 'channels', 'exit']
-      : ['back30', 'toggle', 'forward30', 'restart', 'exit'];
-    for (var i = 0; i < shown.length; i++) addButton(shown[i], i);
+    addControls();
     parts.timeline.style.display = video.live ? 'none' : '';
     parts.panel.style.display = 'none';
     describe();
@@ -628,6 +797,7 @@
           else current.resumeAt = 0;
           times();
           waitToHide();
+          findCast(current);
         },
         function (error) {
           fail(current, error);
@@ -647,22 +817,16 @@
     root.textContent = '';
     root.style.display = 'none';
     document.body.className = '';
-    closing.onExit(closing.index);
+    closing.session.onExit(closing.index);
   }
 
   /**
-   * session: { live, items: [{ id, title, image, url }], index, folder, from, onExit(index) }.
-   * "from" is where a film starts, in milliseconds.
+   * session: { live, episodes, items: [{ id, title, image, url }], index, folder, from,
+   * onExit(index), cast(item, done(names)), favorite: { has(item), toggle(item) } }.
+   * "from" is where it starts, in milliseconds. "cast" and "favorite" are optional.
    */
   function open(session) {
-    video = {
-      live: session.live,
-      items: session.items,
-      folder: session.folder,
-      onExit: session.onExit,
-      opened: false,
-      failed: false,
-    };
+    video = { session: session, opened: false, failed: false };
     start(session.index, session.from || 0);
   }
 
@@ -677,7 +841,7 @@
   }
 
   function listKey(code) {
-    var total = video.items.length;
+    var total = video.session.items.length;
     if (code === CODE.up || code === CODE.down) {
       video.listing = (video.listing + (code === CODE.up ? -1 : 1) + total) % total;
       drawList();
@@ -687,53 +851,100 @@
       drawList();
     } else if (code === CODE.ok) pick(video.listing);
     else if (code === CODE.back || code === CODE.left) {
-      closeList();
+      closePanel();
       reveal();
     } else if (code === CODE.stop) leave();
   }
 
-  function mediaKey(code) {
+  function castKey(code) {
+    var rows = Math.ceil(video.cast.length / CAST_COLUMNS);
+    if (code === CODE.up || code === CODE.down) {
+      var next = video.casting + (code === CODE.up ? -1 : 1);
+      video.casting = Math.max(0, Math.min(Math.max(0, rows - CAST_ROWS), next));
+      drawCast();
+    } else if (code === CODE.ok || code === CODE.back) {
+      closePanel();
+      reveal();
+    } else if (code === CODE.stop) leave();
+    else mediaKey(code, true);
+  }
+
+  function mediaKey(code, silent) {
     if (code === CODE.playPause) toggle();
     else if (code === CODE.play) setPaused(false);
     else if (code === CODE.pause) setPaused(true);
     else if (code === CODE.forward || code === CODE.rewind) {
+      if (silent) return false;
       reveal('bar');
       if (!video.live) nudge(code === CODE.forward ? 1 : -1);
     } else return false;
-    reveal();
+    if (!silent) reveal();
     return true;
+  }
+
+  // Up and down walk the rows on screen: the small buttons, the bar and the round ones.
+  function walk(step) {
+    var rows = [];
+    if (shownPills().length) rows.push('pills');
+    if (!video.live) rows.push('bar');
+    rows.push('main');
+    var at = Math.max(0, rows.indexOf(video.zone));
+    video.zone = rows[Math.max(0, Math.min(rows.length - 1, at + step))];
+    if (video.zone === 'main') video.button = 1;
   }
 
   function arrowKey(code) {
     var vertical = code === CODE.up || code === CODE.down;
+    if (video.live && vertical && (!video.visible || video.glance)) {
+      zap(code === CODE.up ? 1 : -1);
+      return;
+    }
     if (!video.visible) {
-      if (video.live) {
-        if (vertical) zap(code === CODE.up ? 1 : -1);
-        else reveal();
-      } else if (vertical) reveal(code === CODE.up ? 'bar' : 'buttons');
+      video.glance = false;
+      if (video.live) reveal();
+      else if (vertical) reveal(code === CODE.up ? 'bar' : 'main');
       else {
         reveal('bar');
         nudge(code === CODE.right ? 1 : -1);
       }
       return;
     }
-    if (video.zone === 'bar') {
-      if (code === CODE.down) video.zone = 'buttons';
-      else if (!vertical) nudge(code === CODE.right ? 1 : -1);
-    } else if (!vertical) {
-      var count = parts.buttons.length;
-      video.button = (video.button + (code === CODE.right ? 1 : -1) + count) % count;
-    } else if (video.live) {
-      zap(code === CODE.up ? 1 : -1);
-      return;
-    } else if (code === CODE.up) video.zone = 'bar';
+    video.glance = false;
+    if (vertical) walk(code === CODE.up ? -1 : 1);
+    else {
+      var step = code === CODE.right ? 1 : -1;
+      if (video.zone === 'bar') nudge(step);
+      else if (video.zone === 'main') video.button = (video.button + step + 3) % 3;
+      else {
+        var count = shownPills().length;
+        video.pill = (video.pill + step + count) % count;
+      }
+    }
     reveal();
+  }
+
+  function press() {
+    if (!video.visible) {
+      video.glance = false;
+      if (!video.live) toggle();
+      reveal('main');
+    } else if (video.zone === 'bar') {
+      if (video.pending !== null) commit();
+      else toggle();
+      reveal();
+    } else {
+      video.glance = false;
+      var entry = video.zone === 'main' ? parts.main[video.button] : shownPills()[video.pill];
+      reveal();
+      ACTIONS[entry.name].run();
+    }
   }
 
   function key(code) {
     if (!video) return;
     if (video.failed) failureKey(code);
     else if (video.listing !== null) listKey(code);
+    else if (video.casting !== null) castKey(code);
     else if (code === CODE.back) {
       if (video.pending !== null) {
         clearTimeout(video.seekTimer);
@@ -749,19 +960,8 @@
       zap(code === CODE.up ? 1 : -1);
     else if (!video.ready) return;
     else if (code >= CODE.left && code <= CODE.down) arrowKey(code);
-    else if (code === CODE.ok) {
-      if (!video.visible) {
-        if (!video.live) toggle();
-        reveal(video.live ? 'buttons' : 'bar');
-      } else if (video.zone === 'bar') {
-        if (video.pending !== null) commit();
-        else toggle();
-        reveal();
-      } else {
-        reveal();
-        ACTIONS[parts.buttons[video.button].name].run();
-      }
-    } else mediaKey(code);
+    else if (code === CODE.ok) press();
+    else mediaKey(code);
   }
 
   window.LocalcastPlayer = {

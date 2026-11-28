@@ -8,17 +8,22 @@
 
 El 28 de noviembre de 2026, una app temporal con AVPlay abrió desde el UE50J5500 un canal TS y una película MKV directamente del proveedor del usuario, quien confirmó imagen y sonido en ambos. Con la emisión del ordenador activa los dos fallaban con `PLAYER_ERROR_CONNECTION_FAILED`; al detenerla funcionaron, lo que apunta (sin demostrarlo) a un límite de conexiones de la cuenta. Es una sola muestra de cada tipo: no garantiza otros códecs de vídeo o audio. La app de prueba se desinstaló y la app 1.1.0 de entonces aún necesitaba el ordenador.
 
-## Catálogo en el televisor (desde 1.2.0; pantalla y reproductor nuevos en 1.5.0)
+## Catálogo en el televisor (desde 1.2.0; Series, Favoritos y reproductor renovado en 1.6.0)
 
-Sin sesión, la app abre **Iniciar sesión** (con un botón **Mi PC** que no necesita cuenta). Con sesión guardada entra en el catálogo, con un diseño parecido al del ordenador: **TV**, **Películas**, **Mi PC** y **Cerrar sesión** arriba, las carpetas a la izquierda y sus carátulas a la derecha. La rejilla avanza al bajar, los botones de canal pasan de página y se recuerda la posición. Cada tarjeta lleva etiqueta, la valoración del proveedor en las películas, una barra si quedó a medias y las iniciales cuando falta la imagen. TV y Películas usan la API compatible con Xtream del proveedor del usuario y se reproducen directamente con AVPlay.
+Sin sesión, la app abre **Iniciar sesión** (con un botón **Mi PC** que no necesita cuenta). Con sesión guardada entra en el catálogo, con un diseño parecido al del ordenador: **TV**, **Series**, **Películas**, **Favoritos**, **Mi PC** y **Cerrar sesión** arriba, las carpetas a la izquierda y sus carátulas a la derecha. La rejilla avanza al bajar, los botones de canal pasan de página y se recuerda la posición. Cada tarjeta lleva etiqueta, la valoración del proveedor en las películas, una barra si quedó a medias y las iniciales cuando falta la imagen. TV, Series y Películas usan la API compatible con Xtream del proveedor del usuario y se reproducen directamente con AVPlay.
 
-**Reproductor (`player.js`).** Los controles aparecen al pulsar una tecla y se ocultan a los 5 s, salvo en pausa.
+**Reproductor (`player.js`).** Tiempo actual, barra y duración; debajo, retroceder 10 s, pausa y avanzar 10 s en botones redondos (en directo: canal anterior, pausa y siguiente). Encima van los botones pequeños: Reparto (solo si el proveedor da nombres), Desde el principio, Siguiente episodio, Lista de canales, favorito y Salir. Se ocultan a los 5 s, salvo en pausa.
 
-- Películas: tiempo, duración y barra. Izquierda y derecha eligen el minuto (10 s; 30 s y 60 s si se repite) y se salta al dejar de pulsar o con OK; **Volver** cancela el salto pendiente. Botones de ±30 s, pausa, desde el principio y salir.
-- Directo: arriba y abajo, o los botones de canal, cambian de canal; hay una lista de la carpeta.
+- Con los controles ocultos, izquierda y derecha eligen el minuto (10 s; 30 s y 60 s si se repite) y se salta al dejar de pulsar o con OK; **Volver** cancela el salto pendiente. Con ellos visibles, las flechas recorren los botones y la barra.
+- En directo, arriba y abajo cambian de canal con los controles ocultos o recién cambiado; izquierda o derecha entran en los botones.
 - Mando: reproducir, pausa, parar, adelantar, retroceder y canal, si el televisor los entrega.
-- A partir del primer minuto se guarda por dónde iba cada película (100 como máximo, solo en el televisor y sin direcciones) y al abrirla se ofrece continuar. Se olvida al pasar del 95 % y al cerrar sesión.
-- Si falla, o una película se corta antes de tiempo, se ofrece **Reintentar** (desde el mismo punto) o **Volver**.
+- A partir del primer minuto se guarda por dónde iba cada película o episodio (100 como máximo, solo en el televisor y sin direcciones) y al abrirlo se ofrece continuar. Se olvida al pasar del 95 % y al cerrar sesión.
+- Al terminar un episodio empieza el siguiente de la misma temporada.
+- Si falla, o se corta antes de tiempo, se ofrece **Reintentar** (desde el mismo punto) o **Volver**.
+
+**Series y Favoritos.** Una serie muestra sus temporadas a la izquierda y los episodios a la derecha. Los favoritos (200 por tipo, solo en el televisor, sin direcciones de la cuenta) se marcan con el botón amarillo en la rejilla, desde el reproductor o, en las series, desde su pantalla. Se borran al cerrar sesión. No se comparten con el ordenador.
+
+**Imágenes.** De los carteles alojados en `image.tmdb.org` se pide una copia pequeña (w185, w300 o w342) y, si falla, la que figura en el catálogo. Se preparan las filas siguientes antes de llegar a ellas y se guardan en memoria las últimas ocho carpetas por sección, así que volver a una es inmediato hasta cerrar la app. En la lista del usuario casi todas las carátulas vienen de ese servidor, muchas en tamaño grande u original; no se ha medido el tiempo en el televisor.
 
 El usuario y la contraseña se escriben en **Iniciar sesión** con un teclado en pantalla. La dirección del proveedor solo se pide si el paquete no la lleva (ver abajo); sin esquema se usa HTTPS. La cuenta se guarda en el almacenamiento de la app en el televisor, sin cifrado propio; **Cerrar sesión** la borra, tras confirmarlo. El usuario y la contraseña no van en el código ni en el paquete. La API y los vídeos reciben las credenciales en la dirección; con HTTP viajan sin cifrar. La app no muestra las direcciones de la API ni de los vídeos, y la contraseña aparece oculta salvo al pulsar **Ver clave**.
 
@@ -26,7 +31,7 @@ Teclado (desde 1.4.0): arriba y abajo van a la tecla que queda debajo o encima, 
 
 **Dirección ya configurada:** `tv/tizen/provider.js` está vacío en el repositorio. Para tu propio televisor, mete en el paquete una copia con `window.LocalcastProvider = 'https://servidor:puerto';` sin modificar el archivo del repositorio. Ese `.wgt` identifica a tu proveedor: no lo publiques. Si el proveedor cambia de dirección hay que volver a crear el paquete. Una sesión ya guardada en el televisor conserva su dirección.
 
-Sin incluir: series, búsqueda, favoritos, guía, subtítulos, elección de audio ni filtro de contenido para adultos (la opción del ordenador no se aplica). **Pendiente de comprobar en el televisor (1.5.0):** que los controles se dibujen sobre el vídeo, los saltos y la duración con MKV, continuar donde se dejó, el cambio de canal, los botones multimedia del mando y la fluidez del diseño nuevo. El usuario confirmó que con una versión anterior el catálogo se veía en el aparato. Las pruebas (`tests/browser/tizen-catalog.spec.ts`) usan un proveedor y un reproductor simulados en un navegador moderno. Desde el ordenador, una consulta directa de prueba recibió 403, mientras la función Catch up de Localcast sí obtuvo canales.
+Sin incluir: búsqueda, guía, Catch up, subtítulos, elección de audio, número de elementos por carpeta (habría que descargar el catálogo entero) ni filtro de contenido para adultos (la opción del ordenador no se aplica). El usuario confirmó que la 1.5.0 funciona en el aparato. **Pendiente de comprobar en el televisor (1.6.0):** el reproductor renovado, Series y la reproducción de episodios, el reparto, el botón amarillo, la rapidez de las imágenes y la fluidez. Las pruebas (`tests/browser/tizen-catalog.spec.ts`) usan un proveedor y un reproductor simulados en un navegador moderno. Desde el ordenador, una consulta directa de prueba recibió 403, mientras la función Catch up de Localcast sí obtuvo canales.
 
 ## Instalación
 

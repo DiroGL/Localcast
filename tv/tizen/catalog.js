@@ -334,6 +334,7 @@
           open: function () {
             localStorage.removeItem(KEY);
             LocalcastPlayer.forget();
+            LocalcastBrowse.forget();
             browser = null;
             home();
           },

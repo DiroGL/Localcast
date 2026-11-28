@@ -172,6 +172,11 @@ body.preparing #catalog {
   background: #0b1311;
   text-align: left;
 }
+.icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 .topbar {
   position: absolute;
   left: 0;
@@ -196,16 +201,29 @@ body.preparing #catalog {
 }
 .topbar .tab {
   float: left;
-  width: 300px;
+  width: 238px;
   height: 72px;
-  margin: 16px 14px 0 0;
+  margin: 16px 9px 0 0;
+  padding: 0;
+  white-space: nowrap;
   border-color: transparent;
   background: transparent;
-  font-size: 32px;
+  font-size: 27px;
+  font-weight: bold;
+  color: #bfd0c7;
+}
+.topbar .tab .icon {
+  display: inline-block;
+  width: 30px;
+  height: 30px;
+  margin-right: 10px;
+  vertical-align: -5px;
+  color: #c0f4ce;
 }
 .topbar .tab.selected {
   border-color: #3a6651;
   background: #1b3026;
+  color: #ffffff;
 }
 .sidebar {
   position: absolute;
@@ -242,8 +260,16 @@ body.preparing #catalog {
   border-color: transparent;
   background: transparent;
   color: #bfd0c7;
-  font-size: 28px;
+  font-size: 27px;
   text-align: left;
+}
+.sidebar .folder .icon {
+  display: inline-block;
+  width: 30px;
+  height: 30px;
+  margin-right: 16px;
+  vertical-align: -6px;
+  color: #a4c0b0;
 }
 .sidebar .folder.selected {
   background: #203c2c;
@@ -254,6 +280,10 @@ body.preparing #catalog {
 .sidebar .folder:focus {
   border-color: #ffffff;
   background: #c0f4ce;
+  color: #173320;
+}
+.topbar .tab:focus .icon,
+.sidebar .folder:focus .icon {
   color: #173320;
 }
 .sidebar .side-count {
@@ -276,8 +306,8 @@ body.preparing #catalog {
 }
 #catalog .hero h2 {
   margin: 0;
-  padding-top: 44px;
-  width: 860px;
+  padding-top: 40px;
+  width: 1000px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -285,11 +315,21 @@ body.preparing #catalog {
   line-height: 76px;
   text-shadow: 0 2px 10px #000000;
 }
-.hero .subtitle {
+.hero p {
   margin: 0;
-  font-size: 24px;
+  width: 1100px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 32px;
   color: #d1e1d6;
   text-shadow: 0 2px 8px #000000;
+}
+.hero .subtitle {
+  font-size: 24px;
+}
+.hero .plot {
+  font-size: 21px;
 }
 .cards {
   position: absolute;
@@ -308,65 +348,79 @@ body.preparing #catalog {
   overflow: hidden;
   border-color: #2a4138;
   background: #14221b;
-}
-.cards.live .card {
-  height: 238px;
-}
-.cards.films .card {
-  height: 368px;
+  text-align: center;
 }
 .cards .card:focus {
   border-color: #ffffff;
-  background: #c0f4ce;
 }
 .card .poster {
   display: block;
   position: relative;
   overflow: hidden;
-  background: #0a1410;
-}
-.cards.live .poster {
-  height: 156px;
-}
-.cards.films .poster {
-  height: 262px;
-}
-.card .poster img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  background: #1d3529;
 }
 .card .placeholder {
   display: block;
-  height: 100%;
-  background: #1d3529;
   color: #9cdbb6;
   font-size: 64px;
   font-weight: bold;
   text-align: center;
 }
-.cards.live .placeholder {
-  line-height: 156px;
+.card .poster.filled {
+  background: #0a1410;
 }
-.cards.films .placeholder {
-  line-height: 262px;
+.card .poster.filled .placeholder {
+  visibility: hidden;
+}
+.card .poster img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  -webkit-transition: opacity 0.2s;
+  transition: opacity 0.2s;
+}
+.card .poster img.arriving {
+  opacity: 0;
+}
+.card .caption,
+.card .caption span {
+  display: block;
+}
+.card .caption span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.card .badge,
+.card .favorite {
+  position: absolute;
+  top: 8px;
+  z-index: 2;
+  border-radius: 6px;
+  background: rgba(11, 19, 17, 0.85);
 }
 .card .badge {
-  position: absolute;
   left: 8px;
-  top: 8px;
   padding: 2px 10px;
-  border-radius: 6px;
-  background: #0b1311;
   color: #c0f4ce;
   font-size: 16px;
+  font-weight: bold;
   letter-spacing: 1px;
+}
+.card .favorite {
+  right: 8px;
+  padding: 0 8px 2px;
+  color: #ffd76a;
+  font-size: 28px;
 }
 .card .progress {
   position: absolute;
   left: 0;
   bottom: 0;
+  z-index: 3;
   width: 100%;
   height: 8px;
   background: #33463c;
@@ -376,25 +430,118 @@ body.preparing #catalog {
   height: 100%;
   background: #7ee29c;
 }
-.card .name {
-  display: block;
-  height: 58px;
-  margin: 6px 8px 0;
-  overflow: hidden;
-  font-size: 23px;
-  line-height: 29px;
+/* Channels: the logo above and the name below. */
+.cards.live .card {
+  height: 238px;
 }
-.card .meta {
+.cards.live .poster {
+  height: 156px;
+}
+.cards.live .placeholder {
+  line-height: 156px;
+}
+.cards.live .caption .name {
+  margin: 20px 8px 0;
+  line-height: 32px;
+  font-size: 24px;
+}
+.cards.live .card:focus {
+  background: #c0f4ce;
+  color: #173320;
+}
+/* Films and series: the poster fills the card and the text lies over its lower part. */
+.cards.films .card {
+  height: 368px;
+}
+.cards.films .poster {
+  height: 356px;
+}
+.cards.films .poster img {
+  object-fit: cover;
+}
+.cards.films .placeholder {
+  line-height: 220px;
+}
+.cards.films .caption {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 100%;
+  padding: 44px 0 12px;
+  text-align: left;
+  color: #ffffff;
+  background: -webkit-linear-gradient(top, rgba(8, 16, 12, 0), rgba(8, 16, 12, 0.92) 42%);
+  background: linear-gradient(to bottom, rgba(8, 16, 12, 0), rgba(8, 16, 12, 0.92) 42%);
+}
+.cards.films .caption span {
+  margin: 0 12px;
+}
+.cards.films .caption .name {
+  line-height: 30px;
+  font-size: 23px;
+  font-weight: bold;
+}
+.cards.films .caption .group {
+  line-height: 24px;
+  font-size: 17px;
+  color: #c5d8cc;
+}
+.cards.films .caption .meta {
+  height: 24px;
+  line-height: 24px;
+  font-size: 18px;
+  color: #d9f27e;
+}
+.cards.films .card:focus .caption {
+  padding-top: 8px;
+  background: #c0f4ce;
+  color: #173320;
+}
+.cards.films .card:focus .caption .group,
+.cards.films .card:focus .caption .meta {
+  color: #173320;
+}
+/* Episodes: one under another. */
+.cards.episodes .card {
+  float: none;
   display: block;
-  height: 26px;
-  margin: 0 8px;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: 19px;
-  line-height: 26px;
+  width: 1430px;
+  height: 100px;
+  margin-bottom: 8px;
+  text-align: left;
+}
+.cards.episodes .poster {
+  float: left;
+  width: 156px;
+  height: 88px;
+}
+.cards.episodes .placeholder {
+  line-height: 88px;
+  font-size: 34px;
+}
+.cards.episodes .poster img {
+  object-fit: cover;
+}
+.cards.episodes .caption {
+  margin: 0 20px 0 180px;
+}
+.cards.episodes .caption .name {
+  padding-top: 8px;
+  line-height: 40px;
+  font-size: 28px;
+}
+.cards.episodes .caption .meta {
+  height: 30px;
+  line-height: 30px;
+  font-size: 20px;
   color: #a0b8a9;
 }
-.cards .card:focus .meta {
+.cards.episodes .card:focus {
+  background: #c0f4ce;
+  color: #173320;
+}
+.cards.episodes .card:focus .meta {
   color: #173320;
 }
 #catalog.browse .note {
@@ -458,35 +605,41 @@ body.preparing #catalog {
   position: absolute;
   left: 0;
   top: 0;
-  width: 1760px;
-  height: 130px;
-  padding: 24px 80px;
-  background: rgba(5, 12, 9, 0.82);
+  width: 1800px;
+  height: 120px;
+  padding: 30px 60px 60px;
   text-align: left;
+  background: -webkit-linear-gradient(top, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0));
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0));
 }
 .osd-top img {
   float: left;
-  width: 130px;
-  height: 130px;
-  margin-right: 30px;
+  width: 100px;
+  height: 100px;
+  margin-right: 28px;
+  object-fit: contain;
 }
 .osd-top h2 {
-  margin: 14px 0 8px;
+  margin: 8px 0 6px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 46px;
+  font-size: 44px;
+  color: #ffffff;
 }
 .osd-top p {
   margin: 0;
+  color: #d5d5d5;
 }
 .osd-bottom {
   position: absolute;
   left: 0;
   bottom: 0;
-  width: 1760px;
-  padding: 10px 80px 24px;
-  background: rgba(5, 12, 9, 0.82);
+  width: 1800px;
+  padding: 90px 60px 20px;
+  text-align: center;
+  background: -webkit-linear-gradient(top, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.92) 34%);
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.92) 34%);
 }
 .osd-bottom p {
   margin: 0;
@@ -495,48 +648,122 @@ body.preparing #catalog {
   min-height: 36px;
   color: #ffd9a0;
 }
+.osd-bottom .pills {
+  height: 68px;
+  margin-bottom: 8px;
+  text-align: left;
+}
+#player .pill {
+  height: 62px;
+  vertical-align: top;
+  margin-right: 16px;
+  padding: 0 26px;
+  border-color: transparent;
+  background: #262626;
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: bold;
+}
 .osd-bottom .timeline {
   display: block;
+  position: relative;
   width: 100%;
-  height: 74px;
-  margin-bottom: 14px;
-  padding: 0 20px;
+  height: 66px;
+  padding: 0;
   border-color: transparent;
   background: transparent;
   color: #ffffff;
+  font-size: 28px;
+  font-weight: bold;
 }
-.osd-bottom .timeline:focus {
-  border-color: #ffffff;
+.timeline .time,
+.timeline .total {
+  position: absolute;
+  top: 0;
+  line-height: 54px;
+}
+.timeline .time {
+  left: 8px;
+}
+.timeline .total {
+  right: 8px;
 }
 .timeline .track {
-  float: left;
-  width: 1290px;
-  height: 16px;
-  margin-top: 23px;
-  overflow: hidden;
-  border-radius: 8px;
-  background: #4a5e52;
+  position: absolute;
+  left: 230px;
+  right: 180px;
+  top: 24px;
+  height: 6px;
+  background: #4d4d4d;
 }
 .timeline .fill {
   display: block;
   width: 0;
   height: 100%;
-  background: #7ee29c;
+  background: #ffffff;
 }
-.timeline .time {
-  float: right;
-  line-height: 62px;
-  font-size: 30px;
+.timeline .knob {
+  position: absolute;
+  left: 0;
+  top: -7px;
+  width: 6px;
+  height: 20px;
+  margin-left: -3px;
+  background: #ffffff;
 }
-.controls .control {
-  width: 320px;
-  height: 72px;
-  margin: 0 8px;
-  font-size: 28px;
+.osd-bottom .timeline:focus {
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.08);
+}
+.timeline:focus .track {
+  top: 22px;
+  height: 10px;
+}
+.timeline:focus .knob {
+  top: -9px;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  border-radius: 14px;
+}
+.controls {
+  height: 150px;
+  margin-top: 6px;
+}
+#player .control {
+  width: 108px;
+  height: 108px;
+  margin: 0 22px;
+  padding: 22px;
+  vertical-align: middle;
+  border-color: transparent;
+  border-radius: 54px;
+  background: transparent;
+  color: #ffffff;
+}
+#player .control.toggle {
+  width: 146px;
+  height: 146px;
+  padding: 34px;
+  border-radius: 73px;
+  background: #2e2e2e;
+}
+.control svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+/* The cursor wins over every style above. */
+#player .pill:focus,
+#player .control:focus {
+  border-color: #ffffff;
+  background: #ffffff;
+  color: #111111;
 }
 .osd-bottom .hint {
-  margin-top: 12px;
-  font-size: 20px;
+  font-size: 19px;
+  color: #9a9a9a;
 }
 #player .panel {
   display: none;
@@ -573,6 +800,26 @@ body.preparing #catalog {
 .panel .channel:focus {
   border-color: #ffffff;
 }
+#player .panel.cast {
+  width: 1860px;
+}
+.cast .person {
+  float: left;
+  width: 32%;
+  height: 86px;
+  margin: 0 0.66%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 86px;
+  font-size: 32px;
+  color: #ffffff;
+}
+#player .cast .pill {
+  position: absolute;
+  left: 860px;
+  bottom: 60px;
+}
 #player .panel.failure {
   left: 360px;
   top: 200px;
@@ -585,7 +832,7 @@ body.preparing #catalog {
 .failure .reason {
   color: #ffd9a0;
 }
-.failure .control {
+.failure .choice {
   width: 340px;
   height: 80px;
   margin: 10px 14px;
