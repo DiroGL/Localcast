@@ -10,9 +10,15 @@
   var CONTINUE = 'continue';
   var KEPT_FAVORITES = 200;
   var KEPT_CASTS = 60;
-  // Cards that fit across, and rows on screen.
-  var COLUMNS = 5;
-  var VISIBLE = 3;
+  // Cards that fit across and how tall a row is: films and series are shown as posters.
+  var WIDE = { columns: 5, height: 258 };
+  var POSTERS = { columns: 7, height: 388 };
+  // The height the rows have on screen.
+  var ROOM = 780;
+  // Rows fetched beyond those on screen, so that they are whole when the cursor gets there.
+  var AHEAD = 2;
+  // Pictures that take longer than this do not hold the screen back.
+  var PICTURE_WAIT = 7000;
   // Rows whose contents stay in memory.
   var KEPT_ROWS = 12;
   // The cursor has to rest before the rows it passed are asked for.
@@ -30,6 +36,7 @@
   };
   // The menu across the top. "Más" is not a section: it offers the rest.
   var TABS = [
+    { id: 'tv', label: 'Todos los canales' },
     { id: 'futbol', label: 'Fútbol' },
     { id: 'calendar', label: 'Calendario deportivo' },
     { id: 'basket', label: 'Baloncesto' },
@@ -39,6 +46,8 @@
     { id: 'more', label: 'Más' },
   ];
   var MORE = TABS.length - 1;
+  // The section the application opens on.
+  var START = 1;
   // The provider's folder of Spanish sports mixes everything: the sport sections take from it,
   // by the name of each channel, folders of their own.
   var SPANISH_SPORTS = /deport[a-z]* *espa/i;
@@ -86,6 +95,18 @@
     /deport|sport|f[uú]tbol|liga|motor|moto ?gp|f[oó]rmula|nascar|ciclis|rugby|golf/i,
     /(f1|nba|nfl|nhl|mlb|ufc|mma|wwe)|tenn?is|p[aá]del|box(eo|ing)|basket|baloncesto/i,
   ];
+
+  // One loading screen, from the moment the application opens: a section is shown whole.
+  var cover = document.getElementById('loading');
+
+  function showCover(mode, text) {
+    cover.className = mode;
+    cover.querySelector('.loading-text').textContent = text;
+  }
+
+  function hideCover() {
+    cover.className = 'off';
+  }
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -320,6 +341,7 @@
     settings.error = '';
     // Cards already drawn, or being fetched ahead of the cursor.
     settings.nodes = {};
+    settings.shape = settings.type === 'movies' || settings.type === 'series' ? POSTERS : WIDE;
     return settings;
   }
 
@@ -328,8 +350,20 @@
     row.item = Math.max(0, Math.min(total - 1, row.item));
     var before = row.left;
     if (row.item < row.left) row.left = row.item;
-    else if (row.item >= row.left + COLUMNS) row.left = row.item - COLUMNS + 1;
+    else if (row.item >= row.left + row.shape.columns) row.left = row.item - row.shape.columns + 1;
     return before !== row.left;
+  }
+
+  // How many rows fit on screen, counting from the one with the cursor.
+  function onScreen(kind) {
+    var height = 0;
+    var count = 0;
+    for (var r = kind.row; r < kind.rows.length; r++) {
+      height += kind.rows[r].shape.height;
+      if (count && height > ROOM) break;
+      count++;
+    }
+    return count;
   }
 
   function indexById(list, id) {
@@ -373,8 +407,11 @@
       }),
       favorites: view({ key: 'favorites', type: 'favorites', label: 'Favoritos' }),
     };
-    var tab = 'futbol';
-    var tabFocus = 0;
+    var tab = TABS[START].id;
+    var tabFocus = START;
+    // Set while the loading screen covers a section that is not whole yet.
+    var arriving = null;
+    var started = false;
     // Where the cursor is: the menu, the button of an open series, or the rows.
     var zone = 'tabs';
     var guide = LocalcastGuide.create(host.askAside);
@@ -432,7 +469,7 @@
     }
 
     function markTabs() {
-      var chosen = tab === 'tv' || tab === 'favorites' ? 'more' : tab;
+      var chosen = tab === 'favorites' ? 'more' : tab;
       for (var i = 0; i < TABS.length; i++)
         nodes.tabs[i].className = TABS[i].id === chosen ? 'tab selected' : 'tab';
     }
@@ -450,22 +487,27 @@
       }
     }
 
-    // The pictures worth trying, best first. A film or series has a wide one and an upright
-    // one; a channel has its own, the same without the encryption that old televisions may not
-    // manage, and that of an equivalent channel.
-    function pictures(data) {
+    // The pictures worth trying, best first. A poster takes the upright one of the film or
+    // series; a still takes the wide one. A channel has its own, the same without the
+    // encryption that old televisions may not manage, and that of an equivalent channel. The
+    // size asked for is somewhat larger than the card: sharp, and quick to arrive.
+    function pictures(data, poster) {
       var list = [];
       function add(url) {
         if (web(url) && !broken[url] && list.indexOf(url) === -1) list.push(url);
       }
-      if (web(data.backdrop)) {
-        add(sized(data.backdrop, 'w780'));
-        add(data.backdrop);
+      function both(url, width) {
+        if (!web(url)) return;
+        add(sized(url, width));
+        add(url);
       }
-      if (web(data.image)) {
-        add(sized(data.image, data.type === 'tv' ? 'w300' : 'w500'));
-        add(data.image);
-        if (data.type === 'tv') add(data.image.replace(/^https:/i, 'http:'));
+      if (poster) {
+        both((data.series && data.series.image) || data.image, 'w342');
+        both(data.backdrop, 'w500');
+      } else {
+        both(data.backdrop, 'w500');
+        both(data.image, data.type === 'tv' ? 'w300' : 'w500');
+        if (data.type === 'tv' && web(data.image)) add(data.image.replace(/^https:/i, 'http:'));
       }
       if (data.type === 'tv') {
         var base = baseOf(data.title);
@@ -476,28 +518,37 @@
       return list;
     }
 
-    // The card is complete without a picture; one that really arrives changes its layout,
-    // according to its shape.
-    function art(card, data) {
-      var waiting = pictures(data);
+    // The card is complete without a picture; one that really arrives changes its layout.
+    function art(card, data, poster) {
+      var waiting = pictures(data, poster);
       if (!waiting.length) return;
       var frame = element('span', 'art');
       var picture = element('img', 'arriving');
       var asked = waiting.shift();
       picture.alt = '';
+      card.pending = true;
+      function settled() {
+        card.pending = false;
+        check();
+      }
       picture.onload = function () {
         picture.className = '';
         var layout = 'wide';
-        if (data.type === 'tv') layout = 'has-logo';
+        if (poster) layout = 'poster pictured';
+        else if (data.type === 'tv') layout = 'has-logo';
         else if (picture.naturalHeight > picture.naturalWidth) layout = 'upright';
         card.className = 'card ' + layout;
+        settled();
       };
       picture.onerror = function () {
         broken[asked] = true;
         if (waiting.length) {
           asked = waiting.shift();
           picture.src = asked;
-        } else if (frame.parentNode === card) card.removeChild(frame);
+        } else {
+          if (frame.parentNode === card) card.removeChild(frame);
+          settled();
+        }
       };
       picture.src = asked;
       frame.appendChild(picture);
@@ -540,11 +591,21 @@
       card.appendChild(bar);
     }
 
+    // A film or series is its poster; the name is only read when there is none.
+    function posterFace(card, data) {
+      card.className = 'card poster';
+      words(card, data.title, data.title.length > 22);
+      art(card, data, true);
+      if (data.rating) card.appendChild(element('span', 'rating', '★ ' + data.rating));
+      progressBar(card, LocalcastPlayer.saved(data.id));
+    }
+
     function makeCard(kind, row, index) {
       var data = row.items[index];
       var node = element('button', 'card');
       node.type = 'button';
-      if (data.type === 'tv') channelFace(node, data);
+      if (row.shape === POSTERS) posterFace(node, data);
+      else if (data.type === 'tv') channelFace(node, data);
       else if (data.type === 'events') eventFace(node, data);
       else {
         art(node, data);
@@ -599,15 +660,17 @@
       if (!kind.rows) return;
       ahead = setTimeout(function () {
         if (!shown(kind) || !kind.rows) return;
-        for (var r = kind.row; r < Math.min(kind.rows.length, kind.row + VISIBLE + 1); r++) {
+        var end = Math.min(kind.rows.length, kind.row + onScreen(kind) + AHEAD);
+        for (var r = kind.row; r < end; r++) {
           var row = kind.rows[r];
           if (!row.items) continue;
+          var across = row.shape.columns;
           var first = Math.max(0, row.left - 2);
-          var last = Math.min(row.items.length, row.left + COLUMNS * 2 + 1);
+          var last = Math.min(row.items.length, row.left + across * 2 + 1);
           for (var i = first; i < last; i++) cached(kind, row, i);
           var indexes = Object.keys(row.nodes);
           for (var k = 0; k < indexes.length; k++)
-            if (indexes[k] < first - COLUMNS * 2 || indexes[k] >= last + COLUMNS * 2)
+            if (indexes[k] < first - across * 2 || indexes[k] >= last + across * 2)
               delete row.nodes[indexes[k]];
         }
       }, 150);
@@ -623,12 +686,14 @@
       function add(row) {
         var block = element('div', 'row');
         block.appendChild(element('p', 'row-title', row.name));
-        var strip = element('div', 'strip ' + (row.type || kind.type));
+        var shape = row.shape === POSTERS ? ' posters' : '';
+        if (shape) block.className = 'row tall';
+        var strip = element('div', 'strip ' + (row.type || kind.type) + shape);
         var line = [];
         if (!row.items) line.push(waitingCard(kind, row));
         else {
           // One more than fits: what is half seen says that the row goes on.
-          var last = Math.min(row.items.length, row.left + COLUMNS + 1);
+          var last = Math.min(row.items.length, row.left + row.shape.columns + 1);
           for (var i = row.left; i < last; i++) line.push(cached(kind, row, i));
         }
         for (var n = 0; n < line.length; n++) strip.appendChild(line[n]);
@@ -636,9 +701,57 @@
         nodes.rows.appendChild(block);
         nodes.lines.push(line);
       }
-      var end = Math.min(kind.rows.length, kind.row + VISIBLE);
+      var end = kind.row + onScreen(kind);
       for (var r = kind.row; r < end; r++) add(kind.rows[r]);
       prepare();
+    }
+
+    // Whether what the section shows first has arrived, apart from its pictures.
+    function answered(kind) {
+      if (!kind.rows) {
+        if (kind === sections.calendar) return !agenda.building;
+        return !(loading && loading.kind === kind);
+      }
+      var end = Math.min(kind.rows.length, kind.row + onScreen(kind) + 1);
+      for (var r = kind.row; r < end; r++) {
+        // A failure is something to show too.
+        if (kind.rows[r].state === 'failed') return true;
+        if (!kind.rows[r].items) return false;
+      }
+      return true;
+    }
+
+    function pictured() {
+      for (var r = 0; r < nodes.lines.length; r++)
+        for (var c = 0; c < nodes.lines[r].length; c++) if (nodes.lines[r][c].pending) return false;
+      return true;
+    }
+
+    function uncover() {
+      if (arriving) clearTimeout(arriving.timer);
+      arriving = null;
+      started = true;
+      hideCover();
+    }
+
+    // The loading screen leaves once everything it covers can be seen at once.
+    function check() {
+      if (!arriving) return;
+      var kind = current();
+      var whole = answered(kind);
+      if (whole && (!kind.rows || pictured())) {
+        uncover();
+        return;
+      }
+      var text = 'Cargando ' + kind.label + '…';
+      if (kind === sections.calendar && kind.message) text = kind.message;
+      showCover(started ? 'section' : 'boot', text);
+      if (whole && !arriving.timer) arriving.timer = setTimeout(uncover, PICTURE_WAIT);
+    }
+
+    function arrive() {
+      if (arriving) clearTimeout(arriving.timer);
+      arriving = { timer: null };
     }
 
     // first: the row's name, or the episode's inside an open series.
@@ -748,7 +861,7 @@
       var kept = kind.rows[0] && kind.rows[0].id === CONTINUE ? kind.rows.shift() : null;
       var items = continueItems(kind.type);
       if (items.length) {
-        var row = makeRow({ id: CONTINUE, name: 'Seguir viendo', items: items });
+        var row = makeRow({ id: CONTINUE, type: kind.type, name: 'Seguir viendo', items: items });
         if (kept) row.item = kept.item;
         scrollRow(row);
         kind.rows.unshift(row);
@@ -799,7 +912,12 @@
       for (var h = 0; h < headings.length; h++) {
         var items = agendaFor(agenda.events, headings[h][0]);
         if (!items.length) continue;
-        var row = makeRow({ id: headings[h][0], name: headings[h][1], items: items });
+        var row = makeRow({
+          id: headings[h][0],
+          type: 'events',
+          name: headings[h][1],
+          items: items,
+        });
         var old = before[indexById(before, row.id)];
         if (old) {
           row.item = old.item;
@@ -831,10 +949,9 @@
       nodes = { tabs: [], lines: [] };
       var top = element('div', 'topbar');
       var logo = element('img', 'logo');
-      logo.src = 'icon.png';
+      logo.src = 'logo.png';
       logo.alt = '';
       top.appendChild(logo);
-      top.appendChild(element('span', 'brand', 'localcast.'));
       function addTab(index) {
         var node = element('button', 'tab', TABS[index].label);
         node.type = 'button';
@@ -880,8 +997,10 @@
       nodes.note = element('p', 'note');
       root.appendChild(nodes.note);
       refresh();
+      if (!started) arrive();
       draw();
       openByItself();
+      check();
     }
 
     // A newer request replaces the previous one, which must not stay "loading" for ever.
@@ -936,7 +1055,10 @@
     function failedSection(kind) {
       return function (message) {
         kind.message = message + ' Pulsa OK para volver a intentarlo.';
-        if (shown(kind)) draw();
+        if (shown(kind)) {
+          draw();
+          check();
+        }
       };
     }
 
@@ -947,6 +1069,7 @@
         rows.push(
           makeRow({
             id: folders[i].id,
+            type: kind.type,
             name: folders[i].name,
             category: folders[i].category || folders[i].id,
             match: folders[i].match,
@@ -961,6 +1084,7 @@
       if (follow && zone === 'tabs' && kind.rows) zone = 'rows';
       draw();
       pump();
+      check();
     }
 
     function loadFolders() {
@@ -1006,7 +1130,7 @@
       clearTimeout(rowTimer);
       var kind = current();
       if (detail || !kind.rows || !kind.itemAction || loading) return;
-      var end = Math.min(kind.rows.length, kind.row + VISIBLE);
+      var end = Math.min(kind.rows.length, kind.row + onScreen(kind) + AHEAD);
       for (var r = kind.row; r < end; r++) {
         var row = kind.rows[r];
         if (row.items || row.state === 'loading') continue;
@@ -1038,7 +1162,7 @@
         var old = filled.shift();
         var place = kind.rows.indexOf(old);
         // One on screen stays, whatever its age.
-        if (place >= kind.row && place < kind.row + VISIBLE) {
+        if (place >= kind.row && place < kind.row + onScreen(kind) + AHEAD) {
           filled.push(old);
           return;
         }
@@ -1066,7 +1190,10 @@
         scrollRow(row);
         forgetOld(kind, row);
       }
-      if (shown(kind)) draw();
+      if (shown(kind)) {
+        draw();
+        check();
+      }
     }
 
     function loadRow(kind, row) {
@@ -1090,7 +1217,10 @@
         function (message) {
           row.state = 'failed';
           row.error = message;
-          if (shown(kind)) draw();
+          if (shown(kind)) {
+            draw();
+            check();
+          }
         }
       );
       if (loading === ticket) ticket.row = row;
@@ -1199,11 +1329,14 @@
         if (shown(kind)) {
           drawRows();
           drawHero();
+          // What is being waited for is also told on the loading screen.
+          if (agenda.building) check();
         }
       }
       function give(text) {
         agenda.building = false;
         say(text);
+        if (shown(kind)) check();
       }
       // A failed question leaves its own message; the calendar is no longer on its way.
       function failed(message) {
@@ -1279,6 +1412,7 @@
         if (!shown(kind)) return;
         if (follow && zone === 'tabs' && kind.rows) zone = 'rows';
         draw();
+        check();
       }
 
       function channelsOf(category) {
@@ -1395,8 +1529,10 @@
       open.cast = [];
       detail = open;
       zone = 'tabs';
+      arrive();
       draw();
       loadSeries(open);
+      check();
     }
 
     function loadSeries(open) {
@@ -1414,7 +1550,10 @@
         var list = seasons(open.series, data);
         if (!list.length) {
           open.message = 'El proveedor no ofrece episodios de esta serie.';
-          if (shown(open)) draw();
+          if (shown(open)) {
+            draw();
+            check();
+          }
           return;
         }
         open.rows = list;
@@ -1429,12 +1568,14 @@
         if (!shown(open)) return;
         if (follow) zone = 'rows';
         draw();
+        check();
       }
       request(open, parameters, valid, done, failedSection(open));
     }
 
     function closeSeries() {
       interrupt();
+      uncover();
       detail = null;
       zone = 'rows';
       refresh();
@@ -1604,8 +1745,10 @@
         else if (!agenda.building) kind.rows = null;
       }
       zone = kind.rows ? 'rows' : 'tabs';
+      arrive();
       draw();
       openByItself();
+      check();
     }
 
     // A section reached from "Más".
@@ -1616,6 +1759,7 @@
       follow = true;
       if (current() === sections.favorites) buildFavorites(sections.favorites);
       if (current().rows) zone = 'rows';
+      arrive();
       attach();
     }
 
@@ -1634,7 +1778,6 @@
       host.dialog(
         'Más',
         [
-          section('Todos los canales', 'tv'),
           section('Favoritos', 'favorites'),
           { label: 'Mi PC', open: host.openPC },
           {
@@ -1735,8 +1878,8 @@
         else enter(detail ? 'action' : 'tabs');
       } else if (code === CODE.down) {
         if (kind.row < kind.rows.length - 1) goToRow(kind.row + 1);
-      } else if (code === CODE.channelUp) goToItem(row.item - COLUMNS);
-      else if (code === CODE.channelDown) goToItem(row.item + COLUMNS);
+      } else if (code === CODE.channelUp) goToItem(row.item - row.shape.columns);
+      else if (code === CODE.channelDown) goToItem(row.item + row.shape.columns);
       else if (code === CODE.ok) {
         if (row.items) choose();
         else retry(row);
@@ -1747,7 +1890,22 @@
       }
     }
 
+    // What the loading screen covers cannot be chosen; the menu stays at hand.
+    function coveredKey(code) {
+      if (zone === 'tabs') return code === CODE.down;
+      if (code === CODE.back || code === CODE.up) {
+        follow = false;
+        started = true;
+        zone = 'tabs';
+        focus();
+        drawHero();
+        check();
+      }
+      return true;
+    }
+
     function key(code) {
+      if (arriving && coveredKey(code)) return;
       follow = code === CODE.ok;
       if (zone === 'rows' && current().rows) rowKey(code);
       else if (zone === 'action') actionKey(code);
@@ -1765,6 +1923,8 @@
 
   window.LocalcastBrowse = {
     create: create,
+    // Any other screen: a dialog, the sign-in or "Mi PC".
+    uncover: hideCover,
     forget: function () {
       localStorage.removeItem(FAVORITES);
       localStorage.removeItem(RECENT);

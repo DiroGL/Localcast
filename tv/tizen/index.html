@@ -11,8 +11,15 @@
     <div id="banner"></div>
     <div id="player"></div>
     <div id="catalog"></div>
+    <!-- Painted before any script runs: what greets while the application starts. -->
+    <div id="loading" class="boot">
+      <img src="logo.png" alt="" />
+      <p class="loading-name">localcast.</p>
+      <div class="loading-bar"><span></span></div>
+      <p class="loading-text">Cargando…</p>
+    </div>
     <main id="setup" style="display: none">
-      <img src="icon.png" alt="" />
+      <img src="logo.png" alt="" />
       <h1>Localcast</h1>
       <label for="address">Dirección IP del ordenador</label>
       <input id="address" type="text" readonly tabindex="-1" />

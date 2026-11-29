@@ -36,6 +36,7 @@
 
   // Every screen is a heading, optional rows of buttons and an optional note.
   function show(title, back, note) {
+    LocalcastBrowse.uncover();
     root.textContent = '';
     root.appendChild(element('h2', '', title));
     var body = element('div', 'body');
@@ -176,7 +177,7 @@
     current.body.className = 'body account';
     var brand = element('div', 'login-brand');
     var logo = element('img');
-    logo.src = 'icon.png';
+    logo.src = 'logo.png';
     logo.alt = '';
     brand.appendChild(logo);
     brand.appendChild(element('span', '', 'localcast.'));
@@ -327,6 +328,7 @@
   }
 
   function openPC() {
+    LocalcastBrowse.uncover();
     shell.pc = true;
     root.style.display = 'none';
     setup.style.display = '';

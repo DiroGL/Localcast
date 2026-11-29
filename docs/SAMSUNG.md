@@ -8,7 +8,7 @@
 
 El 28 de noviembre de 2026, una app temporal con AVPlay abrió desde el UE50J5500 un canal TS y una película MKV directamente del proveedor del usuario, quien confirmó imagen y sonido en ambos. Con la emisión del ordenador activa los dos fallaban con `PLAYER_ERROR_CONNECTION_FAILED`; al detenerla funcionaron, lo que apunta (sin demostrarlo) a un límite de conexiones de la cuenta. Es una sola muestra de cada tipo: no garantiza otros códecs de vídeo o audio. La app de prueba se desinstaló y la app 1.1.0 de entonces aún necesitaba el ordenador.
 
-## Catálogo en el televisor (desde 1.2.0; Series, Favoritos y reproductor renovado en 1.6.0; interfaz revisada en 1.7.0; deporte y guía en 1.8.0; filas en 1.9.0)
+## Catálogo en el televisor (desde 1.2.0; Series, Favoritos y reproductor renovado en 1.6.0; interfaz revisada en 1.7.0; deporte y guía en 1.8.0; filas en 1.9.0; carga completa y carteles en 1.10.0)
 
 Sin sesión, la app abre **Iniciar sesión** (con un botón **Mi PC** que no necesita cuenta). Con sesión guardada entra en el catálogo, con un diseño parecido al del ordenador: **TV**, **Series**, **Películas**, **Favoritos**, **Mi PC** y **Cerrar sesión** arriba, las carpetas a la izquierda y sus carátulas a la derecha. La rejilla avanza al bajar, los botones de canal pasan de página y se recuerda la posición. Las tarjetas de películas y series llevan etiqueta, la valoración del proveedor en las películas, una barra si quedaron a medias y las iniciales cuando falta la imagen. TV, Series y Películas usan la API compatible con Xtream del proveedor del usuario y se reproducen directamente con AVPlay.
 
@@ -36,6 +36,14 @@ Sin sesión, la app abre **Iniciar sesión** (con un botón **Mi PC** que no nec
 - **Seguir viendo** (Cine y Series): lo que quedó a medias, solo en el televisor y sin direcciones de la cuenta (`localcast.recent`, 30 como máximo). Un episodio abre su serie en ese punto. Lo empezado antes de la 1.9.0 no aparece hasta volver a reproducirlo.
 - **Inicio de sesión:** muestra el logotipo. La pantalla **Mi PC** ya no se ve mientras la app arranca.
 
+**Cambios de la 1.10.0** (sustituyen a lo anterior sobre el menú, las tarjetas de cine y series, los tamaños de imagen, las filas pedidas y el fondo):
+
+- **Menú:** el rótulo «localcast.» deja su sitio a **Todos los canales**; queda el logotipo. La app sigue abriendo en Fútbol y **Más** ofrece Favoritos, Mi PC y Cerrar sesión.
+- **Cine y Series:** carteles verticales enteros (220×330, siete y parte del octavo, dos filas). De `image.tmdb.org` se pide w342 para carteles, w500 para imágenes apaisadas y w300 para logotipos. Con otros servidores se usa el archivo tal como viene.
+- **Carga:** una pantalla de carga cubre el arranque y cada sección nueva hasta que están las filas visibles, la siguiente y sus imágenes en pantalla. Las imágenes que tardan más de 7 s dejan de esperarse. Mientras tanto el menú sigue disponible. Se piden por adelantado dos filas más de las visibles, de una en una; al bajar deprisa aún puede verse una fila cargando.
+- **Logotipo:** `icon.png` mide 512×423, el tamaño de icono de TV de Samsung (antes 256×256), y la app usa `logo.png` (512×512). Salen de `docs/branding/localcast-master.png`.
+- **Fondo:** degradado azul oscuro en lugar de la fotografía de cabecera (`header.jpg`, retirada).
+
 **Reproductor (`player.js`).** Tiempo actual, barra y duración; debajo, retroceder 10 s, pausa y avanzar 10 s en botones redondos (en directo: canal anterior, pausa y siguiente). Encima van los botones pequeños: Reparto (solo si el proveedor da nombres), Desde el principio, Siguiente episodio, Lista de canales, favorito y Salir. Se ocultan a los 5 s, salvo en pausa.
 
 - Con los controles ocultos, izquierda y derecha eligen el minuto (10 s; 30 s y 60 s si se repite) y se salta al dejar de pulsar o con OK; **Volver** cancela el salto pendiente. Con ellos visibles, las flechas recorren los botones y la barra.
@@ -55,7 +63,7 @@ Teclado (desde 1.4.0): arriba y abajo van a la tecla que queda debajo o encima, 
 
 **Dirección ya configurada:** `tv/tizen/provider.js` está vacío en el repositorio. Para tu propio televisor, mete en el paquete una copia con `window.LocalcastProvider = 'https://servidor:puerto';` sin modificar el archivo del repositorio. Ese `.wgt` identifica a tu proveedor: no lo publiques. Si el proveedor cambia de dirección hay que volver a crear el paquete. Una sesión ya guardada en el televisor conserva su dirección.
 
-Sin incluir: búsqueda, guía, Catch up, subtítulos, elección de audio, número de elementos por carpeta (habría que descargar el catálogo entero) ni filtro de contenido para adultos (la opción del ordenador no se aplica). El usuario confirmó que la 1.5.0 funciona en el aparato. La 1.6.0 se instaló y sus fotos muestran el catálogo de TV. **Pendiente de comprobar en el televisor:** el reproductor renovado, Series y la reproducción de episodios, el reparto, el botón amarillo, la rapidez de las imágenes y la fluidez; y de la 1.7.0 a la 1.9.0, todo (la 1.8.0 se instaló, sin que conste su prueba): además de la fluidez de las filas y si el proveedor da imágenes apaisadas, en particular si el proveedor da guía y con qué contenido, si cargan los logotipos, el recorte de nombres a varias líneas en el motor de 2015, la legibilidad a distancia y si el televisor recorta los bordes. Las pruebas (`tests/browser/tizen-catalog.spec.ts`) usan un proveedor y un reproductor simulados en un navegador moderno. Desde el ordenador, una consulta directa de prueba recibió 403, mientras la función Catch up de Localcast sí obtuvo canales.
+Sin incluir: búsqueda, guía, Catch up, subtítulos, elección de audio, número de elementos por carpeta (habría que descargar el catálogo entero) ni filtro de contenido para adultos (la opción del ordenador no se aplica). El usuario confirmó que la 1.5.0 funciona en el aparato. La 1.6.0 se instaló y sus fotos muestran el catálogo de TV. **Pendiente de comprobar en el televisor** (también todo lo de la 1.10.0)**:** el reproductor renovado, Series y la reproducción de episodios, el reparto, el botón amarillo, la rapidez de las imágenes y la fluidez; y de la 1.7.0 a la 1.9.0, todo (la 1.8.0 se instaló, sin que conste su prueba): además de la fluidez de las filas y si el proveedor da imágenes apaisadas, en particular si el proveedor da guía y con qué contenido, si cargan los logotipos, el recorte de nombres a varias líneas en el motor de 2015, la legibilidad a distancia y si el televisor recorta los bordes. Las pruebas (`tests/browser/tizen-catalog.spec.ts`) usan un proveedor y un reproductor simulados en un navegador moderno. Desde el ordenador, una consulta directa de prueba recibió 403, mientras la función Catch up de Localcast sí obtuvo canales.
 
 ## Instalación
 
@@ -81,7 +89,7 @@ No se publica en la tienda de Samsung.
 
 En el UE50J5500, con la extensión Tizen para VS Code, fallaron `tz install`, `sdb install` y **Permit to install applications** (intentaba copiar a la raíz del televisor). Esto funcionó, con un certificado **Samsung** para TV cuyo perfil se llama `Localcast`. En el televisor, la **Host PC IP** debe coincidir exactamente con la del ordenador; el cambio no se aplicó hasta reiniciarlo.
 
-1. Crea un `.zip` con `config.xml`, `index.html`, `guide.js`, `player.js`, `browse.js`, `catalog.js`, `app.js`, `provider.js`, `style.css`, `icon.png` y `header.jpg` de `tv/tizen/` en la raíz, y renómbralo `unsigned.wgt`.
+1. Crea un `.zip` con `config.xml`, `index.html`, `guide.js`, `player.js`, `browse.js`, `catalog.js`, `app.js`, `provider.js`, `style.css`, `icon.png` y `logo.png` de `tv/tizen/` en la raíz, y renómbralo `unsigned.wgt`.
 2. Fírmalo: `tz pack -t wgt -s Localcast -b unsigned.wgt -o Localcast.wgt .`
 3. Copia el permiso y el paquete, e instala. `tz` y `sdb` están en `.tizen-extension-platform/server/sdktools/data/tools/`; `PERFIL` es la carpeta del certificado y `TELEVISOR` lo muestra `sdb devices`. El permiso cambia qué apps firmadas admite el televisor.
 

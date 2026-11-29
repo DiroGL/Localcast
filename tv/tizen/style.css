@@ -1,6 +1,6 @@
 body {
   margin: 0;
-  background: #0f1012;
+  background: #0a0f1c;
   color: #eceef1;
   font-family: sans-serif;
   text-align: center;
@@ -118,6 +118,84 @@ body.playing main {
 #catalog .row {
   margin-bottom: 8px;
 }
+/* One loading screen for the start and for each section; for a section the menu stays. */
+#loading {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  width: 1920px;
+  height: 1080px;
+  background: #0a0f1c;
+  background: -webkit-linear-gradient(top, #14264a, #0a0f1c 60%, #06080e);
+  background: linear-gradient(to bottom, #14264a, #0a0f1c 60%, #06080e);
+  text-align: center;
+}
+#loading.off,
+body.playing #loading,
+body.preparing #loading {
+  display: none;
+}
+#loading img {
+  display: block;
+  width: 320px;
+  height: 320px;
+  margin: 0 auto 20px;
+  padding-top: 220px;
+}
+#loading .loading-name {
+  margin: 0 0 46px;
+  font-size: 68px;
+  font-weight: bold;
+  color: #ffffff;
+}
+#loading.section {
+  top: 102px;
+  height: 978px;
+  background: #0a0f1c;
+}
+#loading.section img {
+  width: 160px;
+  height: 160px;
+  margin-bottom: 44px;
+  padding-top: 250px;
+}
+#loading.section .loading-name {
+  display: none;
+}
+.loading-bar {
+  width: 420px;
+  height: 8px;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #233150;
+}
+.loading-bar span {
+  display: block;
+  width: 150px;
+  height: 8px;
+  border-radius: 4px;
+  background: #019df4;
+  -webkit-animation: sweep 1.2s ease-in-out infinite alternate;
+  animation: sweep 1.2s ease-in-out infinite alternate;
+}
+@-webkit-keyframes sweep {
+  to {
+    -webkit-transform: translateX(270px);
+  }
+}
+@keyframes sweep {
+  to {
+    transform: translateX(270px);
+  }
+}
+#loading .loading-text {
+  max-width: 1400px;
+  margin: 30px auto 0;
+  font-size: 30px;
+  color: #b8c4dc;
+}
 .login-brand {
   height: 92px;
 }
@@ -184,7 +262,9 @@ body.preparing #catalog {
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background: #0f1012;
+  background: #0a0f1c;
+  background: -webkit-linear-gradient(top, #172c55, #0a0f1c 46%, #06080e);
+  background: linear-gradient(to bottom, #172c55, #0a0f1c 46%, #06080e);
   text-align: left;
 }
 .icon svg {
@@ -200,22 +280,13 @@ body.preparing #catalog {
   top: 0;
   width: 1920px;
   height: 100px;
-  border-bottom: 2px solid #2d3036;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.1);
 }
 .topbar .logo {
   float: left;
-  width: 56px;
-  height: 56px;
-  margin: 28px 14px 0 48px;
-}
-.topbar .brand {
-  float: left;
-  width: 290px;
-  padding-top: 8px;
-  line-height: 96px;
-  font-size: 36px;
-  font-weight: bold;
-  color: #f4f5f7;
+  width: 66px;
+  height: 66px;
+  margin: 24px 28px 0 48px;
 }
 .topbar .tab {
   float: left;
@@ -231,7 +302,7 @@ body.preparing #catalog {
   color: #b9bec7;
 }
 .topbar .tab.selected {
-  background: #3a3c40;
+  background: #2c3b5e;
   color: #ffffff;
 }
 .topbar .tab:focus {
@@ -245,16 +316,14 @@ body.preparing #catalog {
   left: 0;
   top: 102px;
   width: 1824px;
-  height: 170px;
+  height: 160px;
   padding: 0 48px;
   overflow: hidden;
-  background: #0f1012 url(header.jpg) no-repeat right center;
-  background-size: cover;
 }
 #catalog .hero h2 {
   width: 1380px;
   margin: 0;
-  padding-top: 14px;
+  padding-top: 8px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -322,13 +391,16 @@ body.preparing #catalog {
 .rows {
   position: absolute;
   left: 0;
-  top: 272px;
+  top: 262px;
   width: 1920px;
-  height: 760px;
+  height: 818px;
   overflow: hidden;
 }
 .rows .row {
   height: 250px;
+}
+.rows .row.tall {
+  height: 380px;
 }
 #catalog .rows .row-title {
   margin: 0;
@@ -356,9 +428,12 @@ body.preparing #catalog {
   margin: 0 14px 0 0;
   padding: 0;
   overflow: hidden;
-  border-color: #1c1e22;
+  border-color: transparent;
   border-radius: 12px;
-  background: #1f2126;
+  background-color: #1b2438;
+  background-image: -webkit-linear-gradient(top, #243252, #141b2c);
+  background-image: linear-gradient(to bottom, #243252, #141b2c);
+  background-clip: padding-box;
   color: #ffffff;
   text-align: center;
 }
@@ -382,8 +457,6 @@ body.preparing #catalog {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  -webkit-transition: opacity 0.2s;
-  transition: opacity 0.2s;
 }
 .card .art img.arriving {
   opacity: 0;
@@ -459,10 +532,10 @@ body.preparing #catalog {
   top: 6px;
   width: 306px;
   height: 100px;
-  background: #0a0b0d;
+  background: #080c16;
 }
 .card.has-logo .title {
-  top: 124px;
+  top: 119px;
 }
 .card.has-logo .name {
   max-height: 28px;
@@ -524,6 +597,55 @@ body.preparing #catalog {
 .card.upright .meta {
   left: 128px;
   width: 180px;
+}
+/* Films and series: the poster, whole and as large as two rows allow. */
+.rows .strip.posters {
+  height: 330px;
+}
+.rows .strip.posters .card {
+  width: 220px;
+  height: 330px;
+  margin-right: 18px;
+}
+.rows .strip.posters .card.waiting {
+  width: 760px;
+}
+.card.poster .art {
+  width: 100%;
+  height: 100%;
+}
+.card.poster .art img {
+  object-fit: cover;
+}
+.card.poster .title {
+  left: 12px;
+  top: 150px;
+  width: 184px;
+}
+.card.poster .name {
+  max-height: 180px;
+  -webkit-line-clamp: 5;
+}
+.card.poster .long .name {
+  max-height: 180px;
+  line-height: 30px;
+  font-size: 24px;
+}
+.card.pictured .title {
+  display: none;
+}
+.card .rating {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  z-index: 2;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: rgba(8, 9, 11, 0.85);
+  line-height: 30px;
+  font-size: 20px;
+  font-weight: bold;
+  color: #ffd76a;
 }
 /* The calendar: when, what and where. */
 .card .when,
