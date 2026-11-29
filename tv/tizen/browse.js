@@ -2,6 +2,8 @@
 // their pictures on the right. Plain ES5 for the 2015 engine. Loads before catalog.js.
 (function () {
   var FAVORITES = 'localcast.favorites';
+  // The folder used last in each section, opened again on the way in.
+  var LAST_FOLDERS = 'localcast.folders';
   var KEPT_FAVORITES = 200;
   var KEPT_FOLDERS = 8;
   var KEPT_CASTS = 60;
@@ -27,7 +29,7 @@
   ];
   // How each type of content is drawn: cards in each row and rows on screen.
   var LAYOUT = {
-    tv: { columns: 5, rows: 3, style: 'live', badge: 'TV', one: 'canal', many: 'canales' },
+    tv: { columns: 5, rows: 3, style: 'live', one: 'canal', many: 'canales' },
     movies: {
       columns: 5,
       rows: 2,
@@ -58,7 +60,11 @@
     document: '<path d="M4 4c3 0 6 0 8 2 2-2 5-2 8-2v15c-3 0-6 0-8 2-2-2-5-2-8-2zM12 6v15"/>',
   };
   var THEMES = [
-    [/deport|sport|f[uú]tbol|liga|motor/i, 'sport'],
+    [/deport|sport|f[uú]tbol|liga|motor|moto ?gp|f[oó]rmula|nascar|ciclis|rugby|golf/i, 'sport'],
+    [
+      /\b(f1|nba|nfl|nhl|mlb|ufc|mma|wwe)\b|tenn?is|p[aá]del|box(eo|ing)|basket|baloncesto/i,
+      'sport',
+    ],
     [/infantil|kids|ni[ñn]os|animaci|dibujos|familia/i, 'child'],
     [/notici|news/i, 'news'],
     [/m[uú]sic/i, 'music'],
@@ -96,6 +102,30 @@
     var text = '';
     for (var i = 0; i < words.length && text.length < 2; i++) text += words[i].charAt(0);
     return text.toUpperCase() || '·';
+  }
+
+  // What tells apart channels of the same name: the picture quality and the copy, "(B)". Only
+  // what ends the name is moved into labels, so the rest stays as the provider wrote it.
+  var QUALITY =
+    /^(.*?)[\s|_\-–·]+[\(\[]?(8K|4K|UHD|QHD|FHD|HD\+?|SD|HDR(?:10)?|HEVC|H\.?265|(?:2160|1440|1080|720|576|480)[pi]?|\d{2} ?FPS)[\)\]]?$/i;
+  var VARIANT = /^(.*?)\s*[\(\[]\s*([^\(\)\[\]]{1,5}?)\s*[\)\]]$/;
+
+  function splitName(title) {
+    var name = String(title).trim();
+    var quality = [];
+    var variants = [];
+    for (;;) {
+      var match = QUALITY.exec(name);
+      var list = quality;
+      if (!match || !match[1]) {
+        match = VARIANT.exec(name);
+        list = variants;
+      }
+      if (!match || !match[1]) break;
+      list.unshift(list === quality ? match[2].toUpperCase() : match[2]);
+      name = match[1].replace(/[\s|_\-–·]+$/, '') || match[1];
+    }
+    return { base: name, quality: quality.join(' '), variant: variants.join(' ') };
   }
 
   // The picture host offers every poster in several sizes. The lists point at large ones, some
@@ -151,6 +181,25 @@
       localStorage.setItem(FAVORITES, JSON.stringify(all));
     } catch (error) {
       /* A full storage only means that this one is not remembered. */
+    }
+  }
+
+  function lastFolders() {
+    try {
+      return JSON.parse(localStorage.getItem(LAST_FOLDERS)) || {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function keepLastFolder(section, id) {
+    var all = lastFolders();
+    if (all[section] === id) return;
+    all[section] = id;
+    try {
+      localStorage.setItem(LAST_FOLDERS, JSON.stringify(all));
+    } catch (error) {
+      /* A full storage only means that the first folder is opened next time. */
     }
   }
 
@@ -252,7 +301,7 @@
       nodes.list.textContent = '';
       nodes.folders = [];
       var total = kind.folders ? kind.folders.length : 0;
-      nodes.sideCount.textContent = total ? kind.folder + 1 + ' de ' + total : '';
+      countFolders();
       function add(index) {
         var folder = kind.folders[index];
         var node = element('button', index === kind.opened ? 'folder selected' : 'folder');
@@ -264,7 +313,7 @@
           follow = true;
           zone = 'folders';
           kind.folder = index;
-          openFolder();
+          openFolder(true);
         });
         nodes.list.appendChild(node);
         nodes.folders.push(node);
@@ -273,10 +322,21 @@
       for (var i = kind.folderTop; i < last; i++) add(i);
     }
 
-    // The initials are there from the start; the picture appears over them once it has arrived.
-    function poster(data, width) {
+    function countFolders() {
+      var kind = current();
+      var total = kind.folders ? kind.folders.length : 0;
+      // In a series the first row marks it as a favourite and is not a season.
+      var place = detail ? kind.folder : kind.folder + 1;
+      if (detail) total -= 1;
+      var what = detail ? 'Temporada ' : tab === 'favorites' ? 'Lista ' : 'Carpeta ';
+      nodes.sideCount.textContent = total > 0 && place > 0 ? what + place + ' de ' + total : '';
+    }
+
+    // The initials, when asked for, are there from the start; the picture appears over them
+    // once it has arrived.
+    function poster(data, width, letters, arrived) {
       var node = element('span', 'poster');
-      node.appendChild(element('span', 'placeholder', initials(data.title)));
+      if (letters) node.appendChild(element('span', 'placeholder', initials(data.title)));
       if (!web(data.image)) return node;
       var picture = element('img', 'arriving');
       var small = smaller(data.image, width);
@@ -285,6 +345,7 @@
       picture.onload = function () {
         picture.className = '';
         node.className = 'poster filled';
+        if (arrived) arrived();
       };
       picture.onerror = function () {
         if (!retried) {
@@ -306,28 +367,50 @@
       parent.appendChild(bar);
     }
 
-    function card(kind, index) {
-      var data = kind.items[index];
+    // A channel is told apart by its name, which fills the card. Only a logo that has really
+    // arrived takes the upper part; many channels have none, or one that no longer exists.
+    function channelFace(node, data) {
+      var parts = splitName(data.title);
+      node.appendChild(
+        poster(data, 'w185', false, function () {
+          node.className = 'card has-logo';
+        })
+      );
+      var title = element('span', parts.base.length > 26 ? 'title long' : 'title');
+      title.appendChild(element('span', 'name', parts.base));
+      node.appendChild(title);
+      var tags = element('span', 'tags');
+      if (parts.quality) tags.appendChild(element('span', 'quality', parts.quality));
+      if (parts.variant) tags.appendChild(element('span', 'variant', parts.variant));
+      node.appendChild(tags);
+    }
+
+    function posterFace(node, data, watched) {
       var episode = data.type === 'episodes';
-      var node = element('button', 'card');
-      node.type = 'button';
-      var width = data.type === 'tv' ? 'w185' : episode ? 'w300' : 'w342';
-      var frame = poster(data, width);
-      var watched = data.type === 'movies' || episode ? LocalcastPlayer.saved(data.id) : null;
       var layout = LAYOUT[data.type];
       if (layout.badge) node.appendChild(element('span', 'badge', layout.badge));
-      node.appendChild(frame);
+      node.appendChild(poster(data, episode ? 'w300' : 'w342', true));
       var caption = element('span', 'caption');
       caption.appendChild(element('span', 'name', data.title));
       var details = [];
-      if (data.type === 'movies' || data.type === 'series') {
+      if (!episode) {
         caption.appendChild(element('span', 'group', data.group));
         if (data.rating) details.push('★ ' + data.rating);
       }
       if (episode && data.length) details.push(data.length);
       if (watched) details.push('Vas por ' + LocalcastPlayer.clock(watched.p));
-      if (data.type !== 'tv') caption.appendChild(element('span', 'meta', details.join(' · ')));
+      caption.appendChild(element('span', 'meta', details.join(' · ')));
       node.appendChild(caption);
+    }
+
+    function card(kind, index) {
+      var data = kind.items[index];
+      var episode = data.type === 'episodes';
+      var node = element('button', 'card');
+      node.type = 'button';
+      var watched = data.type === 'movies' || episode ? LocalcastPlayer.saved(data.id) : null;
+      if (data.type === 'tv') channelFace(node, data);
+      else posterFace(node, data, watched);
       progressBar(node, watched);
       if (!episode && isFavorite(data)) node.appendChild(element('span', 'favorite', '★'));
       node.addEventListener('click', function (event) {
@@ -374,9 +457,14 @@
         var layout = kind.layout;
         text = total + ' ' + (total === 1 ? layout.one : layout.many);
         if (zone === 'grid') text += ' · ' + (kind.item + 1) + ' de ' + total;
-        if (zone === 'grid' && !detail) text += ' · Botón amarillo: favorito';
       }
       nodes.subtitle.textContent = text;
+      nodes.help.style.display = total && zone === 'grid' && !detail ? '' : 'none';
+      // Whatever has the cursor can be read in full here, however its card cuts it.
+      var name = '';
+      if (!detail && zone === 'grid' && kind.items) name = kind.items[kind.item].title;
+      else if (!detail && zone === 'folders' && kind.folders) name = kind.folders[kind.folder].name;
+      nodes.selection.textContent = name;
     }
 
     function drawContent() {
@@ -465,8 +553,16 @@
       nodes.title = element('h2');
       nodes.subtitle = element('p', 'subtitle');
       nodes.plot = element('p', 'plot');
+      nodes.selection = element('p', 'selection');
+      nodes.help = element('p', 'help');
+      nodes.help.appendChild(element('span', 'yellow-key'));
+      nodes.help.appendChild(element('span', '', 'Botón amarillo: favorito'));
+      var status = element('div', 'status-line');
+      status.appendChild(nodes.subtitle);
+      status.appendChild(nodes.help);
       hero.appendChild(nodes.title);
-      hero.appendChild(nodes.subtitle);
+      hero.appendChild(status);
+      hero.appendChild(nodes.selection);
       hero.appendChild(nodes.plot);
       content.appendChild(hero);
       nodes.grid = element('div', 'cards');
@@ -476,7 +572,8 @@
       root.appendChild(content);
       refresh();
       draw();
-      if (!current().folders && !loading) loadFolders();
+      if (current().folders) openByItself();
+      else if (!loading) loadFolders();
     }
 
     // A newer request replaces the previous one, which must not stay "loading" for ever.
@@ -490,7 +587,8 @@
     }
 
     function request(kind, items, parameters, valid, done) {
-      loading = { kind: kind, items: items };
+      var ticket = { kind: kind, items: items, enter: false };
+      loading = ticket;
       function failed(message) {
         loading = null;
         kind.message = message + ' Pulsa OK para volver a intentarlo.';
@@ -508,6 +606,7 @@
         },
         failed
       );
+      return ticket;
     }
 
     function isList(data) {
@@ -532,7 +631,37 @@
         if (!shown(kind)) return;
         if (follow && zone === 'tabs' && folders.length) zone = 'folders';
         draw();
+        openByItself();
       });
+    }
+
+    function showFolderRow(kind) {
+      if (kind.folder < kind.folderTop) kind.folderTop = kind.folder;
+      else if (kind.folder >= kind.folderTop + FOLDER_ROWS)
+        kind.folderTop = kind.folder - FOLDER_ROWS + 1;
+    }
+
+    // Where a section is entered: the folder used last, else the first one with something.
+    function startingFolder(kind) {
+      var last = lastFolders()[tab];
+      for (var i = 0; i < kind.folders.length; i++) if (kind.folders[i].id === last) return i;
+      if (tab === 'favorites') {
+        var stored = readFavorites();
+        for (var f = 0; f < kind.folders.length; f++)
+          if (stored[kind.folders[f].id].length) return f;
+      }
+      return 0;
+    }
+
+    // A section never greets with an empty screen. The cursor stays in its place, and the
+    // provider is asked once on the way in, never while moving through the folders.
+    function openByItself() {
+      var kind = current();
+      if (detail || !kind.folders || kind.items || (loading && loading.kind === kind)) return;
+      kind.folder = kind.opened === null ? startingFolder(kind) : kind.opened;
+      showFolderRow(kind);
+      kind.opened = null;
+      openFolder(false);
     }
 
     function address(path, sid, extension) {
@@ -613,7 +742,8 @@
       if (kind.order.length > KEPT_FOLDERS) delete kind.seen[kind.order.shift()];
     }
 
-    function openFolder() {
+    // enter: asked for with OK, so the cursor goes on to what the folder holds.
+    function openFolder(enter) {
       var kind = current();
       if (detail && kind.folders[kind.folder].action) {
         toggleFavorite(detail.series);
@@ -626,6 +756,11 @@
         toGrid();
         return;
       }
+      // Already on its way: asking again would only start it over.
+      if (kind.opened === kind.folder && loading && loading.kind === kind) {
+        loading.enter = true;
+        return;
+      }
       interrupt();
       var folder = kind.folders[kind.folder];
       kind.opened = kind.folder;
@@ -635,21 +770,26 @@
       kind.top = 0;
       if (detail || tab === 'favorites') {
         if (detail) showItems(kind, folder.episodes, 'No hay episodios.');
-        else showFavorites(kind, kind.folder);
-        if (kind.items) zone = 'grid';
+        else {
+          showFavorites(kind, kind.folder);
+          if (enter) keepLastFolder(tab, folder.id);
+        }
+        if (enter && kind.items) zone = 'grid';
         draw();
         return;
       }
       if (kind.seen[folder.id]) {
         showItems(kind, kind.seen[folder.id], '');
-        zone = 'grid';
+        keepLastFolder(kind.type, folder.id);
+        if (enter) zone = 'grid';
         draw();
         return;
       }
       kind.message = 'Cargando…';
       draw();
       var parameters = '&action=' + kind.itemAction + '&category_id=';
-      request(kind, true, parameters + encodeURIComponent(folder.id), isList, function (data) {
+      var asked = parameters + encodeURIComponent(folder.id);
+      var ticket = request(kind, true, asked, isList, function (data) {
         var items = [];
         for (var i = 0; i < data.length; i++) {
           var entry = data[i];
@@ -657,12 +797,16 @@
           var sid = kind.type === 'series' ? entry.series_id : entry.stream_id;
           if (sid !== undefined) items.push(fromProvider(kind.type, entry, folder.name));
         }
-        if (items.length) remember(kind, folder.id, items);
+        if (items.length) {
+          remember(kind, folder.id, items);
+          keepLastFolder(kind.type, folder.id);
+        }
         showItems(kind, items, 'No hay elementos en esta carpeta.');
         if (!shown(kind)) return;
-        if (follow && zone === 'folders' && items.length) zone = 'grid';
+        if (ticket.enter && follow && zone === 'folders' && items.length) zone = 'grid';
         draw();
       });
+      ticket.enter = enter;
     }
 
     function names(text) {
@@ -875,6 +1019,7 @@
         if (current().folders) {
           zone = 'folders';
           draw();
+          openByItself();
         } else {
           draw();
           if (!loading) loadFolders();
@@ -894,13 +1039,11 @@
       var kind = current();
       kind.folder = Math.max(0, Math.min(kind.folders.length - 1, index));
       var top = kind.folderTop;
-      if (kind.folder < top) top = kind.folder;
-      else if (kind.folder >= top + FOLDER_ROWS) top = kind.folder - FOLDER_ROWS + 1;
-      if (top !== kind.folderTop) {
-        kind.folderTop = top;
-        drawFolders();
-      } else nodes.sideCount.textContent = kind.folder + 1 + ' de ' + kind.folders.length;
+      showFolderRow(kind);
+      if (top !== kind.folderTop) drawFolders();
+      else countFolders();
       focus();
+      drawPosition();
     }
 
     function enter(next) {
@@ -937,7 +1080,7 @@
       } else if (code === CODE.down) goToFolder(kind.folder + 1);
       else if (code === CODE.channelUp) goToFolder(kind.folder - FOLDER_ROWS);
       else if (code === CODE.channelDown) goToFolder(kind.folder + FOLDER_ROWS);
-      else if (code === CODE.ok) openFolder();
+      else if (code === CODE.ok) openFolder(true);
       else if (code === CODE.right) {
         if (kind.items) enter('grid');
       } else if (code === CODE.back) {
@@ -999,6 +1142,7 @@
     create: create,
     forget: function () {
       localStorage.removeItem(FAVORITES);
+      localStorage.removeItem(LAST_FOLDERS);
     },
   };
 })();

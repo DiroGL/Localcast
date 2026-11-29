@@ -177,36 +177,40 @@ body.preparing #catalog {
   width: 100%;
   height: 100%;
 }
+/* Nothing important sits closer than 48 px to an edge. The cursor is always a pale fill with
+   a white frame; what is merely chosen, a section or an open folder, only carries a green bar. */
 .topbar {
   position: absolute;
   left: 0;
   top: 0;
   width: 1920px;
-  height: 104px;
+  height: 100px;
   border-bottom: 2px solid #2a4138;
 }
 .topbar .logo {
   float: left;
-  width: 64px;
-  height: 64px;
-  margin: 20px 14px 0 36px;
+  width: 60px;
+  height: 60px;
+  margin: 28px 14px 0 48px;
 }
 .topbar .brand {
   float: left;
-  width: 318px;
-  line-height: 104px;
+  width: 312px;
+  padding-top: 8px;
+  line-height: 100px;
   font-size: 40px;
   font-weight: bold;
   color: #f0f8f4;
 }
 .topbar .tab {
   float: left;
-  width: 238px;
-  height: 72px;
-  margin: 16px 9px 0 0;
+  width: 230px;
+  height: 68px;
+  margin: 24px 10px 0 0;
   padding: 0;
   white-space: nowrap;
   border-color: transparent;
+  border-radius: 10px;
   background: transparent;
   font-size: 27px;
   font-weight: bold;
@@ -221,137 +225,192 @@ body.preparing #catalog {
   color: #c0f4ce;
 }
 .topbar .tab.selected {
-  border-color: #3a6651;
-  background: #1b3026;
+  border-bottom-color: #5fe08a;
+  border-radius: 0;
   color: #ffffff;
 }
 .sidebar {
   position: absolute;
   left: 0;
-  top: 106px;
+  top: 102px;
   width: 432px;
-  height: 974px;
+  height: 978px;
   border-right: 2px solid #3a6651;
   background: #0f1b16;
 }
 .sidebar p {
   margin: 0;
-  padding: 0 34px;
+  padding: 0 48px;
 }
 .sidebar .side-title {
-  line-height: 70px;
+  line-height: 58px;
   font-size: 22px;
   letter-spacing: 3px;
   color: #b4c8be;
 }
 .sidebar .folders {
-  height: 836px;
+  height: 814px;
   overflow: hidden;
 }
 .sidebar .folder {
   display: block;
-  width: 400px;
+  position: relative;
+  width: 392px;
   height: 66px;
-  margin: 0 16px 10px;
-  padding: 0 16px;
+  margin: 0 0 8px 28px;
+  padding: 0;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   border-color: transparent;
+  border-radius: 10px;
   background: transparent;
-  color: #bfd0c7;
-  font-size: 27px;
+  color: #d3e2d9;
+  font-size: 25px;
   text-align: left;
 }
 .sidebar .folder .icon {
-  display: inline-block;
+  position: absolute;
+  left: 12px;
+  top: 12px;
   width: 30px;
   height: 30px;
-  margin-right: 16px;
-  vertical-align: -6px;
   color: #a4c0b0;
 }
+/* Two lines, so that long names can be told apart. */
+.sidebar .folder .label {
+  display: -webkit-box;
+  position: absolute;
+  left: 56px;
+  top: 50%;
+  width: 316px;
+  max-height: 52px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  -webkit-transform: translateY(-50%);
+  transform: translateY(-50%);
+  line-height: 26px;
+  word-wrap: break-word;
+}
 .sidebar .folder.selected {
-  background: #203c2c;
-  color: #e4ffed;
+  border-left-color: #5fe08a;
+  border-radius: 0;
+  background: #16291f;
+  color: #8ff0ad;
+  font-weight: bold;
+}
+.sidebar .folder.selected .icon {
+  color: #8ff0ad;
 }
 /* After the states above, so that the cursor is always the most visible thing. */
 .topbar .tab:focus,
 .sidebar .folder:focus {
   border-color: #ffffff;
+  border-radius: 10px;
   background: #c0f4ce;
-  color: #173320;
+  color: #0c2415;
 }
 .topbar .tab:focus .icon,
 .sidebar .folder:focus .icon {
-  color: #173320;
+  color: #0c2415;
 }
 .sidebar .side-count {
-  line-height: 56px;
-  font-size: 22px;
+  line-height: 48px;
+  font-size: 27px;
+  font-weight: bold;
+  color: #e4f2e9;
 }
 .content {
   position: absolute;
   left: 434px;
-  top: 106px;
+  top: 102px;
   width: 1486px;
-  height: 974px;
+  height: 978px;
 }
 .hero {
-  height: 190px;
-  padding: 0 34px;
+  height: 144px;
+  padding: 0 48px 0 26px;
   overflow: hidden;
   background: #0b1311 url(header.jpg) no-repeat right center;
   background-size: cover;
 }
 #catalog .hero h2 {
   margin: 0;
-  padding-top: 40px;
-  width: 1000px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 60px;
-  line-height: 76px;
-  text-shadow: 0 2px 10px #000000;
-}
-.hero p {
-  margin: 0;
+  padding-top: 6px;
   width: 1100px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  line-height: 32px;
-  color: #d1e1d6;
+  font-size: 42px;
+  line-height: 52px;
+  text-shadow: 0 2px 10px #000000;
+}
+.hero p {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #eef6f1;
   text-shadow: 0 2px 8px #000000;
 }
+.hero .status-line {
+  height: 38px;
+  overflow: hidden;
+}
 .hero .subtitle {
-  font-size: 24px;
+  float: left;
+  max-width: 780px;
+  margin-right: 28px;
+  line-height: 38px;
+  font-size: 27px;
+}
+.hero .help {
+  float: left;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: rgba(5, 12, 9, 0.85);
+  line-height: 36px;
+  font-size: 26px;
+  font-weight: bold;
+  color: #ffffff;
+}
+.hero .yellow-key {
+  display: inline-block;
+  width: 34px;
+  height: 18px;
+  margin-right: 12px;
+  border-radius: 5px;
+  background: #ffd02e;
+}
+.hero .selection {
+  width: 1400px;
+  line-height: 44px;
+  font-size: 31px;
+  font-weight: bold;
+  color: #c0f4ce;
 }
 .hero .plot {
-  font-size: 21px;
+  width: 1400px;
+  line-height: 40px;
+  font-size: 23px;
 }
 .cards {
   position: absolute;
   left: 18px;
-  top: 206px;
-  width: 1450px;
-  height: 760px;
+  top: 150px;
+  width: 1410px;
+  height: 780px;
   overflow: hidden;
 }
 .cards .card {
   float: left;
   position: relative;
-  width: 270px;
-  margin: 0 10px 10px;
+  width: 266px;
+  margin: 0 8px 12px;
   padding: 0;
   overflow: hidden;
   border-color: #2a4138;
   background: #14221b;
   text-align: center;
-}
-.cards .card:focus {
-  border-color: #ffffff;
 }
 .card .poster {
   display: block;
@@ -430,31 +489,112 @@ body.preparing #catalog {
   height: 100%;
   background: #7ee29c;
 }
-/* Channels: the logo above and the name below. */
+/* Channels: the name fills the card, with the quality and the copy below it. */
 .cards.live .card {
-  height: 238px;
+  height: 248px;
+  background: #182a21;
+  color: #ffffff;
 }
 .cards.live .poster {
-  height: 156px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 118px;
+  background: transparent;
 }
-.cards.live .placeholder {
-  line-height: 156px;
+.cards.live .title {
+  display: block;
+  position: absolute;
+  left: 10px;
+  top: 96px;
+  width: 234px;
+  -webkit-transform: translateY(-50%);
+  transform: translateY(-50%);
 }
-.cards.live .caption .name {
-  margin: 20px 8px 0;
+.cards.live .name {
+  display: -webkit-box;
+  max-height: 152px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-height: 38px;
+  font-size: 32px;
+  font-weight: bold;
+  word-wrap: break-word;
+}
+.cards.live .long .name {
   line-height: 32px;
+  font-size: 27px;
+}
+.cards.live .tags {
+  display: block;
+  position: absolute;
+  left: 5px;
+  bottom: 8px;
+  width: 244px;
+  height: 36px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.cards.live .tags span {
+  display: inline-block;
+  max-width: 164px;
+  margin: 0 3px;
+  padding: 0 9px;
+  overflow: hidden;
+  vertical-align: top;
+  text-overflow: ellipsis;
+  border-radius: 7px;
+  line-height: 36px;
+  font-size: 24px;
+  font-weight: bold;
+}
+.cards.live .tags .quality {
+  background: #c0f4ce;
+  color: #0c2415;
+}
+.cards.live .tags .variant {
+  max-width: 80px;
+  background: #ffd76a;
+  color: #221a00;
+}
+/* A logo takes the upper part; its dark ground stays under the cursor, for white logos. */
+.cards.live .has-logo .poster {
+  left: 6px;
+  top: 6px;
+  width: 242px;
+  height: 126px;
+  background: #0a1410;
+}
+.cards.live .has-logo .title {
+  top: 163px;
+}
+.cards.live .has-logo .name {
+  max-height: 56px;
+  -webkit-line-clamp: 2;
+  line-height: 28px;
   font-size: 24px;
 }
+.cards.live .favorite {
+  top: 4px;
+  right: 4px;
+}
 .cards.live .card:focus {
+  border-color: #ffffff;
   background: #c0f4ce;
-  color: #173320;
+  color: #0c2415;
+}
+.cards.live .card:focus .quality {
+  background: #0c2415;
+  color: #ffffff;
 }
 /* Films and series: the poster fills the card and the text lies over its lower part. */
 .cards.films .card {
-  height: 368px;
+  height: 374px;
 }
 .cards.films .poster {
-  height: 356px;
+  height: 362px;
 }
 .cards.films .poster img {
   object-fit: cover;
@@ -478,9 +618,15 @@ body.preparing #catalog {
   margin: 0 12px;
 }
 .cards.films .caption .name {
+  display: -webkit-box;
+  max-height: 60px;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   line-height: 30px;
   font-size: 23px;
   font-weight: bold;
+  word-wrap: break-word;
 }
 .cards.films .caption .group {
   line-height: 24px;
@@ -493,31 +639,35 @@ body.preparing #catalog {
   font-size: 18px;
   color: #d9f27e;
 }
+.cards.films .card:focus {
+  border-color: #ffffff;
+  background: #c0f4ce;
+}
 .cards.films .card:focus .caption {
   padding-top: 8px;
   background: #c0f4ce;
-  color: #173320;
+  color: #0c2415;
 }
 .cards.films .card:focus .caption .group,
 .cards.films .card:focus .caption .meta {
-  color: #173320;
+  color: #0c2415;
 }
 /* Episodes: one under another. */
 .cards.episodes .card {
   float: none;
   display: block;
-  width: 1430px;
-  height: 100px;
+  width: 1394px;
+  height: 102px;
   margin-bottom: 8px;
   text-align: left;
 }
 .cards.episodes .poster {
   float: left;
   width: 156px;
-  height: 88px;
+  height: 90px;
 }
 .cards.episodes .placeholder {
-  line-height: 88px;
+  line-height: 90px;
   font-size: 34px;
 }
 .cards.episodes .poster img {
@@ -525,24 +675,30 @@ body.preparing #catalog {
 }
 .cards.episodes .caption {
   margin: 0 20px 0 180px;
+  padding-top: 16px;
 }
 .cards.episodes .caption .name {
-  padding-top: 8px;
-  line-height: 40px;
-  font-size: 28px;
+  display: -webkit-box;
+  max-height: 60px;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 30px;
+  font-size: 26px;
 }
 .cards.episodes .caption .meta {
-  height: 30px;
-  line-height: 30px;
+  height: 28px;
+  line-height: 28px;
   font-size: 20px;
   color: #a0b8a9;
 }
 .cards.episodes .card:focus {
+  border-color: #ffffff;
   background: #c0f4ce;
-  color: #173320;
+  color: #0c2415;
 }
 .cards.episodes .card:focus .meta {
-  color: #173320;
+  color: #0c2415;
 }
 #catalog.browse .note {
   position: absolute;
