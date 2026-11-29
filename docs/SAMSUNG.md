@@ -8,7 +8,7 @@
 
 El 28 de noviembre de 2026, una app temporal con AVPlay abrió desde el UE50J5500 un canal TS y una película MKV directamente del proveedor del usuario, quien confirmó imagen y sonido en ambos. Con la emisión del ordenador activa los dos fallaban con `PLAYER_ERROR_CONNECTION_FAILED`; al detenerla funcionaron, lo que apunta (sin demostrarlo) a un límite de conexiones de la cuenta. Es una sola muestra de cada tipo: no garantiza otros códecs de vídeo o audio. La app de prueba se desinstaló y la app 1.1.0 de entonces aún necesitaba el ordenador.
 
-## Catálogo en el televisor (desde 1.2.0; Series, Favoritos y reproductor renovado en 1.6.0; interfaz revisada en 1.7.0; deporte y guía en 1.8.0; filas en 1.9.0; carga completa y carteles en 1.10.0)
+## Catálogo en el televisor (desde 1.2.0; Series, Favoritos y reproductor renovado en 1.6.0; interfaz revisada en 1.7.0; deporte y guía en 1.8.0; filas en 1.9.0; carga completa y carteles en 1.10.0; guía en parrilla en 1.11.0)
 
 Sin sesión, la app abre **Iniciar sesión** (con un botón **Mi PC** que no necesita cuenta). Con sesión guardada entra en el catálogo, con un diseño parecido al del ordenador: **TV**, **Series**, **Películas**, **Favoritos**, **Mi PC** y **Cerrar sesión** arriba, las carpetas a la izquierda y sus carátulas a la derecha. La rejilla avanza al bajar, los botones de canal pasan de página y se recuerda la posición. Las tarjetas de películas y series llevan etiqueta, la valoración del proveedor en las películas, una barra si quedaron a medias y las iniciales cuando falta la imagen. TV, Series y Películas usan la API compatible con Xtream del proveedor del usuario y se reproducen directamente con AVPlay.
 
@@ -43,6 +43,16 @@ Sin sesión, la app abre **Iniciar sesión** (con un botón **Mi PC** que no nec
 - **Carga:** una pantalla de carga cubre el arranque y cada sección nueva hasta que están las filas visibles, la siguiente y sus imágenes en pantalla. Las imágenes que tardan más de 7 s dejan de esperarse. Mientras tanto el menú sigue disponible. Se piden por adelantado dos filas más de las visibles, de una en una; al bajar deprisa aún puede verse una fila cargando.
 - **Logotipo:** `icon.png` mide 512×423, el tamaño de icono de TV de Samsung (antes 256×256), y la app usa `logo.png` (512×512). Salen de `docs/branding/localcast-master.png`.
 - **Fondo:** degradado azul oscuro en lugar de la fotografía de cabecera (`header.jpg`, retirada).
+
+**Cambios de la 1.11.0,** a partir de fotos del televisor con la 1.10.0 (sustituyen a lo anterior sobre la carga, las tarjetas de canal, el foco y el fondo):
+
+- **Carga completa:** al entrar se piden, de una en una y tras la pantalla de carga, las carpetas y la lista entera de canales, cine y series (6 consultas, hasta 90 s cada una). Después las filas no piden nada. Solo se guardan en memoria los campos que se dibujan o reproducen, y las carpetas vacías no aparecen. Si una lista falla o no dice a qué carpeta pertenece cada elemento, ese tipo se pide carpeta a carpeta como antes; si fallan las carpetas, la sección abierta las vuelve a pedir y muestra el error. Mientras carga, solo **Volver** responde (cierra la app). Las imágenes y la guía se siguen pidiendo al usarlas.
+- **Guía TV (`grid.js`),** pestaña nueva: canales a la izquierda (uno por nombre, sin repetir calidades), tres horas en horizontal, línea de la hora actual y arriba el programa enfocado con su horario, avance y descripción. Seis canales en pantalla; los botones de canal pasan de seis en seis; izquierda y derecha cambian de programa (hasta 24 h). Subiendo desde el primer canal se elige carpeta con izquierda y derecha. OK abre el canal; si el programa no ha empezado, pregunta antes.
+- **Canales:** tarjetas casi cuadradas (238×198, siete y parte del octavo, tres filas) con el logotipo sobre una placa gris, para que se vean tanto los negros como los blancos. La tarjeta enfocada crece y lleva marco blanco.
+- **Cabecera del canal:** lo que se emite, con barra de avance, y debajo lo siguiente.
+- **Fondo:** el casi negro y la fotografía de cabecera de la 1.9.0.
+- **Arranque:** el logotipo de la pantalla de carga va incrustado en `index.html` (JPEG de 320 px). En una foto de la 1.10.0 salían el nombre y la barra sin el logotipo. La pantalla azul que el televisor muestra antes de iniciar la app, con un recuadro negro, no es de la app y no se ha encontrado cómo cambiarla.
+- **Sin medir en el televisor:** cuánto tarda y cuánta memoria usa la carga completa (la lista del usuario ronda 7.700 canales y 14.700 películas, además de las series).
 
 **Reproductor (`player.js`).** Tiempo actual, barra y duración; debajo, retroceder 10 s, pausa y avanzar 10 s en botones redondos (en directo: canal anterior, pausa y siguiente). Encima van los botones pequeños: Reparto (solo si el proveedor da nombres), Desde el principio, Siguiente episodio, Lista de canales, favorito y Salir. Se ocultan a los 5 s, salvo en pausa.
 
@@ -89,7 +99,7 @@ No se publica en la tienda de Samsung.
 
 En el UE50J5500, con la extensión Tizen para VS Code, fallaron `tz install`, `sdb install` y **Permit to install applications** (intentaba copiar a la raíz del televisor). Esto funcionó, con un certificado **Samsung** para TV cuyo perfil se llama `Localcast`. En el televisor, la **Host PC IP** debe coincidir exactamente con la del ordenador; el cambio no se aplicó hasta reiniciarlo.
 
-1. Crea un `.zip` con `config.xml`, `index.html`, `guide.js`, `player.js`, `browse.js`, `catalog.js`, `app.js`, `provider.js`, `style.css`, `icon.png` y `logo.png` de `tv/tizen/` en la raíz, y renómbralo `unsigned.wgt`.
+1. Crea un `.zip` con `config.xml`, `index.html`, `guide.js`, `player.js`, `grid.js`, `browse.js`, `catalog.js`, `app.js`, `provider.js`, `style.css`, `header.jpg`, `icon.png` y `logo.png` de `tv/tizen/` en la raíz, y renómbralo `unsigned.wgt`.
 2. Fírmalo: `tz pack -t wgt -s Localcast -b unsigned.wgt -o Localcast.wgt .`
 3. Copia el permiso y el paquete, e instala. `tz` y `sdb` están en `.tizen-extension-platform/server/sdktools/data/tools/`; `PERFIL` es la carpeta del certificado y `TELEVISOR` lo muestra `sdb devices`. El permiso cambia qué apps firmadas admite el televisor.
 

@@ -87,7 +87,7 @@
   }
 
   // "aside" questions, those of the programme guide, neither cancel nor are cancelled.
-  function ask(account, parameters, done, failed, aside) {
+  function ask(account, parameters, done, failed, aside, wait) {
     if (!aside) cancel();
     var url =
       account.server +
@@ -128,7 +128,7 @@
     };
     try {
       current.open('GET', url, true);
-      current.timeout = aside ? 15000 : 30000;
+      current.timeout = wait || (aside ? 15000 : 30000);
       current.send();
     } catch (error) {
       finish('La dirección del proveedor no es válida.');
@@ -372,8 +372,8 @@
   function catalogue(account) {
     return LocalcastBrowse.create({
       account: account,
-      ask: function (parameters, done, failed) {
-        ask(account, parameters, done, failed);
+      ask: function (parameters, done, failed, wait) {
+        ask(account, parameters, done, failed, false, wait);
       },
       askAside: function (parameters, done, failed) {
         ask(account, parameters, done, failed, true);
