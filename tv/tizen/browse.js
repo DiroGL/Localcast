@@ -20,6 +20,10 @@
     { type: 'series', action: 'get_series', what: 'series' },
   ];
   var BULK_WAIT = 90000;
+  // The longest the screens are prepared for, once the lists are here, before going in.
+  var WARM_WAIT = 30000;
+  // The sections whose first screen is drawn, pictures and all, before going in.
+  var WARMED = ['tv', 'futbol', 'basket', 'sports', 'series', 'movies'];
   // Cards that fit across and how tall a row is: films and series are shown as posters, and
   // channels as nearly square cards.
   var SQUARE = { columns: 7, height: 260 };
@@ -32,7 +36,7 @@
   // Pictures that take longer than this do not hold the screen back.
   var PICTURE_WAIT = 7000;
   // Rows whose contents stay in memory.
-  var KEPT_ROWS = 12;
+  var KEPT_ROWS = 24;
   // The cursor has to rest before the rows it passed are asked for.
   var ROW_REST = 350;
   var CODE = {
@@ -46,7 +50,7 @@
     channelUp: 427,
     channelDown: 428,
   };
-  // The menu across the top. "Más" is not a section: it offers the rest.
+  // The menu across the top. The favourites are reached from the search.
   var TABS = [
     { id: 'tv', label: 'Todos los canales' },
     { id: 'guide', label: 'Guía TV' },
@@ -56,9 +60,16 @@
     { id: 'sports', label: 'Deportes' },
     { id: 'series', label: 'Series' },
     { id: 'movies', label: 'Cine' },
-    { id: 'more', label: 'Más' },
+    { id: 'search', label: 'Buscar' },
   ];
-  var MORE = TABS.length - 1;
+  var SEARCH = TABS.length - 1;
+  // The height left to what is found, under the keyboard.
+  var FOUND_ROOM = 650;
+  var FOUND = [
+    ['tv', 'Canales'],
+    ['movies', 'Películas'],
+    ['series', 'Series'],
+  ];
   // The section the application opens on.
   var START = 2;
   // The provider's folder of Spanish sports mixes everything: the sport sections take from it,
@@ -375,7 +386,7 @@
     var count = 0;
     for (var r = kind.row; r < kind.rows.length; r++) {
       height += kind.rows[r].shape.height;
-      if (count && height > ROOM) break;
+      if (count && height > (kind.room || ROOM)) break;
       count++;
     }
     return count;
@@ -422,7 +433,13 @@
       }),
       favorites: view({ key: 'favorites', type: 'favorites', label: 'Favoritos' }),
       guide: view({ key: 'guide', type: 'guide', label: 'Guía TV' }),
+      search: view({ key: 'search', type: 'search', label: 'Buscar', room: FOUND_ROOM }),
     };
+    var search = null;
+    // The names of everything, ready to be searched.
+    var searchable = null;
+    // Set while the screens are prepared behind the loading screen.
+    var warming = null;
     var grid = null;
     var tab = TABS[START].id;
     var tabFocus = START;
@@ -484,6 +501,7 @@
         var row = kind.rows[kind.row];
         node = nodes.lines[0] && nodes.lines[0][row.items ? row.item - row.left : 0];
       } else if (zone === 'action' && detail) node = nodes.action;
+      else if (zone === 'keys' && kind === sections.search && search.focus()) return;
       else if (zone === 'grid' && kind === sections.guide && grid.focus()) return;
       if (!node) {
         zone = 'tabs';
@@ -493,7 +511,7 @@
     }
 
     function markTabs() {
-      var chosen = tab === 'favorites' ? 'more' : tab;
+      var chosen = tab === 'favorites' ? 'search' : tab;
       for (var i = 0; i < TABS.length; i++)
         nodes.tabs[i].className = TABS[i].id === chosen ? 'tab selected' : 'tab';
     }
@@ -606,6 +624,30 @@
       card.appendChild(element('span', 'where', data.channel.title));
     }
 
+    // The marks that change while the application is used: the star and how far it was left.
+    function decorate(card, data) {
+      var old = card.querySelectorAll('.favorite, .progress');
+      for (var i = 0; i < old.length; i++) card.removeChild(old[i]);
+      if (data.type !== 'tv' && data.type !== 'events')
+        progressBar(card, LocalcastPlayer.saved(data.id));
+      var markable = data.type !== 'episodes' && data.type !== 'events';
+      if (markable && isFavorite(data)) card.appendChild(element('span', 'favorite', '★'));
+    }
+
+    // Cards already made keep their pictures: only their marks are brought up to date.
+    function redecorate() {
+      var views = Object.keys(sections).map(function (key) {
+        return sections[key];
+      });
+      if (detail) views.push(detail);
+      function each(row) {
+        var made = Object.keys(row.nodes);
+        for (var i = 0; i < made.length; i++)
+          if (row.items && row.items[made[i]]) decorate(row.nodes[made[i]], row.items[made[i]]);
+      }
+      for (var v = 0; v < views.length; v++) (views[v].rows || []).forEach(each);
+    }
+
     function progressBar(card, watched) {
       if (!watched || !watched.d) return;
       var bar = element('span', 'progress');
@@ -621,7 +663,6 @@
       words(card, data.title, data.title.length > 22);
       art(card, data, true);
       if (data.rating) card.appendChild(element('span', 'rating', '★ ' + data.rating));
-      progressBar(card, LocalcastPlayer.saved(data.id));
     }
 
     function makeCard(kind, row, index) {
@@ -638,10 +679,8 @@
         if (data.rating) details.push('★ ' + data.rating);
         if (data.length) details.push(data.length);
         node.appendChild(element('span', 'meta', details.join(' · ')));
-        progressBar(node, LocalcastPlayer.saved(data.id));
       }
-      var markable = data.type !== 'episodes' && data.type !== 'events';
-      if (markable && isFavorite(data)) node.appendChild(element('span', 'favorite', '★'));
+      decorate(node, data);
       node.addEventListener('click', function (event) {
         event.preventDefault();
         follow = true;
@@ -727,8 +766,10 @@
       nodes.rows.textContent = '';
       nodes.lines = [];
       var guided = kind === sections.guide;
-      nodes.rows.className = guided ? 'rows guided' : 'rows';
-      nodes.hero.style.display = guided ? 'none' : '';
+      var searching = kind === sections.search;
+      nodes.rows.className = guided ? 'rows guided' : searching ? 'rows searching' : 'rows';
+      nodes.hero.style.display = guided || searching ? 'none' : '';
+      nodes.search.style.display = searching ? 'block' : 'none';
       nodes.note.textContent = kind.rows ? '' : kind.message;
       if (guided) {
         grid.draw(nodes.rows);
@@ -791,6 +832,10 @@
 
     // The loading screen leaves once everything it covers can be seen at once.
     function check() {
+      if (warming) {
+        warming();
+        return;
+      }
       if (!arriving) return;
       var kind = current();
       var whole = answered(kind);
@@ -887,7 +932,7 @@
       }
       var kept = guide.peek(data.sid);
       if (kept) say(kept.list, kept.ok);
-      else
+      if (!guide.fresh(data.sid))
         guideTimer = setTimeout(function () {
           if (nodes === shownIn && pointed() === data) guide.get(data.sid, say);
         }, GUIDE_REST);
@@ -932,7 +977,17 @@
       var at = kind.rows[kind.row];
       var kept = kind.rows[0] && kind.rows[0].id === CONTINUE ? kind.rows.shift() : null;
       var items = continueItems(kind.type);
-      if (items.length) {
+      function ids(list) {
+        return list
+          .map(function (item) {
+            return item.id;
+          })
+          .join(' ');
+      }
+      if (kept && ids(items) === ids(kept.items)) {
+        // The same as before: its cards are still good.
+        kind.rows.unshift(kept);
+      } else if (items.length) {
         var row = makeRow({ id: CONTINUE, type: kind.type, name: 'Seguir viendo', items: items });
         if (kept) row.item = kept.item;
         scrollRow(row);
@@ -1004,13 +1059,7 @@
 
     // Favourites and positions may have changed while something was playing.
     function refresh() {
-      var keys = Object.keys(sections);
-      for (var i = 0; i < keys.length; i++) {
-        var rows = sections[keys[i]].rows || [];
-        for (var r = 0; r < rows.length; r++) rows[r].nodes = {};
-      }
-      if (detail && detail.rows)
-        for (var d = 0; d < detail.rows.length; d++) detail.rows[d].nodes = {};
+      redecorate();
       updateContinue(sections.movies);
       updateContinue(sections.series);
       if (sections.favorites.rows) buildFavorites(sections.favorites);
@@ -1065,6 +1114,9 @@
       hero.appendChild(nodes.onair);
       hero.appendChild(nodes.action);
       root.appendChild(hero);
+      nodes.search = element('div', 'search');
+      search.mount(nodes.search);
+      root.appendChild(nodes.search);
       nodes.rows = element('div', 'rows');
       root.appendChild(nodes.rows);
       nodes.note = element('p', 'note');
@@ -1117,9 +1169,13 @@
     function preload() {
       preloading = true;
       function finish() {
-        preloading = false;
-        ready = true;
-        attach();
+        warm(function () {
+          preloading = false;
+          ready = true;
+          // The cursor starts on the first card, ready to be moved.
+          if (follow && zone === 'tabs' && current().rows) zone = 'rows';
+          attach();
+        });
       }
       function next(index) {
         var part = PRELOAD[index];
@@ -1148,6 +1204,82 @@
         );
       }
       next(0);
+    }
+
+    // The first screen of a section: its rows filled and its cards made, so that their
+    // pictures are already here when the section is chosen.
+    function drawAhead(kind, cards) {
+      var end = Math.min(kind.rows.length, onScreen(kind));
+      for (var r = 0; r < end; r++) {
+        var row = kind.rows[r];
+        if (!row.items) {
+          var data = held(kind.type, row.category);
+          if (!data) continue;
+          row.items = toItems(kind.type, data, row);
+        }
+        // What is seen on the way into a section is never let go.
+        row.pinned = true;
+        var last = Math.min(row.items.length, row.shape.columns + 1);
+        for (var i = 0; i < last; i++) cards.push(cached(kind, row, i));
+      }
+    }
+
+    // With the lists here, everything a section shows on the way in is got ready: rows,
+    // pictures, the sports calendar, the television guide and the names to search.
+    function warm(done) {
+      var cards = [];
+      // One for the setting up itself, so that it cannot end half way through it.
+      var waited = 1;
+      var over = false;
+      var timer = null;
+      function end() {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        warming = null;
+        done();
+      }
+      function progress() {
+        if (over) return;
+        var missing = 0;
+        for (var c = 0; c < cards.length; c++) if (cards[c].pending) missing++;
+        var text = 'Preparando las pantallas…';
+        if (missing) text += ' (faltan ' + missing + ' imágenes)';
+        else if (waited) text += ' (leyendo la guía)';
+        showCover('boot', text);
+        if (!waited && !missing) end();
+      }
+      function task() {
+        var counted = false;
+        waited++;
+        return function () {
+          if (counted) return;
+          counted = true;
+          waited--;
+          if (warming) progress();
+        };
+      }
+      showCover('boot', 'Preparando las pantallas…');
+      timer = setTimeout(end, WARM_WAIT);
+      searchable = LocalcastSearch.index(store);
+      WARMED.forEach(function (id) {
+        var kind = sections[id];
+        var folders = folderLists[kind.folderAction];
+        if (!folders || !store[kind.type]) return;
+        buildRows(kind, folders);
+        if (!kind.rows) return;
+        drawAhead(kind, cards);
+        // What is on, for the channel the cursor lands on.
+        var first = kind.type === 'tv' && kind.rows[0].items && kind.rows[0].items[0];
+        if (first) guide.get(first.sid, task());
+      });
+      if (store.tv && folderLists.get_live_categories) {
+        buildAgenda(task());
+        grid.warm(task());
+      }
+      waited--;
+      warming = progress;
+      progress();
     }
 
     // A newer request replaces the previous one, which must not stay "loading" for ever.
@@ -1218,7 +1350,7 @@
       return false;
     }
 
-    function showFolders(kind, all) {
+    function buildRows(kind, all) {
       var folders = kind.sport ? sportFolders(kind.sport, all) : all;
       var rows = [];
       function add(folder) {
@@ -1239,6 +1371,10 @@
       kind.message = rows.length ? '' : 'No hay carpetas aquí.';
       updateContinue(kind);
       kind.row = 0;
+    }
+
+    function showFolders(kind, all) {
+      buildRows(kind, all);
       if (!shown(kind)) return;
       if (follow && zone === 'tabs' && kind.rows) zone = 'rows';
       draw();
@@ -1272,15 +1408,14 @@
     // What a section needs on the way in. The cursor stays where it was put.
     function openByItself() {
       var kind = current();
-      if (detail || kind === sections.favorites) return;
+      if (detail || kind === sections.favorites || kind === sections.search) return;
       if (kind === sections.guide) {
         grid.load();
         return;
       }
       if (kind === sections.calendar) {
-        // An old calendar is read again on the way in, never from under the cursor.
-        var keep = fresh() || (kind.rows && zone === 'rows');
-        if (!keep && !agenda.building) buildAgenda();
+        // An old calendar stays on show while it is read again.
+        if (!fresh() && !agenda.building) buildAgenda();
         return;
       }
       if (!kind.rows) {
@@ -1318,6 +1453,7 @@
     }
 
     function forgetOld(kind, row) {
+      if (row.pinned) return;
       var at = filled.indexOf(row);
       if (at !== -1) filled.splice(at, 1);
       filled.push(row);
@@ -1474,20 +1610,27 @@
       if (agenda.building) {
         agenda.run++;
         agenda.building = false;
-        sections.calendar.message = '';
+        if (!sections.calendar.rows) sections.calendar.message = '';
       }
       guide.drop();
     }
 
     // The guide of each main sports channel, put together in order of time.
-    function buildAgenda() {
+    function buildAgenda(done) {
       var kind = sections.calendar;
       interrupt();
       var run = ++agenda.run;
       agenda.building = true;
-      kind.rows = null;
-      kind.row = 0;
+      // One already read stays on show until the new one is whole.
+      if (!agenda.events) {
+        kind.rows = null;
+        kind.row = 0;
+      }
+      function ended() {
+        if (done) done();
+      }
       function say(text) {
+        if (kind.rows) return;
         kind.message = text;
         if (shown(kind)) {
           drawRows();
@@ -1499,6 +1642,7 @@
       function give(text) {
         agenda.building = false;
         say(text);
+        ended();
         if (shown(kind)) check();
       }
       // A failed question leaves its own message; the calendar is no longer on its way.
@@ -1571,8 +1715,11 @@
         agenda.channels = chosen;
         agenda.builtAt = Date.now();
         agenda.building = false;
-        agendaRows();
-        if (!shown(kind)) return;
+        // Rows are not changed from under the cursor: the new ones show on the way back in.
+        var under = shown(kind) && zone === 'rows' && Boolean(kind.rows);
+        if (!under) agendaRows();
+        ended();
+        if (under || !shown(kind)) return;
         if (follow && zone === 'tabs' && kind.rows) zone = 'rows';
         draw();
         check();
@@ -1795,7 +1942,7 @@
       var live = data.type === 'tv';
       var series = detail ? detail.series : null;
       clearTimeout(rowTimer);
-      guide.drop();
+      stopAgenda();
       noteRecent(data, series);
       var session = {
         live: live,
@@ -1949,7 +2096,7 @@
 
     function watchFromGuide(items, index, folder) {
       grid.leave();
-      guide.drop();
+      stopAgenda();
       LocalcastPlayer.open({
         live: true,
         items: items,
@@ -2014,8 +2161,10 @@
 
     function leaveSection(next) {
       if (next !== tab || detail) interrupt();
-      if (next !== 'guide') grid.leave();
-      if (next !== 'calendar') stopAgenda();
+      // Leaving the guide drops what it had asked for, which the calendar may share.
+      var guided = tab === 'guide' && next !== 'guide';
+      if (next !== 'calendar' || guided) stopAgenda();
+      if (guided) grid.leave();
       clearTimeout(guideTimer);
       detail = null;
       tab = next;
@@ -2024,72 +2173,114 @@
     // What is already there takes the cursor at once; the rest takes it when it arrives.
     function enterSection() {
       var kind = current();
+      uncover();
       if (kind === sections.favorites) buildFavorites(kind);
-      if (kind === sections.calendar) {
-        if (fresh()) agendaRows();
-        else if (!agenda.building) kind.rows = null;
-      }
+      if (kind === sections.calendar && agenda.events) agendaRows();
       zone = kind.rows ? 'rows' : 'tabs';
       if (kind === sections.guide && grid.ready()) zone = 'grid';
-      arrive();
+      if (kind === sections.search) zone = 'keys';
       draw();
       if (zone === 'grid') grid.enter();
       openByItself();
-      check();
+      // What is already here is shown at once; only a section still on its way is covered.
+      if (!answered(current())) {
+        arrive();
+        check();
+      }
     }
 
-    // A section reached from "Más".
+    // The favourites are reached from the search.
     function openSection(id) {
       leaveSection(id);
       zone = 'tabs';
-      tabFocus = MORE;
+      tabFocus = SEARCH;
       follow = true;
       if (current() === sections.favorites) buildFavorites(sections.favorites);
       if (current().rows) zone = 'rows';
-      arrive();
       attach();
     }
 
-    function openMore() {
-      interrupt();
-      stopAgenda();
-      clearTimeout(guideTimer);
-      grid.leave();
-      // A picture arriving late must not bring the loading screen back over the question.
-      uncover();
-      function section(label, id) {
-        return {
-          label: label,
-          open: function () {
-            openSection(id);
-          },
-        };
-      }
-      host.dialog(
-        'Más',
-        [
-          section('Favoritos', 'favorites'),
-          { label: 'Mi PC', open: host.openPC },
-          {
-            label: 'Cerrar sesión',
-            open: function () {
-              host.signOut(attach);
-            },
-          },
-          { label: 'Volver', open: attach },
-        ],
-        attach
-      );
+    // Leaving the catalogue from the search: nothing of it may still be on its way.
+    function aside(action) {
+      return function () {
+        interrupt();
+        stopAgenda();
+        clearTimeout(guideTimer);
+        uncover();
+        action();
+      };
     }
 
-    function chooseTab() {
-      var id = TABS[tabFocus].id;
-      if (id === 'more') {
-        openMore();
-        return;
+    // Under the keyboard, one row for each kind with something in it.
+    function showFound(text) {
+      var kind = sections.search;
+      var found = searchable && LocalcastSearch.find(searchable, text);
+      var rows = [];
+      var counts = [];
+      var missing = [];
+      function add(type, heading) {
+        var part = found[type];
+        if (!part) {
+          missing.push(heading.toLowerCase());
+          return;
+        }
+        if (!part.total) return;
+        var name = heading + ' · ' + part.total;
+        if (part.total > part.entries.length)
+          name += ' (se muestran ' + part.entries.length + ': escribe más)';
+        counts.push(heading + ': ' + part.total);
+        rows.push(
+          makeRow({
+            id: type,
+            type: type,
+            name: name,
+            items: toItems(type, part.entries, { name: heading }),
+          })
+        );
       }
-      leaveSection(id);
+      if (found) for (var i = 0; i < FOUND.length; i++) add(FOUND[i][0], FOUND[i][1]);
+      kind.rows = rows.length ? rows : null;
+      kind.row = 0;
+      kind.message = '';
+      var note = 'Canales, películas y series. Escribe al menos 2 letras.';
+      if (found) note = counts.length ? counts.join('  ·  ') : 'No hay nada con ese nombre.';
+      if (found && missing.length) note += '  (No se pudo cargar: ' + missing.join(', ') + '.)';
+      if (!searchable) note = 'El catálogo no se cargó entero: no se puede buscar.';
+      search.say(note);
+      if (shown(kind)) drawRows();
+    }
+
+    search = LocalcastSearch.create({
+      changed: showFound,
+      actions: [
+        {
+          id: 'favorites',
+          label: 'Favoritos',
+          open: aside(function () {
+            openSection('favorites');
+          }),
+        },
+        { id: 'pc', label: 'Mi PC', open: aside(host.openPC) },
+        {
+          id: 'signout',
+          label: 'Cerrar sesión',
+          open: aside(function () {
+            host.signOut(attach);
+          }),
+        },
+      ],
+    });
+    search.say('Canales, películas y series. Escribe al menos 2 letras.');
+
+    function chooseTab() {
+      leaveSection(TABS[tabFocus].id);
       enterSection();
+    }
+
+    function searchKey(code) {
+      var out = search.key(code);
+      if (out === 'up') enter('tabs');
+      else if (out === 'down' && sections.search.rows) enter('rows');
     }
 
     function enter(next) {
@@ -2117,7 +2308,8 @@
     }
 
     function toRows() {
-      if (current().rows) enter('rows');
+      if (current() === sections.search) enter('keys');
+      else if (current().rows) enter('rows');
       else if (current() === sections.guide && grid.enter()) zone = 'grid';
     }
 
@@ -2158,7 +2350,7 @@
       if (!data || data.type === 'episodes' || data.type === 'events') return;
       toggleFavorite(data);
       var row = currentRow();
-      delete row.nodes[row.item];
+      redecorate();
       if (!detail && tab === 'favorites') buildFavorites(current());
       draw();
     }
@@ -2170,6 +2362,7 @@
       else if (code === CODE.right) goToItem(row.item + 1);
       else if (code === CODE.up) {
         if (kind.row > 0) goToRow(kind.row - 1);
+        else if (current() === sections.search) enter('keys');
         else enter(detail ? 'action' : 'tabs');
       } else if (code === CODE.down) {
         if (kind.row < kind.rows.length - 1) goToRow(kind.row + 1);
@@ -2181,7 +2374,7 @@
       } else if (code === CODE.yellow) mark();
       else if (code === CODE.back) {
         if (detail) closeSeries();
-        else enter('tabs');
+        else enter(current() === sections.search ? 'keys' : 'tabs');
       }
     }
 
@@ -2208,6 +2401,7 @@
       if (arriving && coveredKey(code)) return;
       follow = code === CODE.ok;
       if (zone === 'grid' && current() === sections.guide) gridKey(code);
+      else if (zone === 'keys' && current() === sections.search) searchKey(code);
       else if (zone === 'rows' && current().rows) rowKey(code);
       else if (zone === 'action') actionKey(code);
       else tabKey(code);

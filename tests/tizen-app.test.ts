@@ -401,9 +401,10 @@ test('the package declares what the television needs and ships ES5 only', () => 
     'player.js',
     'guide.js',
     'grid.js',
+    'search.js',
     'provider.js',
   ];
-  for (const script of ['browse.js', 'player.js', 'guide.js', 'grid.js'])
+  for (const script of ['browse.js', 'player.js', 'guide.js', 'grid.js', 'search.js'])
     assert.ok(page.indexOf(`src="${script}"`) < page.indexOf('src="catalog.js"'), script);
   for (const file of [...scripts, 'index.html', 'style.css', 'config.xml'])
     assert.doesNotMatch(read(file), /192\.168\./, `${file} must not hardcode an address`);

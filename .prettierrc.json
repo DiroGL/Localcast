@@ -11,7 +11,8 @@
         "tv/tizen/browse.js",
         "tv/tizen/player.js",
         "tv/tizen/guide.js",
-        "tv/tizen/grid.js"
+        "tv/tizen/grid.js",
+        "tv/tizen/search.js"
       ],
       "options": { "trailingComma": "es5" }
     }

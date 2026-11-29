@@ -261,7 +261,7 @@
     function fetch() {
       var asked = run;
       function ask(item, after) {
-        if (host.guide.peek(item.sid)) return;
+        if (host.guide.fresh(item.sid)) return;
         host.guide.get(
           item.sid,
           function () {
@@ -380,6 +380,23 @@
       return true;
     }
 
+    // Before the guide is looked at: its first folder, the logos and the programmes of the
+    // channels on screen and of those a page below.
+    function warm(done) {
+      load();
+      var first = channels ? channels.slice(0, LINES * 2) : [];
+      var left = first.length;
+      function one() {
+        left--;
+        if (!left) done();
+      }
+      if (!left) done();
+      first.forEach(function (item) {
+        logoOf(item);
+        host.guide.get(item.sid, one, true);
+      });
+    }
+
     function choose() {
       if (!channels || !channels.length) {
         load();
@@ -475,6 +492,7 @@
     return {
       draw: draw,
       load: load,
+      warm: warm,
       leave: leave,
       whole: whole,
       key: key,

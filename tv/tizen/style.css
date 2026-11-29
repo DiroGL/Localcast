@@ -815,6 +815,94 @@ body.preparing #catalog {
   text-align: center;
 }
 
+/* The search: what is typed, the keyboard and, under them, what was found. */
+.search {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: 102px;
+  width: 1920px;
+  height: 306px;
+}
+.search-head {
+  position: relative;
+  height: 70px;
+}
+#catalog .search-text {
+  position: absolute;
+  left: 52px;
+  top: 8px;
+  width: 940px;
+  height: 56px;
+  margin: 0;
+  padding: 0 22px;
+  overflow: hidden;
+  white-space: nowrap;
+  border-bottom: 4px solid #019df4;
+  line-height: 56px;
+  font-size: 36px;
+  font-weight: bold;
+  color: #ffffff;
+}
+#catalog .search-text.empty {
+  font-weight: normal;
+  color: #7d838e;
+}
+.search-actions {
+  position: absolute;
+  right: 48px;
+  top: 10px;
+}
+#catalog .search-action,
+#catalog .search-key {
+  height: 54px;
+  padding: 0;
+  border-width: 4px;
+  border-color: transparent;
+  border-radius: 12px;
+  background: #1d1f25;
+  font-size: 28px;
+  font-weight: bold;
+  color: #eceef1;
+}
+#catalog .search-action {
+  width: 230px;
+  margin-left: 14px;
+  font-size: 24px;
+}
+.search-keys {
+  height: 54px;
+  padding: 8px 0 0 52px;
+  white-space: nowrap;
+}
+#catalog .search-key {
+  width: 94px;
+  margin-right: 10px;
+}
+#catalog .search-key.wide {
+  width: 184px;
+  font-size: 24px;
+}
+#catalog .search-action:focus,
+#catalog .search-key:focus {
+  border-color: #ffffff;
+  background: #ffffff;
+  color: #0f1012;
+}
+#catalog .search-note {
+  margin: 0;
+  padding: 8px 52px 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 36px;
+  font-size: 24px;
+}
+.rows.searching {
+  top: 410px;
+  height: 670px;
+}
+
 /* The guide: what has the cursor above, then channels down the side and time across. */
 .rows.guided {
   top: 102px;

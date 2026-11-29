@@ -4,7 +4,9 @@
   var KEEP = 600000;
   // A channel that could not be asked about is tried again sooner.
   var RETRY = 120000;
-  var KEPT_CHANNELS = 80;
+  var KEPT_CHANNELS = 160;
+  // For this long, what was read is still shown while it is asked again.
+  var HOLD = 10800000;
   var PROGRAMMES = 40;
   // Gentle with the provider: never more questions than this at the same time.
   var PARALLEL = 2;
@@ -72,10 +74,19 @@
     var queue = [];
     var active = 0;
 
-    function peek(sid) {
+    function younger(sid, age) {
       var entry = kept[sid];
-      if (!entry || Date.now() - entry.at > (entry.ok ? KEEP : RETRY)) return null;
+      if (!entry || Date.now() - entry.at > (entry.ok ? age : RETRY)) return null;
       return entry;
+    }
+
+    // What can be shown at once, even if it is due to be read again.
+    function peek(sid) {
+      return younger(sid, HOLD);
+    }
+
+    function fresh(sid) {
+      return younger(sid, KEEP);
     }
 
     function store(sid, list, ok) {
@@ -86,7 +97,10 @@
 
     function settle(sid, list, ok) {
       active--;
-      store(sid, list, ok);
+      var before = peek(sid);
+      // A question that fails does not erase what was read earlier.
+      if (!ok && before && before.ok) list = before.list;
+      else store(sid, list, ok);
       var callbacks = waiting[sid] || [];
       delete waiting[sid];
       for (var i = 0; i < callbacks.length; i++) callbacks[i].done(list, ok);
@@ -115,7 +129,7 @@
 
     /** done(list, ok). "later" marks a question that can wait behind the others. */
     function get(sid, done, later) {
-      var entry = peek(sid);
+      var entry = fresh(sid);
       if (entry) {
         done(entry.list, entry.ok);
         return;
@@ -141,7 +155,7 @@
       });
     }
 
-    return { get: get, peek: peek, drop: drop };
+    return { get: get, peek: peek, fresh: fresh, drop: drop };
   }
 
   window.LocalcastGuide = { create: create, around: around, hour: hour, span: span };
