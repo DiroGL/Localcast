@@ -257,6 +257,7 @@ async function fits(page: Page, screenshot: string) {
     await page.evaluate(
       () =>
         Array.from(document.querySelectorAll('#catalog .card, #catalog .tab'))
+          .filter((node) => !node.closest('.rows.peeking'))
           .map((node) => ({ box: node.getBoundingClientRect(), peeks: !!node.closest('.rows') }))
           .filter(({ box }) => box.width > 0)
           .filter(
@@ -288,6 +289,18 @@ const buttonNames = (page: Page) =>
   page
     .locator('#player .control')
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
+/** The buttons of the player that are on show, besides those that drive the video. */
+const pills = (page: Page) => page.locator('#player .pill:visible');
+/** The buttons of the page of a film or series. */
+const offered = (page: Page) => page.locator('#catalog .actions .action');
+const offer = (page: Page, name: string) => page.locator(`#catalog [data-sheet="${name}"]`);
+/** OK on a film opens its page, with the cursor on the button that plays it. */
+async function playFilm(page: Page, tv: Awaited<ReturnType<typeof open>>) {
+  await tv.press('Enter');
+  await expect(offer(page, 'play')).toBeFocused();
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+}
 const progress = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('localcast.progress') || '{}'));
 
@@ -487,7 +500,7 @@ test('live channels show their controls, change without leaving and have a list'
   await expect(page.locator('body')).toHaveClass('playing');
   await expect(osd(page)).toBeVisible();
   await expect(page.locator('#player h2')).toHaveText('Canal 2');
-  await expect(page.locator('#player .osd-top p')).toHaveText(/^EN DIRECTO · /);
+  await expect(page.locator('#player .now-playing p')).toHaveText(/^EN DIRECTO · /);
   await expect(page.locator('#player .timeline')).toBeHidden();
   // What is on now, from when to when, and what comes after.
   await expect(page.locator('#player .guide-when')).toHaveText(
@@ -496,12 +509,9 @@ test('live channels show their controls, change without leaving and have a list'
   await expect(page.locator('#player .guide-title')).toHaveText('Telediario 701 · Edición');
   await expect(page.locator('#player .guide-next')).toContainText('El tiempo 701');
   await expect(page.locator('#player .guide-plot')).toHaveText('Las noticias del día.');
-  await expect(page.locator('#player .pill')).toHaveText([
-    'Lista de canales',
-    '☆ Añadir a favoritos',
-    'Salir',
-  ]);
-  expect(await buttonNames(page)).toEqual(['Canal anterior', 'Pausa', 'Canal siguiente']);
+  await expect(pills(page)).toHaveText(['Lista de canales', 'Añadir a favoritos']);
+  expect(await buttonNames(page)).toEqual(['Pausa', 'Canal anterior', 'Canal siguiente']);
+  await expect(page.locator('#player .back')).toBeVisible();
   await fits(page, 'artifacts/tizen/directo.png');
   const registered = await page.evaluate(() => (window as any).player.registered as string[]);
   expect(registered).toEqual(expect.arrayContaining(['MediaPlayPause', 'MediaStop', 'ChannelUp']));
@@ -533,8 +543,11 @@ test('live channels show their controls, change without leaving and have a list'
   await expect(osd(page)).toBeVisible();
   await tv.press(KEY.playPause);
   await expect(control(page, 'toggle')).toHaveAttribute('aria-label', 'Pausa');
-  // Once inside the controls, up goes to the small buttons instead of changing channel.
-  await tv.press('ArrowRight', 'ArrowUp');
+  // Once inside the controls the arrows move instead of changing channel: up to the arrow
+  // that leaves, down again and sideways along the line.
+  await tv.press('ArrowUp');
+  await expect(page.locator('#player .back')).toBeFocused();
+  await tv.press('ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight');
   await expect(control(page, 'channels')).toBeFocused();
   await expect(page.locator('#player h2')).toHaveText('Canal 23');
   await tv.press('Enter');
@@ -577,21 +590,19 @@ test('a film shows its time, and the chosen minute is jumped to when the keys st
       .evaluate((node: HTMLElement) => [node.offsetWidth, node.offsetHeight]),
   ).toEqual([212, 316]);
   await fits(page, 'artifacts/tizen/peliculas.png');
-  await tv.press('Enter');
-  await expect(page.locator('body')).toHaveClass('playing');
+  await playFilm(page, tv);
   await expect(time(page)).toHaveText('0:00:00');
   await expect(page.locator('#player .total')).toHaveText('1:30:00');
-  // As in the picture the user gave: the bar between both times and three round buttons.
+  // As in the picture the user gave: the bar across, and under it play, back and forward.
   await expect(control(page, 'toggle')).toBeFocused();
-  expect(await buttonNames(page)).toEqual(['Retroceder 10 s', 'Pausa', 'Adelantar 10 s']);
-  await expect(page.locator('#player .pill')).toHaveText([
-    'Reparto (3)',
-    'Desde el principio',
-    '☆ Añadir a favoritos',
-    'Salir',
-  ]);
+  expect(await buttonNames(page)).toEqual(['Pausa', 'Retroceder 10 s', 'Adelantar 10 s']);
+  await expect(pills(page)).toHaveText(['Reparto (3)', 'Desde el principio', 'Añadir a favoritos']);
   await fits(page, 'artifacts/tizen/reproductor.png');
-  await tv.press('ArrowUp', 'ArrowUp', 'Enter');
+  await tv.press('ArrowRight', 'ArrowRight', 'ArrowRight');
+  await expect(control(page, 'cast')).toBeFocused();
+  await expect(control(page, 'cast').locator('.caption')).toBeVisible();
+  await fits(page, 'artifacts/tizen/reproductor-boton.png');
+  await tv.press('Enter');
   await expect(page.locator('#player .person')).toHaveText(['Ana Uno', 'Bea Dos', 'Carlos Tres']);
   await fits(page, 'artifacts/tizen/reparto.png');
   await tv.press('Enter');
@@ -623,14 +634,14 @@ test('a film shows its time, and the chosen minute is jumped to when the keys st
   await tv.press(KEY.play, KEY.pause, KEY.playPause);
   expect(await tv.calls()).toEqual(['pause', 'play', 'pause', 'play']);
   await tv.forgetCalls();
-  await tv.press('ArrowDown', 'ArrowRight', 'Enter');
+  await tv.press('ArrowDown', 'ArrowRight', 'ArrowRight', 'Enter');
   await page.clock.fastForward(1000);
   expect(await tv.calls()).toEqual(['seekTo 120000']);
-  await tv.press('ArrowUp', 'ArrowUp', 'ArrowRight', 'Enter');
+  await tv.press('ArrowRight', 'ArrowRight', 'Enter');
   await page.clock.fastForward(1000);
   expect(await tv.calls()).toEqual(['seekTo 120000', 'seekTo 0']);
   await tv.press('ArrowRight', 'Enter');
-  await expect(control(page, 'favorite')).toHaveText('★ Quitar de favoritos');
+  await expect(control(page, 'favorite')).toHaveText('Quitar de favoritos');
   // With the controls hidden the arrows still move through the film.
   await page.clock.fastForward(8000);
   await expect(osd(page)).toBeHidden();
@@ -641,6 +652,10 @@ test('a film shows its time, and the chosen minute is jumped to when the keys st
   await expect(page.locator('#player .notice')).toHaveText('Este vídeo no permite saltar.');
   await tv.press(KEY.stop);
   await expect(page.locator('#player')).toBeHidden();
+  // Back on its page, which knows it is now a favourite, and then on its card.
+  await expect(offer(page, 'play')).toBeFocused();
+  await expect(offer(page, 'favorite')).toHaveText('✓  En favoritos');
+  await tv.press('Back');
   await expect(cards(page).first()).toBeFocused();
   await expect(cards(page).first().locator('.favorite')).toHaveText('★');
   expect(tv.errors).toEqual([]);
@@ -651,12 +666,13 @@ test('a film left half way can be resumed, and finishing it forgets the position
 }) => {
   const tv = await open(page, account);
   await openFirstFolder(page, tv, true);
-  await tv.press('Enter');
-  await expect(page.locator('body')).toHaveClass('playing');
+  await playFilm(page, tv);
   await tv.set({ position: 600_000 });
   await page.clock.fastForward(1000);
   await expect(time(page)).toHaveText('0:10:00');
   await tv.press(KEY.stop);
+  await expect(offer(page, 'play')).toHaveText('▶  Continuar 10:00');
+  await tv.press('Back');
   const stored = await progress(page);
   expect(stored['movie:55']).toMatchObject({ p: 600_000, d: 5_400_000 });
   expect(JSON.stringify(stored)).not.toContain(account.password);
@@ -665,9 +681,11 @@ test('a film left half way can be resumed, and finishing it forgets the position
   await expect(cards(page).first().locator('.progress .done')).toHaveAttribute('style', /11%/);
 
   await tv.press('Enter');
-  await expect(page.locator('#catalog .item')).toHaveText([
-    'Continuar desde 10:00',
+  await expect(offered(page)).toHaveText([
+    '▶  Continuar 10:00',
     'Desde el principio',
+    '＋  Favoritos',
+    '✕  Cerrar',
   ]);
   await tv.press('Back');
   await expect(cards(page).first()).toBeFocused();
@@ -686,6 +704,8 @@ test('a film left half way can be resumed, and finishing it forgets the position
   await page.evaluate(() => (window as any).player.listener.onstreamcompleted());
   await expect(page.locator('#player')).toBeHidden();
   expect(await progress(page)).toEqual({});
+  await expect(offer(page, 'play')).toHaveText('▶  Reproducir');
+  await tv.press('Back');
   await expect(info(page)).not.toContainText('Vas por');
   await expect(page.locator('#catalog')).not.toContainText('Seguir viendo');
   expect(tv.errors).toEqual([]);
@@ -697,6 +717,8 @@ test('a failure offers to try again from the same place and never shows an addre
   const tv = await open(page, account);
   await openFirstFolder(page, tv, true);
   await tv.set({ fail: 'PLAYER_ERROR_CONNECTION_FAILED' });
+  await tv.press('Enter');
+  await expect(offer(page, 'play')).toBeFocused();
   await tv.press('Enter');
   const failure = page.locator('#player .failure');
   await expect(failure).toContainText('PLAYER_ERROR_CONNECTION_FAILED');
@@ -723,6 +745,8 @@ test('a failure offers to try again from the same place and never shows an addre
   await expect(page.locator('body')).not.toContainText(account.password);
   await tv.press('ArrowRight', 'Enter');
   await expect(page.locator('#player')).toBeHidden();
+  await expect(offer(page, 'play')).toBeFocused();
+  await tv.press('Back');
   await expect(cards(page).first()).toBeFocused();
   expect(tv.errors).toEqual([]);
 });
@@ -872,21 +896,25 @@ test('a series shows its seasons and episodes and goes on to the next one', asyn
   await expect(title(page)).toHaveText('Una serie');
   await expect(page.locator('#catalog .onair')).toHaveText('Dos vecinos y un gato.');
   await expect(rowTitles(page)).toHaveText(['Temporada 1', 'Temporada 2']);
-  await expect(page.locator('#catalog .action')).toHaveText('☆ Añadir a favoritos');
+  await expect(offered(page)).toHaveText(['▶  Reproducir T1 E1', '＋  Favoritos', '✕  Cerrar']);
+  await expect(offer(page, 'play')).toBeFocused();
   await expect(cards(page)).toHaveText([/E1 · Piloto.*00:24:00/, /E2 · El gato/]);
-  await expect(cards(page).first()).toBeFocused();
   expect(tv.requests.at(-1)!.searchParams.get('series_id')).toBe('31');
+  // The poster stays clear of what is written beside the plot.
+  const poster = (await page.locator('#catalog .backdrop img').boundingBox())!;
+  const side = (await page.locator('#catalog .sheet-side').boundingBox())!;
+  expect(poster.y + poster.height).toBeLessThanOrEqual(side.y);
+  await fits(page, 'artifacts/tizen/ficha-serie.png');
+  await tv.press('ArrowDown');
+  await expect(cards(page).first()).toBeFocused();
   await fits(page, 'artifacts/tizen/episodios.png');
 
   await tv.press('Enter');
   await expect(page.locator('body')).toHaveClass('playing');
-  await expect(page.locator('#player .osd-top p')).toHaveText('SERIE · Una serie · Temporada 1');
-  await expect(page.locator('#player .pill')).toHaveText([
-    'Reparto (2)',
-    'Siguiente episodio',
-    'Desde el principio',
-    'Salir',
-  ]);
+  await expect(page.locator('#player .now-playing p')).toHaveText(
+    'SERIE · Una serie · Temporada 1',
+  );
+  await expect(pills(page)).toHaveText(['Reparto (2)', 'Siguiente episodio', 'Desde el principio']);
   expect((await tv.calls()).slice(-2)).toEqual([
     `open ${provider}/series/Ana1/S3creta!/901.mp4`,
     'play',
@@ -909,9 +937,11 @@ test('a series shows its seasons and episodes and goes on to the next one', asyn
   // Another season, then the series is kept as a favourite.
   await tv.press('ArrowDown');
   await expect(cards(page)).toHaveText([/E1 · Regreso/]);
-  await tv.press('ArrowUp', 'ArrowUp', 'Enter');
-  await expect(page.locator('#catalog .action')).toHaveText('★ Quitar de favoritos');
-  await expect(page.locator('#catalog .action')).toBeFocused();
+  await tv.press('ArrowUp', 'ArrowUp');
+  await expect(offer(page, 'play')).toHaveText('▶  Continuar T1 E2');
+  await tv.press('ArrowRight', 'Enter');
+  await expect(offer(page, 'favorite')).toHaveText('✓  En favoritos');
+  await expect(offer(page, 'favorite')).toBeFocused();
   await tv.press('Back');
   await expect(rowTitles(page).first()).toHaveText('Comedia');
   await expect(cards(page).first()).toBeFocused();
@@ -999,7 +1029,8 @@ test('films left half way are offered first, each as its upright poster', async 
     await expect(cards(page).nth(1)).toHaveClass('card poster pictured');
     // The upright picture is the one used, also when there is a wide one.
     await expect(cards(page).nth(1).locator('img')).toHaveAttribute('src', /carteles\.test\/b/);
-    await tv.press('Enter');
+    // The play key of the remote starts it without going through its page.
+    await tv.press(KEY.play);
     await expect(page.locator('body')).toHaveClass('playing');
     await tv.set({ position: 600_000 });
     await page.clock.fastForward(1000);
@@ -1010,7 +1041,7 @@ test('films left half way are offered first, each as its upright poster', async 
     await expect(cards(page)).toHaveText([/Cartel vertical/]);
     await fits(page, 'artifacts/tizen/seguir-viendo-cine.png');
     await tv.press('Enter');
-    await expect(page.locator('#catalog .item').first()).toHaveText('Continuar desde 10:00');
+    await expect(offer(page, 'play')).toHaveText('▶  Continuar 10:00');
     expect(tv.errors).toEqual([]);
   } finally {
     data.get_vod_streams = films;
@@ -1243,7 +1274,7 @@ test('the sports calendar lists what is on and opens its channel', async ({ page
     await fits(page, 'artifacts/tizen/calendario.png');
     await tv.press('Enter');
     await expect(page.locator('body')).toHaveClass('playing');
-    await expect(page.locator('#player .osd-top p')).toContainText('Calendario deportivo');
+    await expect(page.locator('#player .now-playing p')).toContainText('Calendario deportivo');
     await expect(page.locator('#player .guide-title')).toContainText('Telediario');
     await tv.press(KEY.stop);
     await expect(cards(page).first()).toBeFocused();
@@ -1637,4 +1668,216 @@ test('channels, films and series are searched with the remote', async ({ page })
     expect(tv.requests).toHaveLength(requests + 1);
     expect(tv.errors).toEqual([]);
   });
+});
+
+/** What the provider knows about a film, with everything it may send. */
+const aboutFilm = {
+  info: {
+    plot: 'Un profesor descubre que quien limpia su facultad resuelve sus problemas.',
+    cast: 'Ana Uno, Bea Dos, Carlos Tres, Dora Cuatro, Eva Cinco, Fran Seis, Gil Siete',
+    director: 'Hugo Ocho',
+    genre: 'Drama / Romance',
+    releasedate: '1997-12-05',
+    duration_secs: 7560,
+    video: { width: 1920, height: 800 },
+    age: '+12',
+    rating: '8.1',
+    backdrop_path: [`${provider}/wide/55.png`],
+  },
+};
+
+/** Films in two folders, so that the others of one can be told from the rest. */
+async function films(about: unknown, run: () => Promise<void>) {
+  await everything(async () => {
+    data.get_vod_categories = [
+      { category_id: '9', category_name: 'Cine' },
+      { category_id: '10', category_name: 'Otras' },
+    ];
+    data.get_vod_streams = ['Una película', 'Segunda', 'Tercera', 'De otra carpeta'].map(
+      (name, i) => ({
+        stream_id: 55 + i,
+        name,
+        stream_icon: `${provider}/poster/${i}.png`,
+        category_id: i < 3 ? '9' : '10',
+        container_extension: 'mkv',
+      }),
+    );
+    const kept = data.get_vod_info;
+    data.get_vod_info = about;
+    try {
+      await run();
+    } finally {
+      data.get_vod_info = kept;
+    }
+  });
+}
+
+/** From the start, which is on sport, to the first film. */
+async function toFilms(page: Page) {
+  await expect(page.locator('#loading')).toBeHidden();
+  await expect(cards(page).first()).toBeFocused();
+  await tabs(page).nth(7).click();
+  await expect(cards(page).first()).toBeFocused();
+}
+
+const preview = (page: Page) => page.locator('#catalog .preview');
+
+test('a film is enlarged where the cursor rests and has a page of its own', async ({ page }) => {
+  await films(aboutFilm, async () => {
+    const tv = await open(page, account);
+    await toFilms(page);
+    await page.clock.fastForward(1000);
+    await expect(preview(page).locator('.preview-name')).toHaveText('Una película');
+    await expect(preview(page).locator('.preview-facts span')).toHaveText([
+      'Película',
+      '1997',
+      '+12',
+      '2 h 6 min',
+      'HD',
+      '★ 8.1',
+    ]);
+    await expect(preview(page).locator('.preview-genres')).toHaveText('Drama  •  Romance');
+    await expect(preview(page).locator('.preview-key')).toHaveText([
+      'OKFicha',
+      '▶Reproducir',
+      'Favoritos',
+    ]);
+    await fits(page, 'artifacts/tizen/tarjeta-ampliada.png');
+    const box = (await preview(page).boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(48);
+    expect(box.y + box.height).toBeLessThanOrEqual(1032);
+    // Any key takes it away; the cursor was on the card all along.
+    await tv.press('ArrowRight');
+    await expect(preview(page)).toHaveCount(0);
+    await expect(cards(page).nth(1)).toBeFocused();
+    await tv.press('ArrowLeft', 'Enter');
+
+    await expect(title(page)).toHaveText('Una película');
+    await expect(offer(page, 'play')).toBeFocused();
+    await expect(offered(page)).toHaveText(['▶  Reproducir', '＋  Favoritos', '✕  Cerrar']);
+    await expect(page.locator('#catalog .facts span')).toHaveText([
+      'Película',
+      '1997',
+      '+12',
+      '2 h 6 min',
+      'HD',
+      '★ 8.1',
+    ]);
+    await expect(page.locator('#catalog .onair')).toHaveText(aboutFilm.info.plot);
+    await expect(page.locator('#catalog .sheet-side p')).toHaveText([
+      'Reparto: Ana Uno, Bea Dos, Carlos Tres, Dora Cuatro, Eva Cinco, Fran Seis y 1 más',
+      'Géneros: Drama, Romance',
+      'Dirección: Hugo Ocho',
+    ]);
+    await expect(page.locator('#catalog .backdrop')).toHaveClass('backdrop wide');
+    await expect(page.locator('#catalog .topbar')).toBeHidden();
+    await expect(rowTitles(page)).toHaveText(['Similares · de la carpeta «Cine»']);
+    await expect(cards(page).locator('.name')).toHaveText(['Segunda', 'Tercera']);
+    // On its page there is nothing to enlarge until the cursor is on a card.
+    await page.clock.fastForward(2000);
+    await expect(preview(page)).toHaveCount(0);
+    await fits(page, 'artifacts/tizen/ficha.png');
+
+    await tv.press(KEY.yellow);
+    await expect(offer(page, 'favorite')).toHaveText('✓  En favoritos');
+    await tv.press('ArrowRight', 'ArrowRight', 'ArrowRight');
+    await expect(offer(page, 'close')).toBeFocused();
+    await tv.press('ArrowDown');
+    await expect(cards(page).first()).toBeFocused();
+    await expect(info(page)).toContainText('Segunda');
+    await fits(page, 'artifacts/tizen/ficha-similares.png');
+    // One of the others opens its own page, and closing it returns to the films.
+    await tv.press('Enter');
+    await expect(title(page)).toHaveText('Segunda');
+    await expect(offer(page, 'play')).toBeFocused();
+    await tv.press('Back');
+    await expect(rowTitles(page).first()).toHaveText('Cine');
+    await expect(cards(page).first()).toBeFocused();
+    await expect(cards(page).first().locator('.favorite')).toHaveText('★');
+    await expect(page.locator('#catalog .topbar')).toBeVisible();
+    expect(tv.errors).toEqual([]);
+  });
+});
+
+test('what the provider does not say about a film leaves no gap', async ({ page }) => {
+  await films({ info: {} }, async () => {
+    const tv = await open(page, account);
+    await toFilms(page);
+    await page.clock.fastForward(1000);
+    await expect(preview(page)).toHaveClass('preview plain');
+    await expect(preview(page).locator('.preview-picture')).toHaveCount(0);
+    await expect(preview(page).locator('.preview-facts span')).toHaveText(['Película']);
+    await expect(preview(page).locator('.preview-genres')).toHaveCount(0);
+    await tv.press('Enter');
+    await expect(offer(page, 'play')).toBeFocused();
+    await expect(page.locator('#catalog .facts span')).toHaveText(['Película']);
+    await expect(page.locator('#catalog .sheet-side p')).toHaveCount(0);
+    await expect(page.locator('#catalog .onair')).toHaveText('');
+    // Without a wide picture, the poster is shown whole to one side.
+    await expect(page.locator('#catalog .backdrop')).toHaveClass('backdrop upright');
+    await fits(page, 'artifacts/tizen/ficha-sin-datos.png');
+    expect(tv.errors).toEqual([]);
+  });
+});
+
+test('audio and subtitles are offered only when the television reports them', async ({ page }) => {
+  const tv = await open(page, account);
+  await openFirstFolder(page, tv);
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  // This television says nothing about tracks.
+  await expect(control(page, 'tracks')).toBeHidden();
+  await tv.press(KEY.stop);
+  await page.evaluate(() => {
+    const avplay = (window as any).webapis.avplay;
+    const calls = (window as any).player.calls as string[];
+    const track = (type: string, index: number, language: string) => ({
+      type,
+      index,
+      extra_info: JSON.stringify({ language }),
+    });
+    avplay.getTotalTrackInfo = () => [
+      track('VIDEO', 0, ''),
+      track('AUDIO', 1, 'spa'),
+      track('AUDIO', 2, 'eng'),
+      track('TEXT', 3, 'spa'),
+    ];
+    avplay.setSelectTrack = (type: string, index: number) => calls.push(`track ${type} ${index}`);
+    avplay.setSilentSubtitle = (silent: boolean) => calls.push(`silent ${silent}`);
+  });
+  await expect(cards(page).first()).toBeFocused();
+  await tv.press('Enter');
+  await expect(page.locator('body')).toHaveClass('playing');
+  await expect(control(page, 'tracks')).toBeVisible();
+  await control(page, 'tracks').click();
+  const choices = page.locator('#player .panel .channel');
+  await expect(choices).toHaveText([
+    'Audio 1 spa',
+    'Audio 2 eng',
+    'Sin subtítulos',
+    'Subtítulos 1 spa',
+  ]);
+  const words = () =>
+    page.evaluate(() =>
+      (window as any).player.listener.onsubtitlechange(2000, 'Hola<br/><i>a todos</i>', '0'),
+    );
+  // Nothing is drawn until they are chosen.
+  await words();
+  await expect(page.locator('#player .subtitles')).toHaveText('');
+  await tv.forgetCalls();
+  await tv.press('ArrowDown', 'Enter');
+  expect(await tv.calls()).toEqual(['track AUDIO 2']);
+  await control(page, 'tracks').click();
+  await tv.press('ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
+  expect(await tv.calls()).toEqual(['track AUDIO 2', 'track TEXT 3', 'silent false']);
+  await words();
+  expect(await page.locator('#player .subtitles').textContent()).toBe('Hola\na todos');
+  // With the controls on show, the words keep clear of them.
+  const subs = (await page.locator('#player .subtitles').boundingBox())!;
+  const bar = (await page.locator('#player .osd-bottom .bar-row').boundingBox())!;
+  expect(subs.y + subs.height).toBeLessThan(bar.y);
+  await fits(page, 'artifacts/tizen/subtitulos.png');
+  await page.clock.fastForward(3000);
+  await expect(page.locator('#player .subtitles')).toHaveText('');
+  expect(tv.errors).toEqual([]);
 });

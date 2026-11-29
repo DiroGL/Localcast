@@ -9,7 +9,6 @@
   var KEPT_CONTINUE = 12;
   var CONTINUE = 'continue';
   var KEPT_FAVORITES = 200;
-  var KEPT_CASTS = 60;
   // The whole catalogue, asked for once on the way in. Long lists take long to arrive.
   var PRELOAD = [
     { type: 'tv', action: 'get_live_categories', folders: true, what: 'carpetas de televisión' },
@@ -24,6 +23,11 @@
   var WARM_WAIT = 30000;
   // The sections whose first screen is drawn, pictures and all, before going in.
   var WARMED = ['tv', 'futbol', 'basket', 'sports', 'series', 'movies'];
+  // The cursor rests this long on a film or series before its card is enlarged.
+  var PREVIEW_REST = 900;
+  // A title's page: how many others of its folder are offered, and how many names are listed.
+  var SIMILAR = 20;
+  var CAST_SHOWN = 6;
   // Cards that fit across and how tall a row is: films and series are shown as posters, and
   // channels as nearly square cards.
   var SQUARE = { columns: 7, height: 260 };
@@ -49,6 +53,8 @@
     yellow: 405,
     channelUp: 427,
     channelDown: 428,
+    play: 415,
+    playPause: 10252,
   };
   // The menu across the top. The favourites are reached from the search.
   var TABS = [
@@ -467,8 +473,15 @@
     // Pictures seen on the provider's channels, by name and by brand, and those that failed.
     var logos = {};
     var broken = {};
-    // A series that is open: one row for each season.
+    // The page of a film or series that is open: the seasons of a series, and others like it.
     var detail = null;
+    // Which of its buttons has the cursor, and what each of them does.
+    var actionAt = 0;
+    var offers = [];
+    var sheets = LocalcastSheet.create(host.askAside);
+    // The enlarged card, and the wait before it.
+    var preview = null;
+    var previewTimer = null;
     var loading = null;
     // Whether the cursor should follow what is loading; any other key press takes it back.
     var follow = true;
@@ -500,8 +513,11 @@
       if (zone === 'rows' && kind.rows) {
         var row = kind.rows[kind.row];
         node = nodes.lines[0] && nodes.lines[0][row.items ? row.item - row.left : 0];
-      } else if (zone === 'action' && detail) node = nodes.action;
-      else if (zone === 'keys' && kind === sections.search && search.focus()) return;
+      } else if (zone === 'action' && detail) {
+        // The buttons of a page are made before the cursor can go to one.
+        if (!nodes.actions.firstChild) drawActions();
+        node = nodes.actions.childNodes[actionAt];
+      } else if (zone === 'keys' && kind === sections.search && search.focus()) return;
       else if (zone === 'grid' && kind === sections.guide && grid.focus()) return;
       if (!node) {
         zone = 'tabs';
@@ -763,14 +779,17 @@
     // The rows on screen; the one with the cursor is always the first.
     function drawRows() {
       var kind = current();
+      dropPreview();
       nodes.rows.textContent = '';
       nodes.lines = [];
       var guided = kind === sections.guide;
       var searching = kind === sections.search;
       nodes.rows.className = guided ? 'rows guided' : searching ? 'rows searching' : 'rows';
       nodes.hero.style.display = guided || searching ? 'none' : '';
+      nodes.top.style.display = detail ? 'none' : '';
       nodes.search.style.display = searching ? 'block' : 'none';
-      nodes.note.textContent = kind.rows ? '' : kind.message;
+      // The page of a title says it itself.
+      nodes.note.textContent = kind.rows || detail ? '' : kind.message;
       if (guided) {
         grid.draw(nodes.rows);
         return;
@@ -874,25 +893,210 @@
       var kind = current();
       var data = pointed();
       var row = currentRow();
+      if (detail) {
+        drawSheet(data, row);
+        return;
+      }
       var title = kind.label;
       var line = '';
-      if (detail) {
-        title = detail.series.title;
-        line = data ? detailsOf(data, data.title) : '';
-      } else if (data) {
+      if (data) {
         title = data.title;
         line = data.type === 'events' ? data.channel.title : detailsOf(data, row.name);
       } else if (zone === 'rows' && row) title = row.name;
+      nodes.hero.className = 'hero';
+      nodes.title.className = '';
       nodes.title.textContent = title;
       nodes.info.textContent = line;
       var markable = data && data.type !== 'episodes' && data.type !== 'events';
       nodes.help.style.display = markable ? '' : 'none';
-      nodes.action.style.display = detail && detail.rows ? '' : 'none';
-      if (detail)
-        nodes.action.textContent = isFavorite(detail.series)
-          ? '★ Quitar de favoritos'
-          : '☆ Añadir a favoritos';
       drawOnAir(kind, data);
+      previewLater();
+    }
+
+    // The page of a title: large while the cursor is on its buttons, and out of the way of the
+    // rows while it is on them.
+    function drawSheet(data, row) {
+      var open = detail;
+      var item = open.item;
+      var known = open.facts;
+      var big = zone !== 'rows';
+      clearTimeout(guideTimer);
+      dropPreview();
+      nodes.hero.className = big ? 'hero sheet' : 'hero sheet compact';
+      nodes.rows.className = big ? 'rows peeking' : 'rows';
+      nodes.help.style.display = 'none';
+      nodes.title.textContent = item.title;
+      nodes.title.className = big && item.title.length > 34 ? 'long' : '';
+      LocalcastSheet.line(nodes.facts, item, known, item.type === 'series' ? 'Serie' : 'Película');
+      function fact(className, value) {
+        nodes.facts.appendChild(element('span', className, value));
+      }
+      if (open.seasons)
+        fact('fact', open.seasons === 1 ? '1 temporada' : open.seasons + ' temporadas');
+      if (loading && loading.kind === open) fact('fact seen', 'Cargando episodios…');
+      var watched = item.type === 'movies' ? LocalcastPlayer.saved(item.id) : null;
+      if (watched) fact('fact seen', 'Vas por ' + LocalcastPlayer.clock(watched.p));
+      nodes.info.textContent = data ? detailsOf(data, data.title) : '';
+      var text = known.plot;
+      if (open.message) text = open.message;
+      nodes.onair.textContent = big ? text : '';
+      aboutSheet(known);
+      LocalcastSheet.backdrop(nodes.backdrop, known);
+      drawActions();
+      if (zone === 'action') focus();
+    }
+
+    // Beside the plot: who is in it, what kind it is and who made it.
+    function aboutSheet(known) {
+      var side = nodes.side;
+      side.textContent = '';
+      function add(label, value) {
+        if (!value) return;
+        var part = element('p');
+        part.appendChild(element('span', 'label', label + ': '));
+        part.appendChild(element('span', 'value', value));
+        side.appendChild(part);
+      }
+      var cast = known.cast.slice(0, CAST_SHOWN).join(', ');
+      if (known.cast.length > CAST_SHOWN) cast += ' y ' + (known.cast.length - CAST_SHOWN) + ' más';
+      add('Reparto', cast);
+      add('Géneros', known.genres.join(', '));
+      add('Dirección', known.director);
+    }
+
+    // The episode a series is played from: the one left half way, or else the first.
+    function nextEpisode(open) {
+      var seasonRows = (open.rows || []).filter(function (row) {
+        return row.type === 'episodes';
+      });
+      var recent = readRecent();
+      for (var i = 0; i < recent.length; i++) {
+        var entry = recent[i];
+        if (!entry.series || String(entry.series.sid) !== open.series.sid) continue;
+        if (!LocalcastPlayer.saved(entry.id)) continue;
+        for (var r = 0; r < seasonRows.length; r++) {
+          var at = indexById(seasonRows[r].items, entry.id);
+          if (at !== -1) return { row: seasonRows[r], at: at };
+        }
+      }
+      return seasonRows.length ? { row: seasonRows[0], at: 0 } : null;
+    }
+
+    function playEpisode(next, from) {
+      detail.row = detail.rows.indexOf(next.row);
+      next.row.item = next.at;
+      scrollRow(next.row);
+      drawRows();
+      watch(next.row.items, next.at, from);
+    }
+
+    function markSheet() {
+      toggleFavorite(detail.item);
+      redecorate();
+      drawHero();
+    }
+
+    // Only buttons that do something are there.
+    function sheetOffers() {
+      var open = detail;
+      var item = open.item;
+      var list = [];
+      function add(id, label, run) {
+        list.push({ id: id, label: label, run: run });
+      }
+      if (item.type === 'movies') {
+        var watched = LocalcastPlayer.saved(item.id);
+        var from = watched ? watched.p : 0;
+        var go = watched ? '▶  Continuar ' + LocalcastPlayer.clock(from) : '▶  Reproducir';
+        add('play', go, function () {
+          watch([item], 0, from);
+        });
+        if (watched)
+          add('restart', 'Desde el principio', function () {
+            watch([item], 0, 0);
+          });
+      } else {
+        var next = nextEpisode(open);
+        if (next) {
+          var episode = next.row.items[next.at];
+          var kept = LocalcastPlayer.saved(episode.id);
+          var verb = kept ? '▶  Continuar ' : '▶  Reproducir ';
+          var number = 'T' + next.row.id + ' ' + episode.title.split(' · ')[0];
+          add('play', verb + number, function () {
+            playEpisode(next, kept ? kept.p : 0);
+          });
+        } else if (open.failed)
+          add('retry', 'Reintentar', function () {
+            loadSeries(open);
+          });
+      }
+      add('favorite', isFavorite(item) ? '✓  En favoritos' : '＋  Favoritos', markSheet);
+      add('close', '✕  Cerrar', closeSeries);
+      return list;
+    }
+
+    function drawActions() {
+      var chosen = offers[actionAt] && offers[actionAt].id;
+      offers = sheetOffers();
+      // The cursor stays on the same button when others appear before it.
+      for (var i = 0; i < offers.length; i++)
+        if (detail.touched && offers[i].id === chosen) actionAt = i;
+      actionAt = Math.max(0, Math.min(offers.length - 1, actionAt));
+      var box = nodes.actions;
+      box.textContent = '';
+      offers.forEach(function (offer, index) {
+        var node = element('button', 'action ' + offer.id, offer.label);
+        node.type = 'button';
+        node.setAttribute('data-sheet', offer.id);
+        node.addEventListener('click', function (event) {
+          event.preventDefault();
+          follow = true;
+          zone = 'action';
+          actionAt = index;
+          offer.run();
+        });
+        box.appendChild(node);
+      });
+    }
+
+    function dropPreview() {
+      clearTimeout(previewTimer);
+      if (preview && preview.parentNode) preview.parentNode.removeChild(preview);
+      preview = null;
+    }
+
+    // Resting on a film or series enlarges its card with what is known about it.
+    function previewLater() {
+      dropPreview();
+      var data = pointed();
+      if (!data || (data.type !== 'movies' && data.type !== 'series')) return;
+      var shownIn = nodes;
+      var card = document.activeElement;
+      function still() {
+        return (
+          nodes === shownIn &&
+          !arriving &&
+          !LocalcastPlayer.active() &&
+          pointed() === data &&
+          document.activeElement === card &&
+          nodes.rows.contains(card)
+        );
+      }
+      previewTimer = setTimeout(function () {
+        if (!still()) return;
+        sheets.get(data, function (known) {
+          if (!still() || preview) return;
+          var keys = [{ sign: 'OK', mark: 'key-ok', label: 'Ficha' }];
+          if (data.type === 'movies')
+            keys.push({ sign: '▶', mark: 'key-play', label: 'Reproducir' });
+          keys.push({
+            sign: '',
+            mark: 'yellow-key',
+            label: isFavorite(data) ? 'Quitar de favoritos' : 'Favoritos',
+          });
+          preview = LocalcastSheet.enlarge(nodes.root, card, data, known, keys);
+        });
+      }, PREVIEW_REST);
     }
 
     // What is on, with how far along it is, and under it what comes next.
@@ -921,8 +1125,7 @@
     // Under it, what a channel is showing, or what an event or a series is about.
     function drawOnAir(kind, data) {
       clearTimeout(guideTimer);
-      var text = detail ? detail.plot : '';
-      if (data && data.type === 'events') text = data.description;
+      var text = data && data.type === 'events' ? data.description : '';
       nodes.onair.textContent = text;
       if (!data || data.type !== 'tv') return;
       var shownIn = nodes;
@@ -1068,7 +1271,9 @@
     function attach() {
       var root = host.takeOver(key);
       nodes = { tabs: [], lines: [] };
+      nodes.root = root;
       var top = element('div', 'topbar');
+      nodes.top = top;
       var logo = element('img', 'logo');
       logo.src = 'logo.png';
       logo.alt = '';
@@ -1097,22 +1302,20 @@
       nodes.help.appendChild(element('span', 'yellow-key'));
       nodes.help.appendChild(element('span', '', 'Botón amarillo: favorito'));
       nodes.onair = element('p', 'onair');
-      nodes.action = element('button', 'action');
-      nodes.action.type = 'button';
-      nodes.action.addEventListener('click', function (event) {
-        event.preventDefault();
-        zone = 'action';
-        toggleFavorite(detail.series);
-        drawHero();
-        focus();
-      });
+      nodes.backdrop = element('div', 'backdrop');
+      nodes.facts = element('p', 'facts');
+      nodes.actions = element('div', 'actions');
+      nodes.side = element('div', 'sheet-side');
       var status = element('div', 'status-line');
       status.appendChild(nodes.info);
       status.appendChild(nodes.help);
+      hero.appendChild(nodes.backdrop);
       hero.appendChild(nodes.title);
+      hero.appendChild(nodes.facts);
+      hero.appendChild(nodes.actions);
       hero.appendChild(status);
       hero.appendChild(nodes.onair);
-      hero.appendChild(nodes.action);
+      hero.appendChild(nodes.side);
       root.appendChild(hero);
       nodes.search = element('div', 'search');
       search.mount(nodes.search);
@@ -1772,16 +1975,6 @@
       }
     }
 
-    function names(text) {
-      var parts = String(text || '').split(',');
-      var list = [];
-      for (var i = 0; i < parts.length && list.length < KEPT_CASTS; i++) {
-        var name = parts[i].replace(/^\s+|\s+$/g, '');
-        if (name) list.push(name);
-      }
-      return list;
-    }
-
     function episodeItem(series, season, entry, index) {
       var info = entry.info || {};
       var number = entry.episode_num || index + 1;
@@ -1830,58 +2023,109 @@
       return list;
     }
 
-    // target: the episode the cursor should be on, coming from "Seguir viendo".
-    function openSeries(series, target) {
-      var open = view({ type: 'episodes', label: series.title });
-      open.message = 'Cargando episodios…';
-      open.series = series;
+    // Others of the same folder of the provider, starting after this one: the lists say nothing
+    // about how alike two titles are, and the row says where they come from.
+    function similarRow(item) {
+      var folders = store[item.type];
+      if (!folders) return null;
+      var field = item.type === 'series' ? 'series_id' : 'stream_id';
+      var asked = item.type === 'series' ? 'get_series_categories' : 'get_vod_categories';
+      var ids = Object.keys(folders);
+      for (var f = 0; f < ids.length; f++) {
+        var entries = folders[ids[f]];
+        for (var i = 0; i < entries.length; i++) {
+          if (String(entries[i][field]) !== item.sid) continue;
+          var others = entries
+            .slice(i + 1)
+            .concat(entries.slice(0, i))
+            .slice(0, SIMILAR);
+          var list = folderLists[asked];
+          var at = list ? indexById(list, ids[f]) : -1;
+          var name = at === -1 ? '' : list[at].name;
+          var items = toItems(item.type, others, { name: name || 'Similares' });
+          if (!items.length) return null;
+          return makeRow({
+            id: 'similar',
+            type: item.type,
+            name: name ? 'Similares · de la carpeta «' + name + '»' : 'Similares · misma carpeta',
+            items: items,
+          });
+        }
+      }
+      return null;
+    }
+
+    // The page of a film or series. target: the episode the cursor should be on, coming from
+    // "Seguir viendo".
+    function openSheet(item, target) {
+      var open = view({ type: 'sheet', label: item.title });
+      open.item = item;
+      open.series = item.type === 'series' ? item : null;
       open.target = target || '';
-      open.plot = '';
+      open.facts = LocalcastSheet.facts(item, null);
       open.cast = [];
+      open.seasons = 0;
+      open.failed = false;
+      open.touched = false;
+      open.similar = similarRow(item);
+      if (!open.series && open.similar) open.rows = [open.similar];
+      uncover();
       detail = open;
-      zone = 'tabs';
-      arrive();
+      zone = 'action';
+      actionAt = 0;
+      offers = [];
       draw();
-      loadSeries(open);
-      check();
+      if (open.series) loadSeries(open);
+      else
+        sheets.get(item, function (known) {
+          open.facts = known;
+          open.cast = known.cast;
+          if (detail !== open || LocalcastPlayer.active()) return;
+          if (nodes.root.contains(nodes.hero)) drawHero();
+        });
     }
 
     function loadSeries(open) {
       interrupt();
-      open.message = 'Cargando episodios…';
-      if (shown(open)) drawRows();
+      open.failed = false;
+      open.message = '';
       var parameters = '&action=get_series_info&series_id=' + encodeURIComponent(open.series.sid);
       function valid(data) {
         return Boolean(data && data.episodes);
       }
       function done(data) {
-        var info = data.info || {};
-        open.plot = String(info.plot || '');
-        open.cast = names(info.cast || info.actors);
+        open.facts = sheets.keep(open.series, data);
+        open.cast = open.facts.cast;
         var list = seasons(open.series, data);
-        if (!list.length) {
-          open.message = 'El proveedor no ofrece episodios de esta serie.';
-          if (shown(open)) {
-            draw();
-            check();
-          }
-          return;
-        }
-        open.rows = list;
+        open.seasons = list.length;
+        if (!list.length) open.message = 'El proveedor no ofrece episodios de esta serie.';
+        if (open.similar) list.push(open.similar);
+        open.rows = list.length ? list : null;
         open.row = 0;
+        var wanted = false;
         for (var r = 0; r < list.length; r++) {
           var at = indexById(list[r].items, 'episode:' + open.target);
           if (at === -1) continue;
           open.row = r;
           list[r].item = at;
           scrollRow(list[r]);
+          wanted = true;
         }
         if (!shown(open)) return;
-        if (follow) zone = 'rows';
+        if (wanted && follow) zone = 'rows';
         draw();
         check();
       }
-      request(open, parameters, valid, done, failedSection(open));
+      function failed(message) {
+        open.failed = true;
+        open.message = message;
+        if (shown(open)) {
+          draw();
+          check();
+        }
+      }
+      request(open, parameters, valid, done, failed);
+      if (shown(open)) draw();
     }
 
     function closeSeries() {
@@ -1896,20 +2140,13 @@
 
     // The cast of a film is a question of its own; a series already brought it.
     function castOf(item, done) {
-      if (detail) {
+      if (detail && detail.series) {
         done(detail.cast);
         return;
       }
-      host.askAside(
-        '&action=get_vod_info&vod_id=' + encodeURIComponent(item.sid),
-        function (data) {
-          var info = (data && data.info) || {};
-          done(names(info.cast || info.actors));
-        },
-        function () {
-          /* Without it there is simply no button. */
-        }
-      );
+      sheets.get(item, function (known) {
+        done(known.cast);
+      });
     }
 
     function guideOf(item, done) {
@@ -1934,32 +2171,38 @@
       });
     }
 
-    function watch(from) {
+    // Plays one of a list: the row under the cursor, or the film of the page that is open.
+    function watch(items, index, from) {
       var kind = current();
       var row = currentRow();
-      var items = row.items;
-      var data = items[row.item];
+      var data = items[index];
       var live = data.type === 'tv';
-      var series = detail ? detail.series : null;
+      var episode = data.type === 'episodes';
+      var series = detail && episode ? detail.series : null;
+      var inRow = Boolean(row && row.items === items);
+      var onPage = zone === 'action';
       clearTimeout(rowTimer);
+      dropPreview();
       stopAgenda();
       noteRecent(data, series);
       var session = {
         live: live,
-        episodes: Boolean(detail),
+        episodes: episode,
         items: items,
-        index: row.item,
-        folder: detail ? series.title + ' · ' + row.name : row.name,
+        index: index,
+        folder: series ? series.title + ' · ' + row.name : inRow ? row.name : data.group || '',
         from: from,
-        onExit: function (index) {
-          var played = items[index];
+        onExit: function (last) {
+          var played = items[last];
           noteRecent(played, series);
-          zone = 'rows';
-          row.item = index;
-          scrollRow(row);
+          zone = onPage && detail ? 'action' : 'rows';
+          if (inRow) {
+            row.item = last;
+            scrollRow(row);
+          }
           refresh();
           // The row may have been rebuilt, and in another order.
-          var after = kind.rows && kind.rows[kind.row];
+          var after = inRow && kind.rows && kind.rows[kind.row];
           if (after && after.items) {
             var at = indexById(after.items, played.id);
             if (at !== -1) after.item = at;
@@ -1970,15 +2213,16 @@
       };
       if (live) session.guide = guideOf;
       else session.cast = castOf;
-      if (!detail) session.favorite = { has: isFavorite, toggle: toggleFavorite };
+      if (!episode) session.favorite = { has: isFavorite, toggle: toggleFavorite };
       LocalcastPlayer.open(session);
     }
 
-    // Something left half way asks where to start.
+    // A film or series opens its page; an episode left half way asks where to start.
     function choose() {
       var data = pointed();
       if (!data) return;
       interrupt();
+      dropPreview();
       if (data.type === 'events') {
         if (data.start <= Date.now()) watchEvent(data);
         else
@@ -2000,18 +2244,19 @@
           );
         return;
       }
-      if (data.type === 'series') {
-        openSeries(data);
+      if (data.type === 'series' || data.type === 'movies') {
+        openSheet(data);
         return;
       }
       // An episode of "Seguir viendo" goes to its place inside the series.
       if (data.series) {
-        openSeries(makeItem('series', data.series.sid, data.series, 'Series'), data.sid);
+        openSheet(makeItem('series', data.series.sid, data.series, 'Series'), data.sid);
         return;
       }
+      var row = currentRow();
       var watched = data.type === 'tv' ? null : LocalcastPlayer.saved(data.id);
       if (!watched) {
-        watch(0);
+        watch(row.items, row.item, 0);
         return;
       }
       host.dialog(
@@ -2020,18 +2265,31 @@
           {
             label: 'Continuar desde ' + LocalcastPlayer.clock(watched.p),
             open: function () {
-              watch(watched.p);
+              watch(row.items, row.item, watched.p);
             },
           },
           {
             label: 'Desde el principio',
             open: function () {
-              watch(0);
+              watch(row.items, row.item, 0);
             },
           },
         ],
         attach
       );
+    }
+
+    // The play key of the remote starts a film without going through its page.
+    function playAtOnce() {
+      var data = pointed();
+      if (!data || data.type !== 'movies') {
+        choose();
+        return;
+      }
+      interrupt();
+      var watched = LocalcastPlayer.saved(data.id);
+      var row = currentRow();
+      watch(row.items, row.item, watched ? watched.p : 0);
     }
 
     // What the guide asks the catalogue for: the folders of live channels with something in
@@ -2160,6 +2418,7 @@
     });
 
     function leaveSection(next) {
+      dropPreview();
       if (next !== tab || detail) interrupt();
       // Leaving the guide drops what it had asked for, which the calendar may share.
       var guided = tab === 'guide' && next !== 'guide';
@@ -2203,6 +2462,7 @@
     // Leaving the catalogue from the search: nothing of it may still be on its way.
     function aside(action) {
       return function () {
+        dropPreview();
         interrupt();
         stopAgenda();
         clearTimeout(guideTimer);
@@ -2322,26 +2582,26 @@
         var step = code === CODE.right ? 1 : -1;
         tabFocus = (tabFocus + step + TABS.length) % TABS.length;
         focus();
-      } else if (code === CODE.ok) {
-        // A series that failed to load is asked for again.
-        if (detail && !detail.rows && !loading) loadSeries(detail);
-        else chooseTab();
-      } else if (code === CODE.down) {
-        if (detail && detail.rows) enter('action');
-        else toRows();
-      } else if (code === CODE.back) {
-        if (detail) closeSeries();
-        else {
-          interrupt();
-          host.exit();
-        }
+      } else if (code === CODE.ok) chooseTab();
+      else if (code === CODE.down) toRows();
+      else if (code === CODE.back) {
+        interrupt();
+        host.exit();
       }
     }
 
     function actionKey(code) {
-      if (code === CODE.up) enter('tabs');
-      else if (code === CODE.down) toRows();
-      else if (code === CODE.ok) nodes.action.click();
+      if (code === CODE.left || code === CODE.right) {
+        var step = code === CODE.right ? 1 : -1;
+        actionAt = Math.max(0, Math.min(offers.length - 1, actionAt + step));
+        detail.touched = true;
+        focus();
+      } else if (code === CODE.down) {
+        if (detail.rows) enter('rows');
+      } else if (code === CODE.ok) offers[actionAt].run();
+      else if (code === CODE.play || code === CODE.playPause) {
+        if (offers[0].id === 'play') offers[0].run();
+      } else if (code === CODE.yellow) markSheet();
       else if (code === CODE.back) closeSeries();
     }
 
@@ -2371,6 +2631,8 @@
       else if (code === CODE.ok) {
         if (row.items) choose();
         else retry(row);
+      } else if (code === CODE.play || code === CODE.playPause) {
+        if (row.items) playAtOnce();
       } else if (code === CODE.yellow) mark();
       else if (code === CODE.back) {
         if (detail) closeSeries();
@@ -2400,6 +2662,7 @@
       }
       if (arriving && coveredKey(code)) return;
       follow = code === CODE.ok;
+      dropPreview();
       if (zone === 'grid' && current() === sections.guide) gridKey(code);
       else if (zone === 'keys' && current() === sections.search) searchKey(code);
       else if (zone === 'rows' && current().rows) rowKey(code);

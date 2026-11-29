@@ -411,14 +411,332 @@ body.preparing #catalog {
   display: block;
   max-width: 1500px;
 }
-.hero .action {
+/* The page of a film or series: the wide picture, what it is and what can be done with it.
+   While the cursor is on the rows below, it shrinks to a head. */
+.hero .backdrop,
+.hero .facts,
+.hero .actions,
+.hero .sheet-side {
+  display: none;
+}
+.hero.sheet {
+  top: 0;
+  height: 796px;
+  background: #0f1012;
+}
+.hero.sheet.compact {
+  height: 262px;
+}
+.hero.sheet .backdrop {
+  display: block;
   position: absolute;
-  right: 48px;
-  top: 22px;
-  width: 380px;
-  height: 70px;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 100%;
+}
+.hero .backdrop img {
+  visibility: hidden;
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 1920px;
+  height: 100%;
+  object-fit: cover;
+}
+.hero .backdrop.wide img,
+.hero .backdrop.upright img {
+  visibility: visible;
+}
+/* Without a wide picture, the poster is shown whole to one side, never stretched. */
+.hero .backdrop.upright img {
+  right: 120px;
+  top: 56px;
+  width: 620px;
+  height: 390px;
+  object-fit: contain;
+}
+.hero.sheet.compact .backdrop.upright {
+  display: none;
+}
+/* Shade under the words, so that they read over any picture. */
+.hero.sheet .backdrop.wide:after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 100%;
+  background: -webkit-linear-gradient(
+    left,
+    rgba(15, 16, 18, 0.95),
+    rgba(15, 16, 18, 0.7) 50%,
+    rgba(15, 16, 18, 0.25)
+  );
+  background: linear-gradient(
+    to right,
+    rgba(15, 16, 18, 0.95),
+    rgba(15, 16, 18, 0.7) 50%,
+    rgba(15, 16, 18, 0.25)
+  );
+}
+#catalog .hero.sheet h2 {
+  position: relative;
+  width: 1200px;
+  padding-top: 150px;
+  line-height: 80px;
+  font-size: 70px;
+}
+#catalog .hero.sheet h2.long {
+  font-size: 50px;
+}
+#catalog .hero.sheet.compact h2 {
+  padding-top: 40px;
+  line-height: 64px;
+  font-size: 50px;
+}
+.hero.sheet .facts {
+  display: block;
+  position: relative;
+  height: 44px;
+  margin-top: 16px;
+  white-space: nowrap;
+}
+#catalog .facts span {
+  display: inline-block;
+  margin-right: 22px;
+  vertical-align: top;
+  line-height: 38px;
   font-size: 27px;
+  color: #eef0f3;
+}
+#catalog .facts .age,
+#catalog .facts .badge {
+  padding: 0 10px;
+  border: 2px solid #8a8f99;
+  border-radius: 6px;
+  line-height: 34px;
+  font-size: 22px;
   font-weight: bold;
+}
+#catalog .facts .seen {
+  color: #7fd0ff;
+}
+.hero.sheet .actions {
+  display: block;
+  position: relative;
+  height: 78px;
+  margin-top: 20px;
+}
+#catalog .actions .action {
+  display: inline-block;
+  height: 70px;
+  margin-right: 16px;
+  padding: 0 34px;
+  vertical-align: top;
+  border-width: 4px;
+  border-color: transparent;
+  border-radius: 35px;
+  background: rgba(70, 74, 84, 0.85);
+  font-size: 28px;
+  font-weight: bold;
+  color: #ffffff;
+}
+#catalog .actions .action.play {
+  border-radius: 12px;
+  background: #c3c8d0;
+  color: #0f1012;
+}
+#catalog .actions .action:focus {
+  border-color: #019df4;
+  background: #ffffff;
+  color: #0f1012;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.7);
+}
+.hero.sheet.compact .actions,
+.hero.sheet:not(.compact) .status-line,
+.hero.sheet.compact .sheet-side {
+  display: none;
+}
+.hero.sheet.compact .status-line {
+  position: relative;
+}
+.hero.sheet:not(.compact) .onair {
+  position: relative;
+  width: 1060px;
+  max-height: 234px;
+  margin-top: 28px;
+  overflow: hidden;
+}
+.hero.sheet:not(.compact) p.onair {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-height: 39px;
+  font-size: 28px;
+  color: #eef0f3;
+}
+.hero.sheet .sheet-side {
+  display: block;
+  position: absolute;
+  left: 1240px;
+  top: 470px;
+  width: 620px;
+  max-height: 310px;
+  overflow: hidden;
+}
+.hero.sheet.compact .sheet-side {
+  display: none;
+}
+#catalog .sheet-side p {
+  margin: 0 0 18px;
+  white-space: normal;
+  line-height: 34px;
+  font-size: 24px;
+  text-shadow: 0 2px 8px #000000;
+}
+.sheet-side .label {
+  color: #a7adb7;
+}
+.sheet-side .value {
+  color: #ffffff;
+}
+/* The enlarged card of a film or series. It takes no cursor: it names the keys that act. */
+.preview {
+  position: absolute;
+  z-index: 6;
+  width: 540px;
+  overflow: hidden;
+  border: 4px solid #ffffff;
+  border-radius: 18px;
+  background: #1b1d22;
+  text-align: left;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+.preview-picture {
+  position: relative;
+  width: 540px;
+  height: 304px;
+  background: #25272d;
+}
+.preview-picture img {
+  visibility: hidden;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 540px;
+  height: 304px;
+  object-fit: cover;
+}
+.preview-picture.shown img {
+  visibility: visible;
+}
+#catalog .preview-picture p {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 500px;
+  margin: 0;
+  padding: 40px 20px 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: -webkit-linear-gradient(top, rgba(27, 29, 34, 0), #1b1d22);
+  background: linear-gradient(to bottom, rgba(27, 29, 34, 0), #1b1d22);
+  font-size: 34px;
+  font-weight: bold;
+  color: #ffffff;
+}
+.preview-body {
+  padding: 14px 20px 16px;
+}
+#catalog .preview-body p {
+  margin: 0;
+}
+#catalog .preview .preview-title {
+  display: none;
+}
+#catalog .preview.plain .preview-title {
+  display: -webkit-box;
+  max-height: 84px;
+  margin-bottom: 12px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 42px;
+  font-size: 32px;
+  font-weight: bold;
+  color: #ffffff;
+}
+.preview.plain .preview-picture {
+  display: none;
+}
+#catalog .preview-facts {
+  height: 40px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#catalog .preview-facts span {
+  display: inline-block;
+  margin-right: 14px;
+  vertical-align: top;
+  line-height: 34px;
+  font-size: 22px;
+  color: #c3c8d0;
+}
+#catalog .preview-facts .age,
+#catalog .preview-facts .badge {
+  padding: 0 8px;
+  border: 2px solid #8a8f99;
+  border-radius: 5px;
+  line-height: 30px;
+  font-size: 18px;
+}
+#catalog .preview-genres {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 34px;
+  font-size: 23px;
+  color: #ffffff;
+}
+#catalog .preview-keys {
+  margin-top: 10px;
+  white-space: nowrap;
+}
+.preview-key {
+  display: inline-block;
+  margin-right: 22px;
+  vertical-align: top;
+  line-height: 36px;
+  font-size: 20px;
+  color: #c3c8d0;
+}
+.preview-key b {
+  display: inline-block;
+  min-width: 24px;
+  height: 36px;
+  margin-right: 8px;
+  padding: 0 6px;
+  vertical-align: top;
+  border-radius: 18px;
+  background: #e7e9ee;
+  line-height: 36px;
+  font-size: 18px;
+  text-align: center;
+  color: #0f1012;
+}
+.preview-key b.yellow-key {
+  width: 30px;
+  min-width: 30px;
+  height: 18px;
+  margin-top: 9px;
+  padding: 0;
+  border-radius: 5px;
+  background: #ffd02e;
 }
 /* One row for each folder; the one with the cursor is the first. */
 .rows {
@@ -485,6 +803,11 @@ body.preparing #catalog {
   font-size: 28px;
   font-weight: bold;
   color: #ffffff;
+}
+/* Under the page of a title, the first row shows that there is more below. */
+.rows.peeking {
+  top: 800px;
+  height: 280px;
 }
 /* Wider than the screen: what is half seen says that the row goes on. */
 .rows .strip {
@@ -1194,24 +1517,33 @@ body.preparing #catalog {
   background: -webkit-linear-gradient(top, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0));
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0));
 }
+#player .osd-top .back {
+  float: left;
+  width: 84px;
+  height: 84px;
+  margin-right: 34px;
+  padding: 16px;
+  border-color: transparent;
+  border-radius: 42px;
+  background: transparent;
+  color: #ffffff;
+}
+#player .osd-top .back:focus {
+  border-color: #ffffff;
+  background: #ffffff;
+  color: #111111;
+}
+.back svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
 .osd-top img {
   float: left;
   width: 100px;
   height: 100px;
-  margin-right: 28px;
   object-fit: contain;
-}
-.osd-top h2 {
-  margin: 8px 0 6px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 44px;
-  color: #ffffff;
-}
-.osd-top p {
-  margin: 0;
-  color: #d5d5d5;
 }
 .osd-bottom {
   position: absolute;
@@ -1281,10 +1613,47 @@ body.preparing #catalog {
   min-height: 36px;
   color: #ffd9a0;
 }
-.osd-bottom .pills {
-  height: 68px;
-  margin-bottom: 8px;
-  text-align: left;
+.bar-row {
+  position: relative;
+  height: 120px;
+  margin-top: 4px;
+}
+.bar-row .controls {
+  position: absolute;
+  left: 0;
+  top: 12px;
+  white-space: nowrap;
+}
+.now-playing {
+  position: absolute;
+  left: 390px;
+  top: 14px;
+  width: 880px;
+  text-align: center;
+}
+#player .now-playing h2 {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 48px;
+  font-size: 36px;
+  color: #ffffff;
+}
+.now-playing p {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 32px;
+  font-size: 22px;
+  color: #c3c8d0;
+}
+.bar-row .pills {
+  position: absolute;
+  right: 0;
+  top: 18px;
+  white-space: nowrap;
 }
 #player .pill {
   height: 62px;
@@ -1296,6 +1665,63 @@ body.preparing #catalog {
   color: #ffffff;
   font-size: 26px;
   font-weight: bold;
+}
+/* Round, like the rest of the line; the name is read over the one with the cursor. */
+#player .bar-row .pill {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  margin: 0 0 0 12px;
+  padding: 16px;
+  border-radius: 42px;
+  background: transparent;
+}
+.pill .drawing {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pill .drawing svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+.bar-row .pill .caption {
+  visibility: hidden;
+  position: absolute;
+  right: 0;
+  bottom: 96px;
+  padding: 0 16px;
+  white-space: nowrap;
+  border-radius: 10px;
+  background: #ffffff;
+  line-height: 46px;
+  font-size: 24px;
+  color: #111111;
+}
+.bar-row .pill:focus .caption {
+  visibility: visible;
+}
+.subtitles {
+  position: absolute;
+  left: 160px;
+  bottom: 70px;
+  width: 1600px;
+  white-space: pre-wrap;
+  text-align: center;
+  line-height: 56px;
+  font-size: 44px;
+  color: #ffffff;
+  text-shadow:
+    0 0 6px #000000,
+    0 2px 4px #000000,
+    0 0 2px #000000;
+  pointer-events: none;
+}
+.subtitles.raised {
+  top: 220px;
+  bottom: auto;
 }
 .osd-bottom .timeline {
   display: block;
@@ -1309,22 +1735,26 @@ body.preparing #catalog {
   font-size: 28px;
   font-weight: bold;
 }
-.timeline .time,
+.timeline .time {
+  position: absolute;
+  top: -40px;
+  left: 0;
+  white-space: nowrap;
+  line-height: 28px;
+  font-size: 22px;
+  -webkit-transform: translateX(-50%);
+  transform: translateX(-50%);
+}
 .timeline .total {
   position: absolute;
+  right: 0;
   top: 0;
   line-height: 54px;
 }
-.timeline .time {
-  left: 8px;
-}
-.timeline .total {
-  right: 8px;
-}
 .timeline .track {
   position: absolute;
-  left: 230px;
-  right: 180px;
+  left: 8px;
+  right: 170px;
   top: 24px;
   height: 6px;
   background: #4d4d4d;
@@ -1359,27 +1789,16 @@ body.preparing #catalog {
   margin-left: -14px;
   border-radius: 14px;
 }
-.controls {
-  height: 150px;
-  margin-top: 6px;
-}
 #player .control {
-  width: 108px;
-  height: 108px;
-  margin: 0 22px;
-  padding: 22px;
+  width: 92px;
+  height: 92px;
+  margin: 0 18px 0 0;
+  padding: 18px;
   vertical-align: middle;
   border-color: transparent;
-  border-radius: 54px;
+  border-radius: 46px;
   background: transparent;
   color: #ffffff;
-}
-#player .control.toggle {
-  width: 146px;
-  height: 146px;
-  padding: 34px;
-  border-radius: 73px;
-  background: #2e2e2e;
 }
 .control svg {
   display: block;
@@ -1393,10 +1812,6 @@ body.preparing #catalog {
   border-color: #ffffff;
   background: #ffffff;
   color: #111111;
-}
-.osd-bottom .hint {
-  font-size: 19px;
-  color: #9a9a9a;
 }
 #player .panel {
   display: none;

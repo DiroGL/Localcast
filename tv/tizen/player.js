@@ -39,6 +39,19 @@
       '<path d="M33 11a18 18 0 1 0 8 15" fill="none" stroke="currentColor" stroke-width="4"/>' +
       '<path d="m30 2 10 9-11 7z"/>' +
       '<text x="24" y="31" text-anchor="middle" font-size="15" font-weight="bold">10</text>',
+    back: '<path d="M22 8 6 24l16 16 4.5-4.5L18 27h24v-6H18l8.500-8.500z"/>',
+    start: '<path d="M11 11h6v26h-6zM39 11 19 24l20 13z"/>',
+    following: '<path d="M31 11h6v26h-6zM9 11l20 13L9 37z"/>',
+    cast:
+      '<circle cx="18" cy="16" r="7"/><path d="M5 39c0-8 6-12 13-12s13 4 13 12z"/>' +
+      '<circle cx="34" cy="19" r="5"/><path d="M33 28c6 0 11 4 11 11H34c0-4-1-8-4-10z"/>',
+    add: '<path d="M21 9h6v12h12v6H27v12h-6V27H9v-6h12z"/>',
+    added: '<path d="m7 25 5-5 8 8 16-16 5 5-21 21z"/>',
+    channels:
+      '<path d="M7 11h6v5H7zm10 0h24v5H17zM7 22h6v5H7zm10 0h24v5H17zM7 33h6v5H7zm10 0h24v5H17z"/>',
+    tracks:
+      '<path d="M6 9h36v26H24l-10 8v-8H6z" fill="none" stroke="currentColor" stroke-width="4"/>' +
+      '<path d="M13 18h10v4H13zm14 0h8v4h-8zM13 26h6v4h-6zm10 0h12v4H23z"/>',
   };
   var root = document.getElementById('player');
   var video = null;
@@ -152,6 +165,7 @@
     clearTimeout(video.seekTimer);
     clearTimeout(video.seekGuard);
     clearTimeout(video.noticeTimer);
+    clearTimeout(video.subsTimer);
     clearInterval(video.ticker);
     quiet('stop');
     quiet('close');
@@ -168,16 +182,22 @@
 
     parts.osd = element('div', 'osd');
     var top = element('div', 'osd-top');
+    parts.back = element('button', 'back');
+    parts.back.type = 'button';
+    parts.back.setAttribute('data-action', 'exit');
+    parts.back.setAttribute('aria-label', 'Salir');
+    parts.back.innerHTML = '<svg viewBox="0 0 48 48">' + SHAPES.back + '</svg>';
+    parts.back.addEventListener('click', function (event) {
+      event.preventDefault();
+      leave();
+    });
+    top.appendChild(parts.back);
     parts.picture = element('img');
     parts.picture.alt = '';
     parts.picture.onerror = function () {
       parts.picture.style.display = 'none';
     };
     top.appendChild(parts.picture);
-    parts.title = element('h2');
-    top.appendChild(parts.title);
-    parts.subtitle = element('p');
-    top.appendChild(parts.subtitle);
     parts.osd.appendChild(top);
 
     var bottom = element('div', 'osd-bottom');
@@ -194,17 +214,15 @@
     bottom.appendChild(parts.guide);
     parts.notice = element('p', 'notice');
     bottom.appendChild(parts.notice);
-    parts.pillRow = element('div', 'pills');
-    bottom.appendChild(parts.pillRow);
     parts.timeline = element('button', 'timeline');
     parts.timeline.type = 'button';
     parts.time = element('span', 'time');
-    parts.timeline.appendChild(parts.time);
     var track = element('span', 'track');
     parts.fill = element('span', 'fill');
     parts.knob = element('span', 'knob');
     track.appendChild(parts.fill);
     track.appendChild(parts.knob);
+    track.appendChild(parts.time);
     parts.timeline.appendChild(track);
     parts.total = element('span', 'total');
     parts.timeline.appendChild(parts.total);
@@ -217,12 +235,24 @@
       reveal();
     });
     bottom.appendChild(parts.timeline);
+    // Under the bar: what drives the video, what it is, and everything else.
+    var strip = element('div', 'bar-row');
     parts.controls = element('div', 'controls');
-    bottom.appendChild(parts.controls);
-    parts.hint = element('p', 'hint');
-    bottom.appendChild(parts.hint);
+    strip.appendChild(parts.controls);
+    var playing = element('div', 'now-playing');
+    parts.title = element('h2');
+    playing.appendChild(parts.title);
+    parts.subtitle = element('p');
+    playing.appendChild(parts.subtitle);
+    strip.appendChild(playing);
+    parts.pillRow = element('div', 'pills');
+    strip.appendChild(parts.pillRow);
+    bottom.appendChild(strip);
     parts.osd.appendChild(bottom);
     root.appendChild(parts.osd);
+    // The text of the chosen subtitles, which the application has to draw itself.
+    parts.subs = element('div', 'subtitles');
+    root.appendChild(parts.subs);
 
     parts.panel = element('div', 'panel');
     root.appendChild(parts.panel);
@@ -264,26 +294,37 @@
         zap(1);
       },
     },
+    tracks: {
+      label: 'Audio y subtítulos',
+      icon: 'tracks',
+      run: function () {
+        openTracks();
+      },
+    },
     restart: {
       label: 'Desde el principio',
+      icon: 'start',
       run: function () {
         move(-Infinity);
       },
     },
     following: {
       label: 'Siguiente episodio',
+      icon: 'following',
       run: function () {
         following();
       },
     },
     cast: {
       label: 'Reparto',
+      icon: 'cast',
       run: function () {
         openCast();
       },
     },
     favorite: {
       label: 'Añadir a favoritos',
+      icon: 'add',
       run: function () {
         video.session.favorite.toggle(item());
         labels();
@@ -291,14 +332,9 @@
     },
     channels: {
       label: 'Lista de canales',
+      icon: 'channels',
       run: function () {
         openList();
-      },
-    },
-    exit: {
-      label: 'Salir',
-      run: function () {
-        leave();
       },
     },
   };
@@ -328,10 +364,40 @@
       parts.controls.appendChild(node);
       parts.main.push(entry);
     } else {
-      node.textContent = ACTIONS[name].label;
+      entry.drawing = element('span', 'drawing');
+      entry.caption = element('span', 'caption');
+      node.appendChild(entry.drawing);
+      node.appendChild(entry.caption);
       parts.pillRow.appendChild(node);
       parts.pills.push(entry);
+      face(entry, ACTIONS[name].icon, ACTIONS[name].label);
     }
+    return entry;
+  }
+
+  function face(entry, icon, label) {
+    if (entry.icon !== icon) {
+      entry.icon = icon;
+      entry.drawing.innerHTML = '<svg viewBox="0 0 48 48">' + SHAPES[icon] + '</svg>';
+    }
+    entry.caption.textContent = label;
+    entry.node.setAttribute('aria-label', label);
+  }
+
+  function pillNamed(name) {
+    for (var i = 0; i < parts.pills.length; i++)
+      if (parts.pills[i].name === name) return parts.pills[i];
+    return null;
+  }
+
+  // A button that appears late does not move the cursor from the one it was on.
+  function showPill(name) {
+    var entry = pillNamed(name);
+    if (!entry) return null;
+    var before = shownPills();
+    var chosen = video.zone === 'pills' ? before[video.pill] : null;
+    entry.node.style.display = '';
+    if (chosen) video.pill = shownPills().indexOf(chosen);
     return entry;
   }
 
@@ -352,11 +418,10 @@
       else if (video.paused) picture(entry, 'play', 'Reanudar');
       else picture(entry, 'pause', 'Pausa');
     }
-    for (var p = 0; p < parts.pills.length; p++)
-      if (parts.pills[p].name === 'favorite')
-        parts.pills[p].node.textContent = video.session.favorite.has(item())
-          ? '★ Quitar de favoritos'
-          : '☆ Añadir a favoritos';
+    var favorite = pillNamed('favorite');
+    if (!favorite) return;
+    var marked = video.session.favorite.has(item());
+    face(favorite, marked ? 'added' : 'add', marked ? 'Quitar de favoritos' : 'Añadir a favoritos');
   }
 
   function describe() {
@@ -365,12 +430,10 @@
     parts.title.textContent = current.title;
     var kind = video.live ? 'EN DIRECTO' : session.episodes ? 'SERIE' : 'PELÍCULA';
     parts.subtitle.textContent = kind + ' · ' + session.folder;
-    var image = /^https?:\/\//i.test(current.image || '') ? current.image : '';
-    parts.picture.style.display = image ? '' : 'none';
-    if (image) parts.picture.src = image;
-    parts.hint.textContent = video.live
-      ? 'Arriba y abajo cambian de canal. Izquierda o derecha entran en los controles.'
-      : 'Izquierda y derecha buscan el minuto. OK pausa. Volver oculta los controles o sale.';
+    // The picture of a channel tells it apart at a glance; a film needs only its name.
+    var wanted = video.live && /^https?:\/\//i.test(current.image || '');
+    parts.picture.style.display = wanted ? '' : 'none';
+    if (wanted) parts.picture.src = current.image;
   }
 
   function times() {
@@ -380,6 +443,7 @@
     var width = (part * 100).toFixed(2) + '%';
     parts.fill.style.width = width;
     parts.knob.style.left = width;
+    parts.time.style.left = width;
     var long = video.duration >= 3600000;
     var text = clock(shown, long);
     parts.time.textContent = video.pending !== null ? 'Ir a ' + text : text;
@@ -425,8 +489,9 @@
   }
 
   function aim() {
-    if (!video.visible || video.listing !== null || video.casting !== null || video.failed) return;
+    if (!video.visible || panelOpen() || video.failed) return;
     if (video.zone === 'bar') parts.timeline.focus();
+    else if (video.zone === 'back') parts.back.focus();
     else if (video.zone === 'main') parts.main[video.button].node.focus();
     else shownPills()[video.pill].node.focus();
   }
@@ -435,10 +500,11 @@
     clearTimeout(video.hideTimer);
     video.visible = false;
     parts.osd.style.display = 'none';
+    parts.subs.className = 'subtitles';
   }
 
   function panelOpen() {
-    return video.listing !== null || video.casting !== null;
+    return video.listing !== null || video.casting !== null || video.picking !== null;
   }
 
   function waitToHide() {
@@ -455,11 +521,13 @@
   function reveal(zone) {
     if (!video.visible) {
       video.zone = zone || 'main';
-      video.button = 1;
+      video.button = 0;
       video.pill = 0;
     }
     video.visible = true;
     parts.osd.style.display = 'block';
+    // The subtitles move out of the way of the controls.
+    parts.subs.className = 'subtitles raised';
     labels();
     times();
     // The guide kept for this channel says by itself when it has to be asked again.
@@ -575,6 +643,7 @@
   function closePanel() {
     video.listing = null;
     video.casting = null;
+    video.picking = null;
     parts.panel.style.display = 'none';
   }
 
@@ -634,19 +703,140 @@
     drawCast();
   }
 
+  function language(track) {
+    try {
+      var extra = JSON.parse(track.extra_info);
+      return String(extra.language || extra.track_lang || '')
+        .replace(/^\s+|\s+$/g, '')
+        .slice(0, 30);
+    } catch (error) {
+      return '';
+    }
+  }
+
+  // There is only something to choose with a second voice or with any subtitles.
+  function findTracks(current) {
+    var found;
+    try {
+      found = webapis.avplay.getTotalTrackInfo();
+    } catch (error) {
+      return;
+    }
+    var audio = [];
+    var text = [];
+    for (var i = 0; found && i < found.length; i++) {
+      var track = found[i];
+      if (track.type === 'AUDIO') audio.push(track);
+      else if (track.type === 'TEXT') text.push(track);
+    }
+    if (audio.length < 2 && !text.length) return;
+    var choices = [];
+    function add(type, track, label) {
+      choices.push({ type: type, track: track, label: label });
+    }
+    if (audio.length > 1)
+      for (var a = 0; a < audio.length; a++)
+        add('AUDIO', audio[a], 'Audio ' + (a + 1) + ' ' + language(audio[a]));
+    if (text.length) {
+      add('TEXT', null, 'Sin subtítulos');
+      for (var s = 0; s < text.length; s++)
+        add('TEXT', text[s], 'Subtítulos ' + (s + 1) + ' ' + language(text[s]));
+    }
+    current.tracks = choices;
+    showPill('tracks');
+  }
+
+  function drawTracks() {
+    parts.panel.className = 'panel';
+    parts.panel.textContent = '';
+    parts.panel.appendChild(element('h3', '', 'Audio y subtítulos'));
+    var first = Math.max(0, Math.min(video.picking - 4, video.tracks.length - LIST_ROWS));
+    var chosen = null;
+    function add(position) {
+      var choice = video.tracks[position];
+      var current = choice.type === 'AUDIO' ? video.audio : video.subtitle;
+      var on = (choice.track ? choice.track.index : null) === current;
+      var node = element('button', on ? 'channel current' : 'channel', choice.label);
+      node.type = 'button';
+      node.addEventListener('click', function (event) {
+        event.preventDefault();
+        selectTrack(position);
+      });
+      parts.panel.appendChild(node);
+      if (position === video.picking) chosen = node;
+    }
+    for (var i = first; i < Math.min(video.tracks.length, first + LIST_ROWS); i++) add(i);
+    parts.panel.style.display = 'block';
+    if (chosen) chosen.focus();
+  }
+
+  function openTracks() {
+    if (!video.tracks) return;
+    hide();
+    video.picking = 0;
+    drawTracks();
+  }
+
+  function selectTrack(position) {
+    var choice = video.tracks[position];
+    closePanel();
+    // The television only changes tracks while the video runs.
+    setPaused(false);
+    try {
+      if (choice.type === 'AUDIO') {
+        webapis.avplay.setSelectTrack('AUDIO', choice.track.index);
+        video.audio = choice.track.index;
+      } else if (choice.track) {
+        webapis.avplay.setSelectTrack('TEXT', choice.track.index);
+        webapis.avplay.setSilentSubtitle(false);
+        video.subtitle = choice.track.index;
+      } else {
+        video.subtitle = null;
+        parts.subs.textContent = '';
+        webapis.avplay.setSilentSubtitle(true);
+      }
+      reveal();
+    } catch (error) {
+      reveal();
+      notice('El televisor no ha podido hacer ese cambio.');
+    }
+  }
+
+  // Only words are drawn; whatever markup they bring is dropped.
+  function subtitle(current, duration, words, type) {
+    if (video !== current || current.subtitle === null || String(type) === '1') return;
+    clearTimeout(current.subsTimer);
+    parts.subs.textContent = String(words || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]*>/g, '');
+    current.subsTimer = setTimeout(
+      function () {
+        if (video === current) parts.subs.textContent = '';
+      },
+      Number(duration) > 0 ? Number(duration) : 3000
+    );
+  }
+
+  function trackKey(code) {
+    var total = video.tracks.length;
+    if (code === CODE.up || code === CODE.down) {
+      video.picking = (video.picking + (code === CODE.up ? -1 : 1) + total) % total;
+      drawTracks();
+    } else if (code === CODE.ok) selectTrack(video.picking);
+    else if (code === CODE.back || code === CODE.left) {
+      closePanel();
+      reveal();
+    } else if (code === CODE.stop) leave();
+  }
+
   // The names are asked for once the picture is on; the button appears only if there are any.
   function findCast(current) {
     if (!current.session.cast) return;
     current.session.cast(current.session.items[current.index], function (names) {
       if (video !== current || current.failed || !names.length) return;
       current.cast = names;
-      for (var i = 0; i < parts.pills.length; i++)
-        if (parts.pills[i].name === 'cast') {
-          parts.pills[i].node.textContent = 'Reparto (' + names.length + ')';
-          parts.pills[i].node.style.display = '';
-          // The new button goes first: keep the cursor on the one it was on.
-          if (current.zone === 'pills') current.pill++;
-        }
+      var entry = showPill('cast');
+      if (entry) face(entry, 'cast', 'Reparto (' + names.length + ')');
     });
   }
 
@@ -749,15 +939,15 @@
   function addControls() {
     var session = video.session;
     var pills;
-    if (video.live) pills = ['channels', 'favorite', 'exit'];
-    else if (session.episodes) pills = ['cast', 'following', 'restart', 'exit'];
-    else pills = ['cast', 'restart', 'favorite', 'exit'];
+    if (video.live) pills = ['tracks', 'channels', 'favorite'];
+    else if (session.episodes) pills = ['tracks', 'cast', 'following', 'restart'];
+    else pills = ['tracks', 'cast', 'restart', 'favorite'];
     for (var i = 0; i < pills.length; i++)
       if (pills[i] !== 'favorite' || session.favorite) {
         var entry = addButton(pills[i], 'pills');
-        if (pills[i] === 'cast') entry.node.style.display = 'none';
+        if (pills[i] === 'cast' || pills[i] === 'tracks') entry.node.style.display = 'none';
       }
-    var main = video.live ? ['previous', 'toggle', 'next'] : ['back10', 'toggle', 'forward10'];
+    var main = video.live ? ['toggle', 'previous', 'next'] : ['toggle', 'back10', 'forward10'];
     for (var m = 0; m < main.length; m++) addButton(main[m], 'main');
   }
 
@@ -779,7 +969,7 @@
       // Right after changing channel, up and down keep changing it.
       glance: previous.session.live,
       zone: 'main',
-      button: 1,
+      button: 0,
       pill: 0,
       position: from,
       duration: 0,
@@ -792,6 +982,10 @@
       listing: null,
       casting: null,
       cast: null,
+      picking: null,
+      tracks: null,
+      audio: null,
+      subtitle: null,
       programmes: null,
       asking: false,
       guideAt: 0,
@@ -819,6 +1013,9 @@
         },
         onbufferingcomplete: function () {
           if (video === current) busy('');
+        },
+        onsubtitlechange: function (duration, words, type) {
+          subtitle(current, duration, words, type);
         },
         onerror: function (error) {
           fail(current, error);
@@ -852,6 +1049,7 @@
           times();
           waitToHide();
           findCast(current);
+          findTracks(current);
           findGuide(current);
         },
         function (error) {
@@ -938,15 +1136,26 @@
     return true;
   }
 
-  // Up and down walk the rows on screen: the small buttons, the bar and the round ones.
+  // Up and down walk the lines on screen: back, the bar and the line of buttons.
   function walk(step) {
-    var rows = [];
-    if (shownPills().length) rows.push('pills');
-    if (!video.live) rows.push('bar');
-    rows.push('main');
-    var at = Math.max(0, rows.indexOf(video.zone));
-    video.zone = rows[Math.max(0, Math.min(rows.length - 1, at + step))];
-    if (video.zone === 'main') video.button = 1;
+    var lines = video.live ? ['back', 'buttons'] : ['back', 'bar', 'buttons'];
+    var now = video.zone === 'main' || video.zone === 'pills' ? 'buttons' : video.zone;
+    var at = Math.max(0, lines.indexOf(now));
+    var next = lines[Math.max(0, Math.min(lines.length - 1, at + step))];
+    if (next === now) return;
+    video.zone = next === 'buttons' ? 'main' : next;
+    video.button = 0;
+  }
+
+  // Sideways along the bottom line, from what drives the video to everything else.
+  function along(step) {
+    var driving = parts.main.length;
+    var total = driving + shownPills().length;
+    var at = video.zone === 'main' ? video.button : driving + video.pill;
+    var next = (at + step + total) % total;
+    video.zone = next < driving ? 'main' : 'pills';
+    if (next < driving) video.button = next;
+    else video.pill = next - driving;
   }
 
   function arrowKey(code) {
@@ -970,11 +1179,7 @@
     else {
       var step = code === CODE.right ? 1 : -1;
       if (video.zone === 'bar') nudge(step);
-      else if (video.zone === 'main') video.button = (video.button + step + 3) % 3;
-      else {
-        var count = shownPills().length;
-        video.pill = (video.pill + step + count) % count;
-      }
+      else if (video.zone !== 'back') along(step);
     }
     reveal();
   }
@@ -984,7 +1189,8 @@
       video.glance = false;
       if (!video.live) toggle();
       reveal('main');
-    } else if (video.zone === 'bar') {
+    } else if (video.zone === 'back') leave();
+    else if (video.zone === 'bar') {
       if (video.pending !== null) commit();
       else toggle();
       reveal();
@@ -1001,6 +1207,7 @@
     if (video.failed) failureKey(code);
     else if (video.listing !== null) listKey(code);
     else if (video.casting !== null) castKey(code);
+    else if (video.picking !== null) trackKey(code);
     else if (code === CODE.back) {
       if (video.pending !== null) {
         clearTimeout(video.seekTimer);
