@@ -364,11 +364,7 @@
     var current = item();
     parts.title.textContent = current.title;
     var kind = video.live ? 'EN DIRECTO' : session.episodes ? 'SERIE' : 'PELÍCULA';
-    parts.subtitle.textContent =
-      kind +
-      ' · ' +
-      session.folder +
-      (video.live ? ' · ' + (video.index + 1) + ' de ' + session.items.length : '');
+    parts.subtitle.textContent = kind + ' · ' + session.folder;
     var image = /^https?:\/\//i.test(current.image || '') ? current.image : '';
     parts.picture.style.display = image ? '' : 'none';
     if (image) parts.picture.src = image;

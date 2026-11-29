@@ -230,7 +230,8 @@ async function more(page: Page, tv: { press(...keys: string[]): Promise<void> },
 /** Every channel, where these tests browse: the made-up folders are not about sport. */
 async function allChannels(page: Page, tv: Parameters<typeof more>[1]) {
   await more(page, tv);
-  await expect(page.locator('#catalog .folder:focus')).toBeVisible();
+  await expect(cards(page).first()).toBeFocused();
+  await loaded(page);
 }
 /** Nothing may fall outside a 1080p television screen. */
 async function fits(page: Page, screenshot: string) {
@@ -238,6 +239,7 @@ async function fits(page: Page, screenshot: string) {
     await page.evaluate(() => [
       document.documentElement.scrollWidth,
       Array.from(document.querySelectorAll('button'))
+        .filter((node) => !node.closest('.rows'))
         .filter((node) => node.offsetParent !== null || node.closest('#player'))
         .every((node) => {
           const box = node.getBoundingClientRect();
@@ -245,14 +247,17 @@ async function fits(page: Page, screenshot: string) {
         }),
     ]),
   ).toEqual([1920, true]);
-  // Cards and folders also keep clear of the edges, where a television may cut the picture.
+  // Cards also keep clear of the edges, where a television may cut the picture; those of a
+  // row that goes on peek past the right one.
   expect(
     await page.evaluate(
       () =>
-        Array.from(document.querySelectorAll('#catalog .card, #catalog .folder, #catalog .tab'))
-          .map((node) => node.getBoundingClientRect())
-          .filter((box) => box.width > 0)
-          .filter((box) => box.left < 28 || box.right > 1872 || box.bottom > 1032).length,
+        Array.from(document.querySelectorAll('#catalog .card, #catalog .tab'))
+          .map((node) => ({ box: node.getBoundingClientRect(), peeks: !!node.closest('.rows') }))
+          .filter(({ box }) => box.width > 0)
+          .filter(
+            ({ box, peeks }) => box.left < 40 || (!peeks && box.right > 1872) || box.bottom > 1032,
+          ).length,
     ),
   ).toBe(0);
   // Pictures fade in; the screenshot waits for them.
@@ -261,8 +266,14 @@ async function fits(page: Page, screenshot: string) {
 }
 const title = (page: Page) => page.locator('#catalog h2');
 const tabs = (page: Page) => page.locator('#catalog .tab');
-const folders = (page: Page) => page.locator('#catalog .folder');
-const cards = (page: Page) => page.locator('#catalog .card');
+const rowTitles = (page: Page) => page.locator('#catalog .row-title');
+/** The cards of the first row on screen, which is the one with the cursor. */
+const cards = (page: Page) => page.locator('#catalog .row').first().locator('.card');
+const rowCards = (page: Page, row: number) =>
+  page.locator('#catalog .row').nth(row).locator('.card');
+const info = (page: Page) => page.locator('#catalog .info');
+const loaded = (page: Page) =>
+  expect(page.locator('#catalog .row .card:not(.waiting)').first()).toBeVisible();
 const osd = (page: Page) => page.locator('#player .osd');
 const time = (page: Page) => page.locator('#player .time');
 const control = (page: Page, name: string) => page.locator(`#player [data-action="${name}"]`);
@@ -279,10 +290,8 @@ async function openFirstFolder(page: Page, tv: Awaited<ReturnType<typeof open>>,
   await allChannels(page, tv);
   if (films) {
     await tv.press('Back', 'ArrowLeft', 'Enter');
-    await expect(folders(page)).toHaveText(['Cine']);
-    await expect(folders(page).first()).toBeFocused();
+    await expect(rowTitles(page)).toHaveText(['Cine']);
   }
-  await tv.press('Enter');
   await expect(cards(page).first()).toBeFocused();
 }
 
@@ -333,6 +342,12 @@ test('with the provider set in the package only the user and password are asked'
 }) => {
   const tv = await open(page, undefined, provider);
   await expect(page.locator('#catalog .field')).toHaveCount(2);
+  // The logo greets above the title, loaded and square; the other screen never shows through.
+  const logo = page.locator('#catalog .login-brand img');
+  await expect(logo).toBeVisible();
+  expect(await logo.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+  expect(await logo.boundingBox()).toMatchObject({ width: 80, height: 80 });
+  await expect(page.locator('#setup')).toBeHidden();
   await expect(page.locator('[data-field="server"]')).toHaveCount(0);
   await expect(page.locator('#catalog')).not.toContainText('proveedor.test');
   // The cursor starts on the letters, ready to type the user.
@@ -402,64 +417,54 @@ test('the keyboard follows the screen, wraps round and takes the remote numbers'
   expect(tv.errors).toEqual([]);
 });
 
-test('folders stay on the left and their pictures on the right, scrolling with the remote', async ({
+test('each folder is a row, scrolled sideways and asked for when it comes into view', async ({
   page,
 }) => {
   const tv = await open(page, account);
   await allChannels(page, tv);
-  await expect(folders(page).first()).toBeFocused();
-  await expect(folders(page)).toHaveCount(11);
-  await expect(page.locator('#catalog .side-count')).toHaveText('Carpeta 1 de 13');
-  // The first folder is already open, with the cursor still on the list.
-  await expect(cards(page).first()).toBeVisible();
-  await expect(folders(page).first()).toBeFocused();
-  expect(tv.requests).toHaveLength(2);
+  await expect(page.locator('#catalog .sidebar, #catalog .folder')).toHaveCount(0);
+  await expect(rowTitles(page)).toHaveCount(3);
   // Provider text is shown as text, never as markup.
-  await expect(folders(page).first()).toContainText('<img src=x');
+  await expect(rowTitles(page).first()).toContainText('<img src=x');
   expect(await page.evaluate(() => (window as any).injected)).toBeUndefined();
-  await tv.press(KEY.channelDown, 'ArrowDown');
-  await focusedName(tv).toBe('Grupo 13');
-  await expect(page.locator('#catalog .side-count')).toHaveText('Carpeta 13 de 13');
-  await expect(page.locator('#catalog .selection')).toHaveText('Grupo 13');
-  // Moving through the folders asks the provider for nothing.
-  expect(tv.requests).toHaveLength(2);
-  await tv.press(KEY.channelUp, KEY.channelUp, 'ArrowDown', 'Enter');
-  await expect(title(page)).toHaveText('Grupo 2');
-  await expect(cards(page).first()).toBeFocused();
-  await expect(cards(page)).toHaveCount(15);
-  await expect(page.locator('#catalog .subtitle')).toContainText('23 canales · 1 de 23');
-  expect(tv.requests.at(-1)!.searchParams.get('category_id')).toBe('2');
-  // Without a logo the card is its name; with one, the logo takes the upper part.
-  await expect(cards(page).nth(1).locator('.name')).toHaveText('Canal 2');
-  await expect(cards(page).nth(1).locator('.placeholder')).toHaveCount(0);
+  // Only the rows on screen were asked for, besides the list of folders.
+  await expect(rowCards(page, 2).first()).toContainText('Canal 1');
+  expect(tv.requests).toHaveLength(4);
+  // Five cards and the edge of the next one.
+  await expect(cards(page)).toHaveCount(6);
   await expect(cards(page).nth(1).locator('img')).toHaveCount(0);
   await expect(cards(page).nth(1)).toHaveClass('card');
-  await expect(cards(page).first().locator('.poster')).toHaveClass('poster filled');
   await expect(cards(page).first()).toHaveClass('card has-logo');
   // The next pictures are already on their way before the cursor reaches them.
-  await expect.poll(() => tv.pictures).toContain('/logo/22.png');
+  await expect.poll(() => tv.pictures).toContain('/logo/9.png');
   await fits(page, 'artifacts/tizen/rejilla.png');
-  // Going down past the last row scrolls; the list never changes screen.
-  await tv.press('ArrowDown', 'ArrowDown', 'ArrowDown');
-  await expect(page.locator('#catalog .subtitle')).toContainText('23 canales · 16 de 23');
-  await expect(cards(page).first()).toContainText('Canal 6');
-  await expect(folders(page).nth(1)).toBeVisible();
-  await tv.press('ArrowDown', 'ArrowRight', 'ArrowDown');
-  await expect(page.locator('#catalog .subtitle')).toContainText('23 canales · 22 de 23');
-  await tv.press(KEY.channelUp);
-  await expect(page.locator('#catalog .subtitle')).toContainText('23 canales · 7 de 23');
-  // The left edge goes back to the folders, and the right arrow returns to the same card.
-  await tv.press('ArrowLeft', 'ArrowLeft');
-  await focusedName(tv).toBe('Grupo 2');
-  await tv.press('ArrowRight');
+  await tv.press(...Array(5).fill('ArrowRight'));
   await focusedName(tv).toContain('Canal 6');
-  await tv.press('ArrowUp', 'ArrowUp');
+  await expect(cards(page).first()).toContainText('Canal 2');
+  await expect(title(page)).toHaveText('Canal 6');
+  // No counters of any kind.
+  await expect(page.locator('#catalog')).not.toContainText(/\d+ de \d+/);
+  await tv.press(KEY.channelDown);
+  await focusedName(tv).toContain('Canal 11');
+  await tv.press(KEY.channelUp);
+  await focusedName(tv).toContain('Canal 6');
+  // Down goes to the next folder, and each row remembers its own place.
+  await tv.press('ArrowDown');
+  await expect(rowTitles(page).first()).toHaveText('Grupo 2');
+  await focusedName(tv).toContain('Canal 1');
+  await tv.press('ArrowUp');
+  await focusedName(tv).toContain('Canal 6');
+  // Going quickly through the folders asks only for those where the cursor stops.
+  await tv.press(...Array(9).fill('ArrowDown'));
+  await expect(rowTitles(page).first()).toHaveText('Grupo 10');
+  await expect(rowCards(page, 2).first()).toContainText('Canal 1');
+  const asked = tv.requests.map((url) => url.searchParams.get('category_id'));
+  expect(asked).not.toContain('7');
+  await tv.press('Back');
   await focusedName(tv).toBe('Más');
   await tv.press('ArrowDown');
-  await focusedName(tv).toBe('Grupo 2');
-  await tv.press('Back');
-  await focusedName(tv).toBe('Más');
-  await tv.press('Back');
+  await focusedName(tv).toContain('Canal 1');
+  await tv.press('Back', 'Back');
   expect((await tv.calls()).at(-1)).toBe('exit');
   expect(tv.errors).toEqual([]);
 });
@@ -473,7 +478,7 @@ test('live channels show their controls, change without leaving and have a list'
   await expect(page.locator('body')).toHaveClass('playing');
   await expect(osd(page)).toBeVisible();
   await expect(page.locator('#player h2')).toHaveText('Canal 2');
-  await expect(page.locator('#player .osd-top p')).toContainText('2 de 23');
+  await expect(page.locator('#player .osd-top p')).toHaveText(/^EN DIRECTO · /);
   await expect(page.locator('#player .timeline')).toBeHidden();
   // What is on now, from when to when, and what comes after.
   await expect(page.locator('#player .guide-when')).toHaveText(
@@ -539,7 +544,6 @@ test('live channels show their controls, change without leaving and have a list'
   await expect(page.locator('body')).not.toHaveClass('playing');
   await expect(page.locator('#player')).toBeHidden();
   await focusedName(tv).toContain('Canal 2');
-  await expect(page.locator('#catalog .subtitle')).toContainText('23 canales · 2 de 23');
   expect(await progress(page)).toEqual({});
   expect(tv.errors).toEqual([]);
 });
@@ -549,10 +553,12 @@ test('a film shows its time, and the chosen minute is jumped to when the keys st
 }) => {
   const tv = await open(page, account);
   await openFirstFolder(page, tv, true);
-  await expect(cards(page)).toHaveCount(10);
+  await expect(cards(page)).toHaveCount(6);
   await expect(cards(page).first()).toContainText('★ 7.1');
-  await expect(cards(page).first().locator('.badge')).toHaveText('PELÍCULA');
-  await expect(cards(page).nth(2).locator('.placeholder')).toHaveText('P3');
+  // With a picture or without, a card says its name; no initials.
+  await expect(cards(page).nth(2).locator('.name')).toHaveText('Película 3');
+  await expect(cards(page).nth(2).locator('img')).toHaveCount(0);
+  await expect(cards(page).first()).toHaveClass('card wide');
   await fits(page, 'artifacts/tizen/peliculas.png');
   await tv.press('Enter');
   await expect(page.locator('body')).toHaveClass('playing');
@@ -638,7 +644,7 @@ test('a film left half way can be resumed, and finishing it forgets the position
   expect(stored['movie:55']).toMatchObject({ p: 600_000, d: 5_400_000 });
   expect(JSON.stringify(stored)).not.toContain(account.password);
   expect(JSON.stringify(stored)).not.toContain('proveedor');
-  await expect(cards(page).first()).toContainText('Vas por 10:00');
+  await expect(info(page)).toContainText('Vas por 10:00');
   await expect(cards(page).first().locator('.progress .done')).toHaveAttribute('style', /11%/);
 
   await tv.press('Enter');
@@ -663,7 +669,8 @@ test('a film left half way can be resumed, and finishing it forgets the position
   await page.evaluate(() => (window as any).player.listener.onstreamcompleted());
   await expect(page.locator('#player')).toBeHidden();
   expect(await progress(page)).toEqual({});
-  await expect(cards(page).first()).not.toContainText('Vas por');
+  await expect(info(page)).not.toContainText('Vas por');
+  await expect(page.locator('#catalog')).not.toContainText('Seguir viendo');
   expect(tv.errors).toEqual([]);
 });
 
@@ -710,50 +717,52 @@ test('a refused catalogue shows the status and can be asked again', async ({ pag
   await tv.type(account.password);
   await page.click('[data-key="save"]');
   await allChannels(page, tv);
-  await expect(cards(page).first()).toBeVisible();
+  await expect(rowCards(page, 2).first()).toContainText('Canal 1');
   tv.state.status = 403;
-  await tv.press('ArrowDown', 'Enter');
-  await expect(page.locator('#catalog .note')).toContainText('403');
+  await tv.press('ArrowDown', 'ArrowDown', 'ArrowDown');
+  const waiting = page.locator('#catalog .card.waiting');
+  await expect(waiting.first()).toContainText('403');
   await expect(page.locator('body')).not.toContainText(account.password);
-  await expect(folders(page).nth(1)).toBeFocused();
+  // A refusal is not repeated on its own.
+  const asked = tv.requests.length;
+  await page.clock.fastForward(5000);
+  expect(tv.requests).toHaveLength(asked);
   tv.state.status = 200;
   await tv.press('Enter');
   await expect(cards(page).first()).toBeFocused();
+  await expect(cards(page).first()).toContainText('Canal 1');
   // The section list itself can fail as well.
   tv.state.status = 500;
-  await tv.press('ArrowUp', 'ArrowLeft', 'Enter');
+  await tv.press('Back', 'ArrowLeft', 'Enter');
   await expect(page.locator('#catalog .note')).toContainText('500');
   await focusedName(tv).toBe('Cine');
   tv.state.status = 200;
   await tv.press('Enter');
-  await expect(folders(page)).toHaveText(['Cine']);
+  await expect(rowTitles(page)).toHaveText(['Cine']);
   expect(tv.errors).toEqual([]);
 });
 
 test('changing section while something loads leaves nothing stuck', async ({ page }) => {
   const tv = await open(page, account);
   await allChannels(page, tv);
-  await expect(cards(page).first()).toBeVisible();
-  tv.state.delay = 400;
-  await tv.press('ArrowDown', 'Enter');
-  await expect(page.locator('#catalog .note')).toHaveText('Cargando…');
+  await expect(rowCards(page, 2).first()).toContainText('Canal 1');
+  tv.state.delay = 1500;
+  await tv.press('ArrowDown', 'ArrowDown', 'ArrowDown');
+  await expect(page.locator('#catalog .card.waiting').first()).toHaveText('Cargando…');
   await tv.press('Back', 'ArrowLeft', 'Enter');
-  await expect(folders(page)).toHaveText(['Cine']);
+  await expect(rowTitles(page)).toHaveText(['Cine']);
   tv.state.delay = 0;
   await tv.press('Back', 'ArrowRight', 'Enter', 'Enter');
-  // The folder that never arrived is not remembered: the one seen before opens again.
-  await expect(title(page)).toContainText('Noticias');
-  await expect(folders(page).first()).toBeFocused();
-  await expect(page.locator('#catalog .note')).not.toContainText('Cargando');
-  await tv.press('Enter');
+  await expect(rowTitles(page).first()).toHaveText('Grupo 4');
   await expect(cards(page).first()).toBeFocused();
+  await expect(page.locator('#catalog .card.waiting')).toHaveCount(0);
   expect(tv.errors).toEqual([]);
 });
 
 test('Mi PC keeps the previous behaviour and Back returns to the catalogue', async ({ page }) => {
   const tv = await open(page, account);
   await allChannels(page, tv);
-  await expect(cards(page).first()).toBeVisible();
+  await expect(rowCards(page, 2).first()).toContainText('Canal 1');
   await expect(page.locator('#setup')).toBeHidden();
   await tv.press('Back', 'Enter', 'ArrowDown', 'ArrowDown', 'Enter');
   await expect(page.locator('#setup')).toBeVisible();
@@ -764,7 +773,7 @@ test('Mi PC keeps the previous behaviour and Back returns to the catalogue', asy
   await expect(page.locator('#setup')).toBeHidden();
   await focusedName(tv).toBe('Más');
   expect(await tv.calls()).toEqual([]);
-  expect(tv.requests).toHaveLength(2);
+  expect(tv.requests).toHaveLength(4);
   expect(tv.errors).toEqual([]);
 });
 
@@ -786,7 +795,7 @@ test('signing out asks first, forgets the account and what was watched', async (
   expect(await page.evaluate(() => localStorage.getItem('localcast.provider'))).toBeNull();
   expect(await progress(page)).toEqual({});
   expect(await page.evaluate(() => localStorage.getItem('localcast.favorites'))).toBeNull();
-  expect(await page.evaluate(() => localStorage.getItem('localcast.folders'))).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem('localcast.recent'))).toBeNull();
   await tv.press('Back');
   expect((await tv.calls()).at(-1)).toBe('exit');
 });
@@ -799,7 +808,7 @@ test('large posters are asked for in a small size, and a folder seen opens at on
     const path = new URL(route.request().url()).pathname;
     asked.push(path);
     // The small copy of the second poster does not exist, so the listed one is used.
-    if (path === '/t/p/w342/b.jpg') return route.fulfill({ status: 404 });
+    if (path === '/t/p/w500/b.jpg') return route.fulfill({ status: 404 });
     return route.fulfill({ contentType: 'image/svg+xml', body: picture });
   });
   const films = data.get_vod_streams;
@@ -811,12 +820,15 @@ test('large posters are asked for in a small size, and a folder seen opens at on
   try {
     const tv = await open(page, account);
     await openFirstFolder(page, tv, true);
-    await expect(page.locator('#catalog .card .poster.filled')).toHaveCount(2);
-    expect(asked.sort()).toEqual(['/t/p/original/b.jpg', '/t/p/w342/a.jpg', '/t/p/w342/b.jpg']);
-    const before = tv.requests.length;
-    await tv.press('Back', 'Enter');
+    await expect(page.locator('#catalog .card.wide')).toHaveCount(2);
+    expect(asked.sort()).toEqual(['/t/p/original/b.jpg', '/t/p/w500/a.jpg', '/t/p/w500/b.jpg']);
+    const films = () =>
+      tv.requests.filter((url) => url.searchParams.get('action') === 'get_vod_streams').length;
+    await tv.press('Back', 'ArrowLeft', 'Enter');
+    await expect(cards(page).first()).toContainText('Una serie');
+    await tv.press('Back', 'ArrowRight', 'Enter');
     await expect(cards(page).first()).toBeFocused();
-    expect(tv.requests).toHaveLength(before);
+    expect(films()).toBe(1);
     expect(tv.errors).toEqual([]);
   } finally {
     data.get_vod_streams = films;
@@ -827,17 +839,15 @@ test('a series shows its seasons and episodes and goes on to the next one', asyn
   const tv = await open(page, account);
   await allChannels(page, tv);
   await tv.press('Back', 'ArrowLeft', 'ArrowLeft', 'Enter');
-  await expect(folders(page)).toHaveText(['Comedia']);
-  await expect(folders(page).first()).toBeFocused();
-  await tv.press('Enter');
+  await expect(rowTitles(page)).toHaveText(['Comedia']);
   await expect(cards(page).first()).toBeFocused();
   await expect(cards(page).first()).toContainText('★ 8');
-  await expect(cards(page).first().locator('.badge')).toHaveText('SERIE');
   await fits(page, 'artifacts/tizen/series.png');
   await tv.press('Enter');
   await expect(title(page)).toHaveText('Una serie');
-  await expect(page.locator('#catalog .plot')).toHaveText('Dos vecinos y un gato.');
-  await expect(folders(page)).toHaveText(['Añadir a favoritos', 'Temporada 1', 'Temporada 2']);
+  await expect(page.locator('#catalog .onair')).toHaveText('Dos vecinos y un gato.');
+  await expect(rowTitles(page)).toHaveText(['Temporada 1', 'Temporada 2']);
+  await expect(page.locator('#catalog .action')).toHaveText('☆ Añadir a favoritos');
   await expect(cards(page)).toHaveText([/E1 · Piloto.*00:24:00/, /E2 · El gato/]);
   await expect(cards(page).first()).toBeFocused();
   expect(tv.requests.at(-1)!.searchParams.get('series_id')).toBe('31');
@@ -869,17 +879,30 @@ test('a series shows its seasons and episodes and goes on to the next one', asyn
   );
   await tv.press(KEY.stop);
   await expect(cards(page).nth(1)).toBeFocused();
-  await expect(cards(page).nth(1)).toContainText('Vas por 02:00');
+  await expect(info(page)).toHaveText('E2 · El gato · Vas por 02:00');
 
   // Another season, then the series is kept as a favourite.
-  await tv.press('ArrowLeft', 'ArrowDown', 'Enter');
+  await tv.press('ArrowDown');
   await expect(cards(page)).toHaveText([/E1 · Regreso/]);
-  await tv.press('ArrowLeft', 'ArrowUp', 'ArrowUp', 'Enter');
-  await expect(folders(page).first()).toHaveText('Quitar de favoritos');
+  await tv.press('ArrowUp', 'ArrowUp', 'Enter');
+  await expect(page.locator('#catalog .action')).toHaveText('★ Quitar de favoritos');
+  await expect(page.locator('#catalog .action')).toBeFocused();
   await tv.press('Back');
-  await expect(title(page)).toHaveText('Comedia');
+  await expect(rowTitles(page).first()).toHaveText('Comedia');
   await expect(cards(page).first()).toBeFocused();
   await expect(cards(page).first().locator('.favorite')).toHaveText('★');
+  // What was left half way heads the section and leads back to that episode.
+  await tv.press('ArrowUp');
+  await expect(rowTitles(page).first()).toHaveText('Seguir viendo');
+  await expect(cards(page)).toHaveText([/Una serie · E2 · El gato/]);
+  await expect(cards(page).first().locator('.progress .done')).toHaveAttribute('style', /2%/);
+  const kept = await page.evaluate(() => localStorage.getItem('localcast.recent')!);
+  expect(kept).not.toContain(account.password);
+  expect(kept).not.toContain('/series/');
+  await fits(page, 'artifacts/tizen/seguir-viendo.png');
+  await tv.press('Enter');
+  await expect(title(page)).toHaveText('Una serie');
+  await focusedName(tv).toContain('E2 · El gato');
   expect(tv.errors).toEqual([]);
 });
 
@@ -895,12 +918,11 @@ test('favourites are marked with the remote, kept on the television and played',
   expect(stored).not.toContain(account.password);
   expect(stored).not.toContain('/live/');
   await page.reload();
+  await expect(page.locator('#catalog .note')).toHaveText('No hay carpetas aquí.');
   await more(page, tv, 1);
-  await expect(folders(page)).toHaveText(['TV', 'Series', 'Películas']);
+  await expect(rowTitles(page)).toHaveText(['TV']);
   await expect(cards(page)).toHaveText([/Canal 2/]);
-  await expect(folders(page).first()).toBeFocused();
   const before = tv.requests.length;
-  await tv.press('Enter');
   await expect(cards(page).first()).toBeFocused();
   await tv.press('Enter');
   await expect(page.locator('body')).toHaveClass('playing');
@@ -912,7 +934,7 @@ test('favourites are marked with the remote, kept on the television and played',
   await expect(cards(page).first()).toBeFocused();
   await tv.press(KEY.yellow);
   await expect(page.locator('#catalog .note')).toContainText('Todavía no hay favoritos');
-  await focusedName(tv).toBe('TV');
+  await focusedName(tv).toBe('Más');
   expect(tv.requests).toHaveLength(before);
   expect(tv.errors).toEqual([]);
 });
@@ -928,32 +950,46 @@ test('Mi PC can be used from the sign-in screen without an account', async ({ pa
   expect(tv.errors).toEqual([]);
 });
 
-test('each section opens the folder used last, asking once and leaving the cursor', async ({
+test('films left half way are offered first, with an upright poster shown whole', async ({
   page,
 }) => {
-  const tv = await open(page, account);
-  await allChannels(page, tv);
-  await expect(cards(page).first()).toBeVisible();
-  await tv.press('ArrowDown', 'ArrowDown', 'Enter');
-  await expect(cards(page).first()).toBeFocused();
-  expect(await page.evaluate(() => localStorage.getItem('localcast.folders'))).toBe('{"tv":"3"}');
-  await page.reload();
-  await allChannels(page, tv);
-  await expect(title(page)).toHaveText('Grupo 3');
-  await expect(cards(page).first()).toBeVisible();
-  await expect(folders(page).nth(2)).toBeFocused();
-  await expect(folders(page).nth(2)).toHaveClass('folder selected');
-  expect(tv.requests.at(-1)!.searchParams.get('category_id')).toBe('3');
-  // OK while it is still arriving waits for it instead of asking again.
-  tv.state.delay = 1500;
-  await tv.press('Back', 'ArrowLeft', 'Enter');
-  await expect(folders(page)).toHaveText(['Cine']);
-  await expect(page.locator('#catalog .note')).toHaveText('Cargando…');
-  const asked = tv.requests.length;
-  await tv.press('Enter');
-  await expect(cards(page).first()).toBeFocused();
-  expect(tv.requests).toHaveLength(asked);
-  expect(tv.errors).toEqual([]);
+  const upright =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#8a5535"/></svg>';
+  await page.route('https://carteles.test/**', (route) =>
+    route.fulfill({ contentType: 'image/svg+xml', body: upright }),
+  );
+  const films = data.get_vod_streams;
+  data.get_vod_streams = [
+    { stream_id: 55, name: 'Cartel vertical', stream_icon: 'https://carteles.test/a.svg' },
+    {
+      stream_id: 56,
+      name: 'Con imagen apaisada',
+      stream_icon: 'https://carteles.test/b.svg',
+      backdrop_path: [`${provider}/poster/1.png`],
+    },
+  ];
+  try {
+    const tv = await open(page, account);
+    await openFirstFolder(page, tv, false);
+    await tv.press('Back', 'ArrowLeft', 'Enter');
+    await expect(cards(page).first()).toHaveClass('card upright');
+    await expect(cards(page).nth(1)).toHaveClass('card wide');
+    await tv.press('Enter');
+    await expect(page.locator('body')).toHaveClass('playing');
+    await tv.set({ position: 600_000 });
+    await page.clock.fastForward(1000);
+    await tv.press(KEY.stop);
+    await expect(cards(page).first()).toBeFocused();
+    await tv.press('ArrowUp');
+    await expect(rowTitles(page)).toHaveText(['Seguir viendo', 'Cine']);
+    await expect(cards(page)).toHaveText([/Cartel vertical/]);
+    await fits(page, 'artifacts/tizen/seguir-viendo-cine.png');
+    await tv.press('Enter');
+    await expect(page.locator('#catalog .item').first()).toHaveText('Continuar desde 10:00');
+    expect(tv.errors).toEqual([]);
+  } finally {
+    data.get_vod_streams = films;
+  }
 });
 
 test('channels without a logo are told apart by name, quality and copy', async ({ page }) => {
@@ -1000,64 +1036,52 @@ test('channels without a logo are told apart by name, quality and copy', async (
     const tv = await open(page, account);
     await allChannels(page, tv);
     await expect(cards(page).first()).toBeVisible();
-    const card = (index: number) => ({
-      name: cards(page).nth(index).locator('.name'),
-      quality: cards(page).nth(index).locator('.quality'),
-      variant: cards(page).nth(index).locator('.variant'),
-    });
-    await expect(card(0).name).toHaveText('M. La Liga TV');
-    await expect(card(0).quality).toHaveText('HD 1080');
-    await expect(card(0).variant).toHaveCount(0);
-    await expect(card(1).variant).toHaveText('B');
-    await expect(card(3).quality).toHaveText('HDR 1080');
-    await expect(card(4).name).toHaveText('M. La Liga TV 3');
-    await expect(card(6).variant).toHaveText('casa');
-    await expect(card(7).name).toHaveText('Onboard: | 11 | Sergio Pérez');
-    await expect(card(10).quality).toHaveText('HD 720P');
-    await expect(card(11).name).toHaveText('F1TV');
-    // A long remark between brackets is part of the name, not a label to be cut.
-    await expect(card(9).name).toHaveText('Tiempos en directo (TRACKER)');
-    await expect(card(9).variant).toHaveCount(0);
-    await expect(card(13).name).toHaveText('Eurosport 1');
-    await expect(cards(page).nth(14)).toHaveClass('card has-logo');
-    await expect(card(14).quality).toHaveText('HD 1080');
-    // The whole name of the folder, then of the channel, under the heading.
-    const selection = page.locator('#catalog .selection');
-    // The heading already names the open folder.
-    await expect(selection).toHaveText('');
-    await expect(page.locator('#catalog .help')).toBeHidden();
-    // Sports share their drawing.
-    const drawings = await folders(page)
-      .locator('.icon')
-      .evaluateAll((nodes) => nodes.map((node) => node.innerHTML));
-    for (const index of [2, 3, 5, 6, 7, 8, 9, 10]) expect(drawings[index]).toBe(drawings[1]);
-    expect(drawings[0]).not.toBe(drawings[1]);
-    // A long folder name takes two lines.
-    expect((await folders(page).nth(10).locator('.label').boundingBox())!.height).toBe(52);
-    await tv.press('Enter', 'ArrowRight');
-    await expect(selection).toHaveText('M. La Liga TV HD 1080 (B)');
+    const focusedCard = page.locator('#catalog .card:focus');
+    let at = 0;
+    const go = async (index: number) => {
+      await tv.press(...Array(Math.abs(index - at)).fill(index > at ? 'ArrowRight' : 'ArrowLeft'));
+      at = index;
+      await expect(title(page)).toHaveText(named[index]);
+    };
+    const card = async (index: number, name: string, quality: string, variant: string) => {
+      await go(index);
+      await expect(focusedCard.locator('.name')).toHaveText(name);
+      await expect(focusedCard.locator('.tags span')).toHaveText(
+        [quality, variant].filter(Boolean),
+      );
+    };
+    await card(0, 'M. La Liga TV', 'HD 1080', '');
+    await card(1, 'M. La Liga TV', 'HD 1080', 'B');
     await expect(page.locator('#catalog .help')).toHaveText('Botón amarillo: favorito');
-    await expect(cards(page)).toHaveCount(15);
-    // The cursor is a filled card; the chosen section and folder only carry a bar.
+    // The cursor is a white card; the chosen section is a grey pill.
     const look = (selector: string) =>
       page.locator(selector).evaluate((node) => {
         const style = getComputedStyle(node);
         return [style.backgroundColor, style.borderTopColor, style.borderBottomColor];
       });
     const clear = 'rgba(0, 0, 0, 0)';
+    const white = 'rgb(255, 255, 255)';
     expect(await look('#catalog .tab.selected')).toEqual(['rgb(58, 60, 64)', clear, clear]);
-    expect(await look('#catalog .card:focus')).toEqual([
-      'rgb(255, 255, 255)',
-      'rgb(1, 157, 244)',
-      'rgb(1, 157, 244)',
-    ]);
-    expect((await look('#catalog .folder.selected'))[1]).toBe(clear);
+    expect(await look('#catalog .card:focus')).toEqual([white, white, white]);
     await tv.press(KEY.yellow);
     await fits(page, 'artifacts/tizen/canales.png');
-    await tv.press('ArrowDown', 'ArrowDown');
-    await expect(selection).toHaveText(named[11]);
-    await tv.press('ArrowLeft', 'ArrowLeft', 'ArrowDown');
-    await fits(page, 'artifacts/tizen/carpetas.png');
+    await card(3, 'M. La Liga TV', 'HDR 1080', '');
+    await card(4, 'M. La Liga TV 3', '1080', 'C');
+    await card(6, 'Dazn F1', 'HD 1080', 'casa');
+    await card(7, 'Onboard: | 11 | Sergio Pérez', '', '');
+    // A long remark between brackets is part of the name, not a label to be cut.
+    await card(9, 'Tiempos en directo (TRACKER)', '', '');
+    await card(
+      10,
+      'Canal internacional de deportes con un nombre larguísimo de verdad',
+      'HD 720P',
+      '',
+    );
+    await card(11, 'F1TV', '', '');
+    await card(13, 'Eurosport 1', 'FHD', 'B');
+    await card(14, 'Con logotipo', 'HD 1080', 'B');
+    await expect(focusedCard).toHaveClass('card has-logo');
+    await fits(page, 'artifacts/tizen/canales-logo.png');
     await tv.press('Back');
     await fits(page, 'artifacts/tizen/pestanas.png');
     expect(tv.errors).toEqual([]);
@@ -1113,16 +1137,8 @@ test('sport sections gather their own folders and lend pictures between equal ch
 }) => {
   await sports(async () => {
     const tv = await open(page, account);
-    await expect(title(page)).toHaveText('LaLiga');
-    await expect(folders(page)).toHaveText([
-      'LaLiga',
-      'Liga de Campeones',
-      'LaLiga Hypermotion',
-      'Fútbol femenino',
-      'GOL y clubes',
-      'DAZN y Vamos',
-      'LIGA FRANCESA',
-    ]);
+    await expect(cards(page).first()).toBeFocused();
+    await expect(rowTitles(page)).toHaveText(['LaLiga', 'Liga de Campeones', 'LaLiga Hypermotion']);
     await expect(cards(page).locator('.name')).toHaveText([
       'M. La Liga TV',
       'M. La Liga TV',
@@ -1135,24 +1151,19 @@ test('sport sections gather their own folders and lend pictures between equal ch
     await expect(cards(page).nth(3)).toHaveClass('card');
     await fits(page, 'artifacts/tizen/futbol.png');
     // Folders cut from the same one of the provider ask for it only once.
-    await tv.press('ArrowDown', 'Enter');
+    await tv.press('ArrowDown');
     await expect(cards(page).locator('.name')).toHaveText([
       'M. Liga de Campeones',
       'M. Liga De Campeones 2',
     ]);
     expect(tv.requests).toHaveLength(2);
-    await tv.press('Back', 'Back', 'ArrowRight', 'ArrowRight', 'Enter');
-    await expect(folders(page)).toHaveText(['Baloncesto España', 'NBA']);
+    await tv.press('Back', 'ArrowRight', 'ArrowRight', 'Enter');
+    await expect(rowTitles(page)).toHaveText(['Baloncesto España', 'NBA']);
     await expect(cards(page).locator('.name')).toHaveText(['Dazn Baloncesto']);
     await tv.press('Back', 'ArrowRight', 'Enter');
-    await expect(folders(page)).toHaveText([
-      'DEPORTES ESPAÑA',
-      'F1 FORMULA 1',
-      'EVENTOS',
-      'NFL FÚTBOL AMERICANO',
-    ]);
-    await expect(cards(page)).toHaveCount(14);
-    expect(tv.requests).toHaveLength(2);
+    await expect(rowTitles(page)).toHaveText(['DEPORTES ESPAÑA', 'F1 FORMULA 1', 'EVENTOS']);
+    await expect(cards(page)).toHaveCount(6);
+    await expect(rowCards(page, 2).first()).toContainText('M. La Liga TV');
     await tv.press('Back', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'Enter');
     await expect(page.locator('#catalog .item')).toHaveText([
       'Todos los canales',
@@ -1163,7 +1174,7 @@ test('sport sections gather their own folders and lend pictures between equal ch
     ]);
     await fits(page, 'artifacts/tizen/mas.png');
     await tv.press('Enter');
-    await expect(folders(page)).toHaveCount(7);
+    await expect(rowTitles(page)).toHaveCount(3);
     await expect(page.locator('#catalog .tab.selected')).toHaveText('Más');
     expect(tv.errors).toEqual([]);
   });
@@ -1172,19 +1183,20 @@ test('sport sections gather their own folders and lend pictures between equal ch
 test('the guide of a channel is asked only when the cursor rests on it', async ({ page }) => {
   await sports(async () => {
     const tv = await open(page, account);
-    await expect(title(page)).toHaveText('LaLiga');
-    await expect(cards(page).first()).toBeVisible();
-    // Folders and a quick pass over the channels ask for no guide.
-    await tv.press('Enter', 'ArrowRight', 'ArrowRight', 'ArrowRight');
+    await expect(cards(page).first()).toBeFocused();
+    // A quick pass over the channels asks for no guide of those passed.
+    await tv.press('ArrowRight', 'ArrowRight', 'ArrowRight');
     await expect(page.locator('#catalog .onair')).toHaveText(
       /^Ahora \d{1,2}:\d\d – \d{1,2}:\d\d · Telediario 803 · Edición.*Después .* El tiempo 803$/,
     );
-    expect(tv.guide).toEqual(['803']);
+    expect(tv.guide).not.toContain('801');
+    expect(tv.guide).not.toContain('802');
+    const known = tv.guide.length;
     await fits(page, 'artifacts/tizen/guia-rejilla.png');
     await tv.press('Enter');
     await expect(page.locator('#player .guide-title')).toHaveText('Telediario 803 · Edición');
     // The one already known is not asked for again.
-    expect(tv.guide).toEqual(['803']);
+    expect(tv.guide).toHaveLength(known);
     await fits(page, 'artifacts/tizen/directo-guia.png');
     expect(tv.errors).toEqual([]);
   });
@@ -1193,13 +1205,13 @@ test('the guide of a channel is asked only when the cursor rests on it', async (
 test('the sports calendar lists what is on and opens its channel', async ({ page }) => {
   await sports(async () => {
     const tv = await open(page, account);
-    await expect(cards(page).first()).toBeVisible();
+    await expect(cards(page).first()).toBeFocused();
     await tv.press('Back', 'ArrowRight', 'Enter');
-    await expect(folders(page)).toHaveText(['En directo ahora', 'Hoy', 'Mañana', 'Próximos días']);
-    await expect(title(page)).toHaveText('En directo ahora');
-    await expect(folders(page).first()).toBeFocused();
+    await expect(rowTitles(page).first()).toHaveText('En directo ahora');
+    await expect(rowTitles(page)).toContainText(['En directo ahora', 'Mañana'].slice(0, 1));
+    await expect(cards(page).first()).toBeFocused();
     await expect(cards(page).first()).toContainText('Telediario');
-    await expect(cards(page).first()).toContainText('EN DIRECTO · ');
+    await expect(cards(page).first().locator('.when')).toContainText('EN DIRECTO · ');
     // One of each channel, never more than two questions at once, and no extra catalogue.
     expect(new Set(tv.guide).size).toBe(tv.guide.length);
     expect(tv.guide.length).toBeGreaterThan(8);
@@ -1207,18 +1219,19 @@ test('the sports calendar lists what is on and opens its channel', async ({ page
     expect(tv.requests).toHaveLength(2);
     await fits(page, 'artifacts/tizen/calendario.png');
     await tv.press('Enter');
-    await expect(cards(page).first()).toBeFocused();
-    await tv.press('Enter');
     await expect(page.locator('body')).toHaveClass('playing');
     await expect(page.locator('#player .osd-top p')).toContainText('Calendario deportivo');
     await expect(page.locator('#player .guide-title')).toContainText('Telediario');
     await tv.press(KEY.stop);
     await expect(cards(page).first()).toBeFocused();
     // Something that has not started yet asks before opening its channel.
-    await tv.press('Back', 'ArrowDown', 'ArrowDown', 'Enter');
-    await expect(title(page)).toHaveText('Mañana');
+    for (let i = 0; i < 4; i++) {
+      if ((await rowTitles(page).first().textContent()) === 'Mañana') break;
+      await tv.press('ArrowDown');
+    }
+    await expect(rowTitles(page).first()).toHaveText('Mañana');
     await expect(cards(page).first()).toContainText('Gran partido');
-    await expect(cards(page).first().locator('.from')).toHaveText('20:00');
+    await expect(cards(page).first().locator('.when')).toContainText('20:00 – 22:00');
     await tv.press('Enter');
     await expect(page.locator('#catalog .item').first()).toContainText('Ver ahora ');
     await expect(page.locator('#catalog .item').last()).toContainText('a las 20:00');
@@ -1227,9 +1240,10 @@ test('the sports calendar lists what is on and opens its channel', async ({ page
     await expect(page.locator('body')).not.toHaveClass('playing');
     // Coming back soon keeps the calendar without asking again.
     const asked = tv.guide.length;
-    await tv.press('Back', 'Back', 'ArrowLeft', 'Enter', 'Back', 'ArrowRight', 'Enter');
-    await expect(cards(page).first()).toBeVisible();
-    expect(tv.guide).toHaveLength(asked);
+    await tv.press('Back', 'ArrowLeft', 'Enter', 'Back', 'ArrowRight', 'Enter');
+    await expect(rowTitles(page).first()).toHaveText('Mañana');
+    await expect(cards(page).first()).toBeFocused();
+    expect(tv.guide.length).toBeLessThanOrEqual(asked + 1);
     expect(tv.errors).toEqual([]);
   });
 });

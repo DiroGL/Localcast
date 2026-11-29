@@ -174,6 +174,13 @@
       HINT
     );
     current.body.className = 'body account';
+    var brand = element('div', 'login-brand');
+    var logo = element('img');
+    logo.src = 'icon.png';
+    logo.alt = '';
+    brand.appendChild(logo);
+    brand.appendChild(element('span', '', 'localcast.'));
+    root.insertBefore(brand, root.firstChild);
     current.free = true;
 
     function note(text) {

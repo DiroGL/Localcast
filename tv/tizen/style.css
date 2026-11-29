@@ -118,6 +118,21 @@ body.playing main {
 #catalog .row {
   margin-bottom: 8px;
 }
+.login-brand {
+  height: 92px;
+}
+.login-brand img {
+  width: 80px;
+  height: 80px;
+  margin-right: 18px;
+  vertical-align: middle;
+}
+.login-brand span {
+  vertical-align: middle;
+  font-size: 48px;
+  font-weight: bold;
+  color: #f4f5f7;
+}
 #catalog .field {
   width: 1100px;
   height: 70px;
@@ -219,126 +234,32 @@ body.preparing #catalog {
   background: #3a3c40;
   color: #ffffff;
 }
-.sidebar {
-  position: absolute;
-  left: 0;
-  top: 102px;
-  width: 432px;
-  height: 978px;
-  border-right: 2px solid #33363d;
-  background: #141518;
-}
-.sidebar p {
-  margin: 0;
-  padding: 0 48px;
-}
-.sidebar .side-title {
-  line-height: 58px;
-  font-size: 22px;
-  letter-spacing: 3px;
-  color: #a7adb7;
-}
-.sidebar .folders {
-  height: 814px;
-  overflow: hidden;
-}
-.sidebar .folder {
-  display: block;
-  position: relative;
-  width: 392px;
-  height: 66px;
-  margin: 0 0 8px 28px;
-  padding: 0;
-  overflow: hidden;
-  border-color: transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: #d5d8de;
-  font-size: 25px;
-  text-align: left;
-}
-.sidebar .folder .icon {
-  position: absolute;
-  left: 12px;
-  top: 12px;
-  width: 30px;
-  height: 30px;
-  color: #a7adb7;
-}
-/* Two lines, so that long names can be told apart. */
-.sidebar .folder .label {
-  display: -webkit-box;
-  position: absolute;
-  left: 56px;
-  top: 50%;
-  width: 316px;
-  max-height: 52px;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  -webkit-transform: translateY(-50%);
-  transform: translateY(-50%);
-  line-height: 26px;
-  word-wrap: break-word;
-}
-.sidebar .folder.selected {
-  border-left-color: #019df4;
-  border-radius: 0;
-  background: #2a2d33;
-  color: #ffffff;
-  font-weight: bold;
-}
-.sidebar .folder.selected .icon {
-  color: #ffffff;
-}
-/* After the states above, so that the cursor is always the most visible thing. */
-.topbar .tab:focus,
-.sidebar .folder:focus {
+.topbar .tab:focus {
   border-color: #019df4;
   background: #ffffff;
   color: #0f1012;
 }
-.sidebar .folder:focus {
-  border-radius: 10px;
-}
-.sidebar .folder:focus .icon {
-  color: #0f1012;
-}
-.sidebar .side-count {
-  line-height: 48px;
-  font-size: 27px;
-  font-weight: bold;
-  color: #e4e7ec;
-}
-.content {
-  position: absolute;
-  left: 434px;
-  top: 102px;
-  width: 1486px;
-  height: 978px;
-}
+/* What has the cursor, written large above the rows. */
 .hero {
-  height: 144px;
-  padding: 0 48px 0 26px;
+  position: absolute;
+  left: 0;
+  top: 102px;
+  width: 1824px;
+  height: 170px;
+  padding: 0 48px;
   overflow: hidden;
   background: #0f1012 url(header.jpg) no-repeat right center;
   background-size: cover;
 }
-.hero .heading {
-  height: 56px;
-  padding-top: 6px;
+#catalog .hero h2 {
+  width: 1380px;
+  margin: 0;
+  padding-top: 14px;
   overflow: hidden;
   white-space: nowrap;
-}
-#catalog .hero h2 {
-  display: inline-block;
-  max-width: 640px;
-  margin: 0 28px 0 0;
-  overflow: hidden;
-  vertical-align: middle;
   text-overflow: ellipsis;
-  font-size: 42px;
-  line-height: 52px;
+  font-size: 48px;
+  line-height: 60px;
   text-shadow: 0 2px 10px #000000;
 }
 .hero p {
@@ -349,21 +270,27 @@ body.preparing #catalog {
   color: #eef0f3;
   text-shadow: 0 2px 8px #000000;
 }
-.hero .subtitle {
+.hero .status-line {
+  height: 40px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.hero .info {
   display: inline-block;
-  max-width: 420px;
+  max-width: 1000px;
   margin-right: 24px;
-  vertical-align: middle;
-  line-height: 38px;
-  font-size: 26px;
+  vertical-align: top;
+  line-height: 40px;
+  font-size: 27px;
+  color: #d5d8de;
 }
 .hero .help {
   display: inline-block;
   padding: 0 14px;
-  vertical-align: middle;
+  vertical-align: top;
   border-radius: 8px;
   background: rgba(8, 9, 11, 0.85);
-  line-height: 36px;
+  line-height: 38px;
   font-size: 25px;
   font-weight: bold;
   color: #ffffff;
@@ -376,63 +303,79 @@ body.preparing #catalog {
   border-radius: 5px;
   background: #ffd02e;
 }
-.hero .selection {
-  width: 1390px;
-  line-height: 42px;
-  font-size: 31px;
-  font-weight: bold;
-  color: #ffffff;
-}
 .hero .onair {
-  width: 1390px;
-  line-height: 36px;
+  width: 1500px;
+  line-height: 42px;
   font-size: 26px;
   color: #7fd0ff;
 }
-.hero .plot {
-  width: 1390px;
-  line-height: 40px;
-  font-size: 23px;
-}
-.cards {
+.hero .action {
   position: absolute;
-  left: 18px;
-  top: 150px;
-  width: 1410px;
-  height: 780px;
+  right: 48px;
+  top: 22px;
+  width: 380px;
+  height: 70px;
+  font-size: 27px;
+  font-weight: bold;
+}
+/* One row for each folder; the one with the cursor is the first. */
+.rows {
+  position: absolute;
+  left: 0;
+  top: 272px;
+  width: 1920px;
+  height: 760px;
   overflow: hidden;
 }
-.cards .card {
+.rows .row {
+  height: 250px;
+}
+#catalog .rows .row-title {
+  margin: 0;
+  padding: 0 48px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 48px;
+  font-size: 32px;
+  font-weight: bold;
+  color: #ffffff;
+}
+/* Wider than the screen: what is half seen says that the row goes on. */
+.rows .strip {
+  width: 2200px;
+  height: 190px;
+  margin-left: 48px;
+  overflow: hidden;
+}
+.rows .card {
   float: left;
   position: relative;
-  width: 266px;
-  margin: 0 8px 12px;
+  width: 330px;
+  height: 188px;
+  margin: 0 14px 0 0;
   padding: 0;
   overflow: hidden;
-  border-color: #2d3036;
-  background: #1c1e22;
+  border-color: #1c1e22;
+  border-radius: 12px;
+  background: #1f2126;
+  color: #ffffff;
   text-align: center;
 }
-.card .poster {
+.rows .card.waiting {
+  width: 760px;
+  font-size: 25px;
+  color: #a7adb7;
+}
+.card span {
   display: block;
-  position: relative;
-  overflow: hidden;
-  background: #24272d;
 }
-.card .placeholder {
-  display: block;
-  color: #8fd3ff;
-  font-size: 64px;
-  font-weight: bold;
-  text-align: center;
+.card .art {
+  position: absolute;
+  left: 0;
+  top: 0;
 }
-.card .poster.filled {
-  background: #0a0b0d;
-}
-.card .poster.filled .placeholder {
-  visibility: hidden;
-}
-.card .poster img {
+.card .art img {
   position: absolute;
   left: 0;
   top: 0;
@@ -442,293 +385,226 @@ body.preparing #catalog {
   -webkit-transition: opacity 0.2s;
   transition: opacity 0.2s;
 }
-.card .poster img.arriving {
+.card .art img.arriving {
   opacity: 0;
 }
-.card .caption,
-.card .caption span {
-  display: block;
-}
-.card .caption span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.card .badge,
-.card .favorite {
+/* Without a picture the name fills the card. */
+.card .title {
   position: absolute;
-  top: 8px;
-  z-index: 2;
-  border-radius: 6px;
-  background: rgba(15, 16, 18, 0.85);
-}
-.card .badge {
-  left: 8px;
-  padding: 2px 10px;
-  color: #ffffff;
-  font-size: 16px;
-  font-weight: bold;
-  letter-spacing: 1px;
-}
-.card .favorite {
-  right: 8px;
-  padding: 0 8px 2px;
-  color: #ffd76a;
-  font-size: 28px;
-}
-.card .progress {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  z-index: 3;
-  width: 100%;
-  height: 8px;
-  background: #3a3d44;
-}
-.card .done {
-  display: block;
-  height: 100%;
-  background: #019df4;
-}
-/* Channels: the name fills the card, with the quality and the copy below it. */
-.cards.live .card {
-  height: 248px;
-  background: #1c1e22;
-  color: #ffffff;
-}
-.cards.live .poster {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 118px;
-  background: transparent;
-}
-.cards.live .title {
-  display: block;
-  position: absolute;
-  left: 10px;
-  top: 96px;
-  width: 234px;
+  left: 12px;
+  top: 72px;
+  width: 294px;
   -webkit-transform: translateY(-50%);
   transform: translateY(-50%);
 }
-.cards.live .name {
+.card .name {
   display: -webkit-box;
-  max-height: 152px;
+  max-height: 108px;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-height: 38px;
-  font-size: 32px;
+  -webkit-line-clamp: 3;
+  line-height: 36px;
+  font-size: 31px;
   font-weight: bold;
   word-wrap: break-word;
 }
-.cards.live .long .name {
+.card .long .name {
   line-height: 32px;
-  font-size: 27px;
+  font-size: 26px;
 }
-.cards.live .tags {
-  display: block;
+.card .meta {
   position: absolute;
-  left: 5px;
+  left: 12px;
+  bottom: 12px;
+  width: 294px;
+  height: 26px;
+  line-height: 26px;
+  font-size: 20px;
+  color: #7fd0ff;
+}
+.card .tags {
+  position: absolute;
+  left: 6px;
   bottom: 8px;
-  width: 244px;
-  height: 36px;
+  width: 306px;
+  height: 34px;
   overflow: hidden;
   white-space: nowrap;
 }
-.cards.live .tags span {
+.card .tags span {
   display: inline-block;
-  max-width: 164px;
+  max-width: 190px;
   margin: 0 3px;
   padding: 0 9px;
   overflow: hidden;
   vertical-align: top;
   text-overflow: ellipsis;
   border-radius: 7px;
-  line-height: 36px;
-  font-size: 24px;
+  line-height: 34px;
+  font-size: 22px;
   font-weight: bold;
 }
-.cards.live .tags .quality {
+.card .tags .quality {
   background: #019df4;
   color: #ffffff;
 }
-.cards.live .tags .variant {
-  max-width: 80px;
+.card .tags .variant {
+  max-width: 90px;
   background: #ffd76a;
   color: #221a00;
 }
-/* A logo takes the upper part; its dark ground stays under the cursor, for white logos. */
-.cards.live .has-logo .poster {
+/* A channel's logo takes the upper part, on a dark ground that suits white ones. */
+.rows .card.has-logo .art {
   left: 6px;
   top: 6px;
-  width: 242px;
-  height: 126px;
+  width: 306px;
+  height: 100px;
   background: #0a0b0d;
 }
-.cards.live .has-logo .title {
-  top: 163px;
+.card.has-logo .title {
+  top: 124px;
 }
-.cards.live .has-logo .name {
-  max-height: 56px;
-  -webkit-line-clamp: 2;
+.card.has-logo .name {
+  max-height: 28px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: 1;
   line-height: 28px;
-  font-size: 24px;
+  font-size: 23px;
 }
-.cards.live .favorite {
-  top: 4px;
-  right: 4px;
+/* A wide picture fills the card, with the name over its foot. */
+.card.wide .art {
+  width: 100%;
+  height: 100%;
 }
-.cards.live .card:focus {
-  border-color: #019df4;
-  background: #ffffff;
-  color: #0f1012;
-}
-.cards.live .card:focus .quality {
-  background: #0f1012;
-  color: #ffffff;
-}
-/* Films and series: the poster fills the card and the text lies over its lower part. */
-.cards.films .card {
-  height: 374px;
-}
-.cards.films .poster {
-  height: 362px;
-}
-.cards.films .poster img {
+.card.wide .art img {
   object-fit: cover;
 }
-.cards.films .placeholder {
-  line-height: 220px;
-}
-.cards.films .caption {
-  position: absolute;
+.card.wide .title {
   left: 0;
+  top: auto;
   bottom: 0;
   z-index: 1;
-  width: 100%;
-  padding: 44px 0 12px;
+  width: 298px;
+  padding: 36px 10px 8px;
   text-align: left;
-  color: #ffffff;
-  background: -webkit-linear-gradient(top, rgba(8, 9, 11, 0), rgba(8, 9, 11, 0.92) 42%);
-  background: linear-gradient(to bottom, rgba(8, 9, 11, 0), rgba(8, 9, 11, 0.92) 42%);
+  background: -webkit-linear-gradient(top, rgba(8, 9, 11, 0), rgba(8, 9, 11, 0.92) 55%);
+  background: linear-gradient(to bottom, rgba(8, 9, 11, 0), rgba(8, 9, 11, 0.92) 55%);
+  -webkit-transform: none;
+  transform: none;
 }
-.cards.films .caption span {
-  margin: 0 12px;
-}
-.cards.films .caption .name {
-  display: -webkit-box;
-  max-height: 60px;
-  white-space: normal;
-  -webkit-box-orient: vertical;
+.card.wide .name {
+  max-height: 52px;
   -webkit-line-clamp: 2;
-  line-height: 30px;
-  font-size: 23px;
-  font-weight: bold;
-  word-wrap: break-word;
+  line-height: 26px;
+  font-size: 22px;
 }
-.cards.films .caption .group {
-  line-height: 24px;
-  font-size: 17px;
-  color: #c3c8d0;
+.card.wide .meta {
+  display: none;
 }
-.cards.films .caption .meta {
-  height: 24px;
-  line-height: 24px;
-  font-size: 18px;
-  color: #7fd0ff;
+/* An upright poster is shown whole, with the name beside it. */
+.card.upright .art {
+  width: 118px;
+  height: 100%;
+  background: #0a0b0d;
 }
-.cards.films .card:focus {
-  border-color: #019df4;
-  background: #ffffff;
-}
-.cards.films .card:focus .caption {
-  padding-top: 8px;
-  background: #ffffff;
-  color: #0f1012;
-}
-.cards.films .card:focus .caption .group,
-.cards.films .card:focus .caption .meta {
-  color: #0f1012;
-}
-/* Episodes: one under another. */
-.cards.episodes .card {
-  float: none;
-  display: block;
-  width: 1394px;
-  height: 102px;
-  margin-bottom: 8px;
-  text-align: left;
-}
-.cards.episodes .poster {
-  float: left;
-  width: 156px;
-  height: 90px;
-}
-.cards.episodes .placeholder {
-  line-height: 90px;
-  font-size: 34px;
-}
-.cards.episodes .poster img {
+.card.upright .art img {
   object-fit: cover;
 }
-.cards.episodes .caption {
-  margin: 0 20px 0 180px;
-  padding-top: 16px;
+.card.upright .title {
+  left: 128px;
+  width: 180px;
 }
-.cards.episodes .caption .name {
-  display: -webkit-box;
-  max-height: 60px;
-  white-space: normal;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.card.upright .name {
+  max-height: 112px;
+  -webkit-line-clamp: 4;
+  line-height: 28px;
+  font-size: 23px;
+}
+.card.upright .meta {
+  left: 128px;
+  width: 180px;
+}
+/* The calendar: when, what and where. */
+.card .when,
+.card .where {
+  position: absolute;
+  left: 10px;
+  width: 298px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   line-height: 30px;
-  font-size: 26px;
 }
-.cards.episodes .caption .meta {
-  height: 28px;
-  line-height: 28px;
-  font-size: 20px;
-  color: #a7adb7;
-}
-.cards.episodes .card:focus {
-  border-color: #019df4;
-  background: #ffffff;
-  color: #0f1012;
-}
-.cards.episodes .card:focus .meta {
-  color: #0f1012;
-}
-/* The calendar: the hours in a block of their own. */
-.cards.events .when {
-  display: block;
-  float: left;
-  width: 156px;
-  height: 90px;
-  text-align: center;
-  background: #2a2d33;
-  color: #ffffff;
-}
-.cards.events .when span {
-  display: block;
-}
-.cards.events .from {
-  padding-top: 8px;
-  line-height: 46px;
-  font-size: 36px;
+.card .when {
+  top: 8px;
+  font-size: 21px;
   font-weight: bold;
+  color: #4fc3ff;
 }
-.cards.events .to {
-  line-height: 28px;
+.card .where {
+  bottom: 8px;
   font-size: 21px;
   color: #c3c8d0;
 }
+.strip.events .card .title {
+  top: 88px;
+}
+.strip.events .card .name {
+  max-height: 90px;
+  line-height: 30px;
+  font-size: 25px;
+}
+.card .favorite {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  z-index: 2;
+  padding: 0 8px 2px;
+  border-radius: 6px;
+  background: rgba(15, 16, 18, 0.85);
+  color: #ffd76a;
+  font-size: 26px;
+}
+.card .progress {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 3px;
+  z-index: 3;
+  height: 6px;
+  background: #8a8f99;
+}
+.card .done {
+  height: 100%;
+  background: #019df4;
+}
+/* The cursor: a white frame, and the card turns white when it is made of words. */
+.rows .card:focus {
+  border-color: #ffffff;
+  background: #ffffff;
+  color: #0f1012;
+}
+.rows .card.wide:focus {
+  background: #1f2126;
+}
+.rows .card.waiting:focus,
+.rows .card:focus .meta,
+.rows .card:focus .when,
+.rows .card:focus .where {
+  color: #0f1012;
+}
+.rows .card.wide:focus .name {
+  color: #ffffff;
+}
+.rows .card:focus .quality {
+  background: #0f1012;
+  color: #ffffff;
+}
 #catalog.browse .note {
   position: absolute;
-  left: 34px;
-  top: 440px;
+  left: 250px;
+  top: 520px;
   width: 1420px;
   margin: 0;
   text-align: center;

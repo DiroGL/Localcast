@@ -1,13 +1,22 @@
-// The catalogue screen, laid out like the computer's: sections on top, folders on the left and
-// their pictures on the right. Plain ES5 for the 2015 engine. Loads before catalog.js.
+// The catalogue screen, laid out like a television service: sections on top, what has the cursor
+// under them and one row of cards for each folder. Plain ES5 for the 2015 engine.
+// Loads before catalog.js.
 (function () {
   var FAVORITES = 'localcast.favorites';
-  // The folder used last in each section, opened again on the way in.
-  var LAST_FOLDERS = 'localcast.folders';
+  // What was left half way, for "Seguir viendo".
+  var RECENT = 'localcast.recent';
+  var KEPT_RECENT = 30;
+  var KEPT_CONTINUE = 12;
+  var CONTINUE = 'continue';
   var KEPT_FAVORITES = 200;
-  var KEPT_FOLDERS = 8;
   var KEPT_CASTS = 60;
-  var FOLDER_ROWS = 11;
+  // Cards that fit across, and rows on screen.
+  var COLUMNS = 5;
+  var VISIBLE = 3;
+  // Rows whose contents stay in memory.
+  var KEPT_ROWS = 12;
+  // The cursor has to rest before the rows it passed are asked for.
+  var ROW_REST = 350;
   var CODE = {
     back: 10009,
     ok: 13,
@@ -72,49 +81,10 @@
   // The cursor has to rest on a channel before its guide is asked for.
   var GUIDE_REST = 700;
   var KEPT_CATEGORIES = 4;
-  // How each type of content is drawn: cards in each row and rows on screen.
-  var LAYOUT = {
-    tv: { columns: 5, rows: 3, style: 'live', one: 'canal', many: 'canales' },
-    movies: {
-      columns: 5,
-      rows: 2,
-      style: 'films',
-      badge: 'PELÍCULA',
-      one: 'película',
-      many: 'películas',
-    },
-    series: { columns: 5, rows: 2, style: 'films', badge: 'SERIE', one: 'serie', many: 'series' },
-    episodes: { columns: 1, rows: 7, style: 'episodes', one: 'episodio', many: 'episodios' },
-    events: { columns: 1, rows: 7, style: 'episodes events', one: 'emisión', many: 'emisiones' },
-  };
-  // Fixed drawings of this application; nothing from the provider is ever read as markup.
-  var ICONS = {
-    stack: '<path d="M5 9h14v11H5zM7 6h10M9 3h6"/>',
-    film: '<path d="M3 9h18v11H3zM3 9l1-5 17 1v4M9 4l3 5M15 5l3 4"/>',
-    star: '<path d="m12 3 3 6 6 1-4 4 1 6-6-3-6 3 1-6-4-4 6-1z"/>',
-    folder: '<path d="M3 6h6l2 3h10v10H3z"/>',
-    sport:
-      '<path d="M7 4h10v6a5 5 0 0 1-10 0zM12 15v5M8 20h8M7 6H4c0 3 1 4 3 4M17 6h3c0 3-1 4-3 4"/>',
-    child: '<path d="m12 3 2 6 6 3-6 2-2 7-2-7-6-2 6-3z"/>',
-    news: '<path d="M4 5h16v14H4zM8 9h8M8 12h8M8 15h5"/>',
-    music:
-      '<path d="M9 18V6l10-2v12M9 18a3 2 0 1 1-6 0 3 2 0 0 1 6 0zM19 16a3 2 0 1 1-6 0 3 2 0 0 1 6 0z"/>',
-    comedy: '<path d="M12 3a9 9 0 1 0 .1 0zM8 14c2 3 6 3 8 0M9 9v1M15 9v1"/>',
-    document: '<path d="M4 4c3 0 6 0 8 2 2-2 5-2 8-2v15c-3 0-6 0-8 2-2-2-5-2-8-2zM12 6v15"/>',
-  };
-  var THEMES = [
-    [/deport|sport|f[uú]tbol|liga|motor|moto ?gp|f[oó]rmula|nascar|ciclis|rugby|golf/i, 'sport'],
-    [
-      /\b(f1|nba|nfl|nhl|mlb|ufc|mma|wwe)\b|tenn?is|p[aá]del|box(eo|ing)|basket|baloncesto/i,
-      'sport',
-    ],
-    [/infantil|kids|ni[ñn]os|animaci|dibujos|familia/i, 'child'],
-    [/notici|news/i, 'news'],
-    [/m[uú]sic/i, 'music'],
-    [/comedia|humor/i, 'comedy'],
-    [/docu|cultur|historia/i, 'document'],
-    [/cine|pel[ií]cul|movie|film/i, 'film'],
-    [/serie/i, 'stack'],
+  // Folders of sport by their name.
+  var SPORT_NAMES = [
+    /deport|sport|f[uú]tbol|liga|motor|moto ?gp|f[oó]rmula|nascar|ciclis|rugby|golf/i,
+    /(f1|nba|nfl|nhl|mlb|ufc|mma|wwe)|tenn?is|p[aá]del|box(eo|ing)|basket|baloncesto/i,
   ];
 
   function element(tag, className, text) {
@@ -124,27 +94,8 @@
     return node;
   }
 
-  function icon(name) {
-    var node = element('span', 'icon');
-    node.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">' +
-      ICONS[name] +
-      '</svg>';
-    return node;
-  }
-
-  function themeOf(name) {
-    for (var i = 0; i < THEMES.length; i++) if (THEMES[i][0].test(name)) return THEMES[i][1];
-    return 'folder';
-  }
-
-  function initials(name) {
-    var words = String(name)
-      .replace(/[^0-9A-Za-zÀ-ÿ ]/g, ' ')
-      .split(' ');
-    var text = '';
-    for (var i = 0; i < words.length && text.length < 2; i++) text += words[i].charAt(0);
-    return text.toUpperCase() || '·';
+  function isSport(name) {
+    return SPORT_NAMES[0].test(name) || SPORT_NAMES[1].test(name);
   }
 
   // What tells apart channels of the same name: the picture quality and the copy, "(B)". Only
@@ -171,9 +122,9 @@
     return { base: name, quality: quality.join(' '), variant: variants.join(' ') };
   }
 
-  // The picture host offers every poster in several sizes. The lists point at large ones, some
-  // of several megabytes, for cards that are 270 pixels wide.
-  function smaller(url, width) {
+  // The picture host offers every picture in several sizes. The lists point at large ones, some
+  // of several megabytes; a card asks for one somewhat wider than itself.
+  function sized(url, width) {
     return url.replace(/^(https?:\/\/image\.tmdb\.org\/t\/p\/)[^\/]+\//i, '$1' + width + '/');
   }
 
@@ -216,6 +167,7 @@
         sid: item.sid,
         name: item.title,
         image: item.image,
+        backdrop: item.backdrop,
         extension: item.extension,
         rating: item.rating,
       });
@@ -237,7 +189,7 @@
   }
 
   function sportsFolder(id, name, category, match) {
-    return { id: id, name: name, category: category, match: match, icon: 'sport' };
+    return { id: id, name: name, category: category, match: match };
   }
 
   /** The folders of a sport section, out of the provider's folders of live channels. */
@@ -263,7 +215,7 @@
       var wanted = football;
       if (sport === 'basket') wanted = basket;
       if (sport === 'sports')
-        wanted = !football && !basket && (themeOf(name) === 'sport' || /^eventos/i.test(name));
+        wanted = !football && !basket && (isSport(name) || /^eventos/i.test(name));
       if (wanted) list.push(sportsFolder(others[o].id, name, others[o].id));
     }
     return list;
@@ -316,42 +268,73 @@
     });
   }
 
-  function lastFolders() {
+  // What was left half way, newest first. Only what is needed to draw and play it again.
+  function readRecent() {
     try {
-      return JSON.parse(localStorage.getItem(LAST_FOLDERS)) || {};
+      var list = JSON.parse(localStorage.getItem(RECENT));
+      return Object.prototype.toString.call(list) === '[object Array]' ? list : [];
     } catch (error) {
-      return {};
+      return [];
     }
   }
 
-  function keepLastFolder(section, id) {
-    var all = lastFolders();
-    if (all[section] === id) return;
-    all[section] = id;
+  function noteRecent(item, series) {
+    if (item.type !== 'movies' && item.type !== 'episodes') return;
+    var list = readRecent().filter(function (entry) {
+      return entry.id !== item.id;
+    });
+    list.unshift({
+      id: item.id,
+      type: item.type,
+      sid: item.sid,
+      name: item.title,
+      image: item.image,
+      backdrop: item.backdrop || '',
+      extension: item.extension,
+      series: series
+        ? { sid: series.sid, name: series.title, image: series.image, backdrop: series.backdrop }
+        : null,
+    });
+    list.length = Math.min(list.length, KEPT_RECENT);
     try {
-      localStorage.setItem(LAST_FOLDERS, JSON.stringify(all));
+      localStorage.setItem(RECENT, JSON.stringify(list));
     } catch (error) {
-      /* A full storage only means that the first folder is opened next time. */
+      /* A full storage only means that this one is not offered again. */
     }
   }
 
-  /** The cursor and scroll of a list of folders and of what is inside one of them. */
+  /** A section, or an open series: its rows and the one the cursor is on. */
   function view(settings) {
-    settings.folders = settings.folders || null;
-    settings.folder = 0;
-    settings.folderTop = 0;
-    settings.opened = null;
-    settings.items = null;
+    settings.rows = null;
+    settings.row = 0;
+    settings.message = '';
+    return settings;
+  }
+
+  /** One line of cards, with its own cursor and scroll. */
+  function makeRow(settings) {
+    settings.items = settings.items || null;
     settings.item = 0;
-    settings.top = 0;
-    settings.layout = settings.layout || LAYOUT[settings.type] || LAYOUT.tv;
-    settings.message = settings.message || '';
-    // Folders already seen open at once.
-    settings.seen = {};
-    settings.order = [];
+    settings.left = 0;
+    settings.state = '';
+    settings.error = '';
     // Cards already drawn, or being fetched ahead of the cursor.
     settings.nodes = {};
     return settings;
+  }
+
+  function scrollRow(row) {
+    var total = row.items ? row.items.length : 0;
+    row.item = Math.max(0, Math.min(total - 1, row.item));
+    var before = row.left;
+    if (row.item < row.left) row.left = row.item;
+    else if (row.item >= row.left + COLUMNS) row.left = row.item - COLUMNS + 1;
+    return before !== row.left;
+  }
+
+  function indexById(list, id) {
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return i;
+    return -1;
   }
 
   /** host: { account, ask(parameters, done, failed), askAside(the same), cancel,
@@ -370,21 +353,10 @@
     }
     var sections = {
       futbol: channels('futbol', 'Fútbol', 'football'),
-      calendar: view({
-        key: 'calendar',
-        type: 'calendar',
-        label: 'Calendario deportivo',
-        layout: LAYOUT.events,
-        folders: [
-          { id: 'live', name: 'En directo ahora', icon: 'sport' },
-          { id: 'today', name: 'Hoy', icon: 'sport' },
-          { id: 'tomorrow', name: 'Mañana', icon: 'sport' },
-          { id: 'later', name: 'Próximos días', icon: 'sport' },
-        ],
-      }),
+      calendar: view({ key: 'calendar', type: 'calendar', label: 'Calendario deportivo' }),
       basket: channels('basket', 'Baloncesto', 'basket'),
       sports: channels('sports', 'Deportes', 'sports'),
-      tv: channels('tv', 'TV'),
+      tv: channels('tv', 'Todos los canales'),
       series: view({
         key: 'series',
         type: 'series',
@@ -399,32 +371,26 @@
         folderAction: 'get_vod_categories',
         itemAction: 'get_vod_streams',
       }),
-      favorites: view({
-        key: 'favorites',
-        type: 'favorites',
-        label: 'Favoritos',
-        folders: [
-          { id: 'tv', name: 'TV' },
-          { id: 'series', name: 'Series' },
-          { id: 'movies', name: 'Películas' },
-        ],
-        message: 'Elige qué favoritos ver y pulsa OK.',
-      }),
+      favorites: view({ key: 'favorites', type: 'favorites', label: 'Favoritos' }),
     };
     var tab = 'futbol';
     var tabFocus = 0;
+    // Where the cursor is: the menu, the button of an open series, or the rows.
     var zone = 'tabs';
     var guide = LocalcastGuide.create(host.askAside);
     var guideTimer = null;
+    var rowTimer = null;
     // The folders of live channels and what is in the latest of them, shared by the sections.
     var liveCategories = null;
     var rawLive = {};
     var rawOrder = [];
+    // Rows holding what the provider sent, oldest first: only a few are kept.
+    var filled = [];
     var agenda = { events: null, channels: [], builtAt: 0, building: false, run: 0 };
     // Pictures seen on the provider's channels, by name and by brand, and those that failed.
     var logos = {};
     var broken = {};
-    // A series that is open: its seasons on the left and the episodes on the right.
+    // A series that is open: one row for each season.
     var detail = null;
     var loading = null;
     // Whether the cursor should follow what is loading; any other key press takes it back.
@@ -440,13 +406,24 @@
       return current() === kind;
     }
 
+    function currentRow() {
+      var kind = current();
+      return kind.rows ? kind.rows[kind.row] : null;
+    }
+
+    // The item under the cursor, if the cursor is on one.
+    function pointed() {
+      var row = zone === 'rows' ? currentRow() : null;
+      return row && row.items ? row.items[row.item] : null;
+    }
+
     function focus() {
       var kind = current();
       var node = null;
-      if (zone === 'grid' && kind.items)
-        node = nodes.cards[kind.item - kind.top * kind.layout.columns];
-      else if (zone === 'folders' && kind.folders)
-        node = nodes.folders[kind.folder - kind.folderTop];
+      if (zone === 'rows' && kind.rows) {
+        var row = kind.rows[kind.row];
+        node = nodes.lines[0] && nodes.lines[0][row.items ? row.item - row.left : 0];
+      } else if (zone === 'action' && detail) node = nodes.action;
       if (!node) {
         zone = 'tabs';
         node = nodes.tabs[tabFocus];
@@ -458,48 +435,6 @@
       var chosen = tab === 'tv' || tab === 'favorites' ? 'more' : tab;
       for (var i = 0; i < TABS.length; i++)
         nodes.tabs[i].className = TABS[i].id === chosen ? 'tab selected' : 'tab';
-    }
-
-    function drawFolders() {
-      var kind = current();
-      nodes.sideTitle.textContent = detail
-        ? 'TEMPORADAS'
-        : tab === 'calendar'
-          ? 'CALENDARIO'
-          : (tab === 'favorites' ? 'TUS ' : 'CARPETAS · ') + kind.label.toUpperCase();
-      nodes.list.textContent = '';
-      nodes.folders = [];
-      var total = kind.folders ? kind.folders.length : 0;
-      countFolders();
-      function add(index) {
-        var folder = kind.folders[index];
-        var node = element('button', index === kind.opened ? 'folder selected' : 'folder');
-        node.type = 'button';
-        node.appendChild(icon(folder.icon || themeOf(folder.name)));
-        node.appendChild(element('span', 'label', folder.name));
-        node.addEventListener('click', function (event) {
-          event.preventDefault();
-          follow = true;
-          zone = 'folders';
-          kind.folder = index;
-          openFolder(true);
-        });
-        nodes.list.appendChild(node);
-        nodes.folders.push(node);
-      }
-      var last = Math.min(total, kind.folderTop + FOLDER_ROWS);
-      for (var i = kind.folderTop; i < last; i++) add(i);
-    }
-
-    function countFolders() {
-      var kind = current();
-      var total = kind.folders ? kind.folders.length : 0;
-      // In a series the first row marks it as a favourite and is not a season.
-      var place = detail ? kind.folder : kind.folder + 1;
-      if (detail) total -= 1;
-      var what = detail ? 'Temporada ' : tab === 'favorites' ? 'Lista ' : 'Carpeta ';
-      if (!detail && tab === 'calendar') what = 'Apartado ';
-      nodes.sideCount.textContent = total > 0 && place > 0 ? what + place + ' de ' + total : '';
     }
 
     function learnLogos(entries) {
@@ -515,15 +450,20 @@
       }
     }
 
-    // The channel's own picture first; then the same address without the encryption that old
-    // televisions may not manage; then that of an equivalent channel.
-    function pictures(data, width) {
+    // The pictures worth trying, best first. A film or series has a wide one and an upright
+    // one; a channel has its own, the same without the encryption that old televisions may not
+    // manage, and that of an equivalent channel.
+    function pictures(data) {
       var list = [];
       function add(url) {
         if (web(url) && !broken[url] && list.indexOf(url) === -1) list.push(url);
       }
+      if (web(data.backdrop)) {
+        add(sized(data.backdrop, 'w780'));
+        add(data.backdrop);
+      }
       if (web(data.image)) {
-        add(smaller(data.image, width));
+        add(sized(data.image, data.type === 'tv' ? 'w300' : 'w500'));
         add(data.image);
         if (data.type === 'tv') add(data.image.replace(/^https:/i, 'http:'));
       }
@@ -536,119 +476,119 @@
       return list;
     }
 
-    // The initials, when asked for, are there from the start; the picture appears over them
-    // once it has arrived.
-    function poster(data, width, letters, arrived) {
-      var node = element('span', 'poster');
-      if (letters) node.appendChild(element('span', 'placeholder', initials(data.title)));
-      var waiting = pictures(data, width);
-      if (!waiting.length) return node;
+    // The card is complete without a picture; one that really arrives changes its layout,
+    // according to its shape.
+    function art(card, data) {
+      var waiting = pictures(data);
+      if (!waiting.length) return;
+      var frame = element('span', 'art');
       var picture = element('img', 'arriving');
       var asked = waiting.shift();
       picture.alt = '';
       picture.onload = function () {
         picture.className = '';
-        node.className = 'poster filled';
-        if (arrived) arrived();
+        var layout = 'wide';
+        if (data.type === 'tv') layout = 'has-logo';
+        else if (picture.naturalHeight > picture.naturalWidth) layout = 'upright';
+        card.className = 'card ' + layout;
       };
       picture.onerror = function () {
         broken[asked] = true;
         if (waiting.length) {
           asked = waiting.shift();
           picture.src = asked;
-        } else if (picture.parentNode === node) node.removeChild(picture);
+        } else if (frame.parentNode === card) card.removeChild(frame);
       };
       picture.src = asked;
-      node.appendChild(picture);
-      return node;
+      frame.appendChild(picture);
+      card.appendChild(frame);
     }
 
-    function progressBar(parent, watched) {
+    function words(card, name, long) {
+      var title = element('span', long ? 'title long' : 'title');
+      title.appendChild(element('span', 'name', name));
+      card.appendChild(title);
+    }
+
+    // A channel is told apart by its name, with the quality and the copy as labels.
+    function channelFace(card, data) {
+      var parts = splitName(data.title);
+      art(card, data);
+      words(card, parts.base, parts.base.length > 26);
+      var tags = element('span', 'tags');
+      if (parts.quality) tags.appendChild(element('span', 'quality', parts.quality));
+      if (parts.variant) tags.appendChild(element('span', 'variant', parts.variant));
+      card.appendChild(tags);
+    }
+
+    // A line of the calendar: when it is on, what it is and where.
+    function eventFace(card, data) {
+      var when = LocalcastGuide.span(data);
+      if (data.start <= Date.now()) when = 'EN DIRECTO · ' + when;
+      else if (dayName(data.start)) when = dayName(data.start) + ' · ' + when;
+      card.appendChild(element('span', 'when', when));
+      words(card, data.title, data.title.length > 34);
+      card.appendChild(element('span', 'where', data.channel.title));
+    }
+
+    function progressBar(card, watched) {
       if (!watched || !watched.d) return;
       var bar = element('span', 'progress');
       var done = element('span', 'done');
       done.style.width = Math.min(100, Math.round((watched.p / watched.d) * 100)) + '%';
       bar.appendChild(done);
-      parent.appendChild(bar);
+      card.appendChild(bar);
     }
 
-    // A channel is told apart by its name, which fills the card. Only a logo that has really
-    // arrived takes the upper part; many channels have none, or one that no longer exists.
-    function channelFace(node, data) {
-      var parts = splitName(data.title);
-      node.appendChild(
-        poster(data, 'w185', false, function () {
-          node.className = 'card has-logo';
-        })
-      );
-      var title = element('span', parts.base.length > 26 ? 'title long' : 'title');
-      title.appendChild(element('span', 'name', parts.base));
-      node.appendChild(title);
-      var tags = element('span', 'tags');
-      if (parts.quality) tags.appendChild(element('span', 'quality', parts.quality));
-      if (parts.variant) tags.appendChild(element('span', 'variant', parts.variant));
-      node.appendChild(tags);
-    }
-
-    function posterFace(node, data, watched) {
-      var episode = data.type === 'episodes';
-      var layout = LAYOUT[data.type];
-      if (layout.badge) node.appendChild(element('span', 'badge', layout.badge));
-      node.appendChild(poster(data, episode ? 'w300' : 'w342', true));
-      var caption = element('span', 'caption');
-      caption.appendChild(element('span', 'name', data.title));
-      var details = [];
-      if (!episode) {
-        caption.appendChild(element('span', 'group', data.group));
-        if (data.rating) details.push('★ ' + data.rating);
-      }
-      if (episode && data.length) details.push(data.length);
-      if (watched) details.push('Vas por ' + LocalcastPlayer.clock(watched.p));
-      caption.appendChild(element('span', 'meta', details.join(' · ')));
-      node.appendChild(caption);
-    }
-
-    // A line of the calendar: when it is on, what it is and where.
-    function eventFace(node, data) {
-      var when = element('span', 'when');
-      when.appendChild(element('span', 'from', LocalcastGuide.hour(data.start)));
-      when.appendChild(element('span', 'to', 'a ' + LocalcastGuide.hour(data.end)));
-      node.appendChild(when);
-      var caption = element('span', 'caption');
-      caption.appendChild(element('span', 'name', data.title));
-      var details = [data.channel.title];
-      if (dayName(data.start)) details.unshift(dayName(data.start));
-      if (data.start <= Date.now()) details.unshift('EN DIRECTO');
-      caption.appendChild(element('span', 'meta', details.join(' · ')));
-      node.appendChild(caption);
-    }
-
-    function card(kind, index) {
-      var data = kind.items[index];
-      var episode = data.type === 'episodes';
+    function makeCard(kind, row, index) {
+      var data = row.items[index];
       var node = element('button', 'card');
       node.type = 'button';
-      var watched = data.type === 'movies' || episode ? LocalcastPlayer.saved(data.id) : null;
       if (data.type === 'tv') channelFace(node, data);
       else if (data.type === 'events') eventFace(node, data);
-      else posterFace(node, data, watched);
-      progressBar(node, watched);
-      if (!episode && data.type !== 'events' && isFavorite(data))
-        node.appendChild(element('span', 'favorite', '★'));
+      else {
+        art(node, data);
+        words(node, data.title, data.title.length > 30);
+        var details = [];
+        if (data.rating) details.push('★ ' + data.rating);
+        if (data.length) details.push(data.length);
+        node.appendChild(element('span', 'meta', details.join(' · ')));
+        progressBar(node, LocalcastPlayer.saved(data.id));
+      }
+      var markable = data.type !== 'episodes' && data.type !== 'events';
+      if (markable && isFavorite(data)) node.appendChild(element('span', 'favorite', '★'));
       node.addEventListener('click', function (event) {
         event.preventDefault();
         follow = true;
-        zone = 'grid';
-        kind.item = index;
-        focus();
+        zone = 'rows';
+        var moved = kind.rows.indexOf(row) !== kind.row;
+        kind.row = kind.rows.indexOf(row);
+        row.item = index;
+        if (moved) draw();
+        else focus();
         choose();
       });
       return node;
     }
 
-    function cached(kind, index) {
-      if (!kind.nodes[index]) kind.nodes[index] = card(kind, index);
-      return kind.nodes[index];
+    function cached(kind, row, index) {
+      if (!row.nodes[index]) row.nodes[index] = makeCard(kind, row, index);
+      return row.nodes[index];
+    }
+
+    // A row still without its cards: it says why, and the cursor can rest on it.
+    function waitingCard(kind, row) {
+      var text = row.state === 'failed' ? row.error + ' Pulsa OK para reintentar.' : 'Cargando…';
+      var node = element('button', 'card waiting', text);
+      node.type = 'button';
+      node.addEventListener('click', function (event) {
+        event.preventDefault();
+        follow = true;
+        zone = 'rows';
+        kind.row = kind.rows.indexOf(row);
+        retry(row);
+      });
+      return node;
     }
 
     // Cards just outside the screen are made beforehand, so their pictures are already there
@@ -656,54 +596,102 @@
     function prepare() {
       clearTimeout(ahead);
       var kind = current();
-      if (!kind.items) return;
+      if (!kind.rows) return;
       ahead = setTimeout(function () {
-        if (!shown(kind) || !kind.items) return;
-        var columns = kind.layout.columns;
-        var first = Math.max(0, (kind.top - 1) * columns);
-        var last = Math.min(kind.items.length, (kind.top + kind.layout.rows + 2) * columns);
-        for (var i = first; i < last; i++) cached(kind, i);
-        var margin = kind.layout.rows * columns * 2;
-        var indexes = Object.keys(kind.nodes);
-        for (var k = 0; k < indexes.length; k++)
-          if (indexes[k] < first - margin || indexes[k] >= last + margin)
-            delete kind.nodes[indexes[k]];
+        if (!shown(kind) || !kind.rows) return;
+        for (var r = kind.row; r < Math.min(kind.rows.length, kind.row + VISIBLE + 1); r++) {
+          var row = kind.rows[r];
+          if (!row.items) continue;
+          var first = Math.max(0, row.left - 2);
+          var last = Math.min(row.items.length, row.left + COLUMNS * 2 + 1);
+          for (var i = first; i < last; i++) cached(kind, row, i);
+          var indexes = Object.keys(row.nodes);
+          for (var k = 0; k < indexes.length; k++)
+            if (indexes[k] < first - COLUMNS * 2 || indexes[k] >= last + COLUMNS * 2)
+              delete row.nodes[indexes[k]];
+        }
       }, 150);
     }
 
-    function drawPosition() {
+    // The rows on screen; the one with the cursor is always the first.
+    function drawRows() {
       var kind = current();
-      var total = kind.items ? kind.items.length : 0;
-      var text = '';
-      if (total) {
-        var layout = kind.layout;
-        text = total + ' ' + (total === 1 ? layout.one : layout.many);
-        if (zone === 'grid') text += ' · ' + (kind.item + 1) + ' de ' + total;
+      nodes.rows.textContent = '';
+      nodes.lines = [];
+      nodes.note.textContent = kind.rows ? '' : kind.message;
+      if (!kind.rows) return;
+      function add(row) {
+        var block = element('div', 'row');
+        block.appendChild(element('p', 'row-title', row.name));
+        var strip = element('div', 'strip ' + (row.type || kind.type));
+        var line = [];
+        if (!row.items) line.push(waitingCard(kind, row));
+        else {
+          // One more than fits: what is half seen says that the row goes on.
+          var last = Math.min(row.items.length, row.left + COLUMNS + 1);
+          for (var i = row.left; i < last; i++) line.push(cached(kind, row, i));
+        }
+        for (var n = 0; n < line.length; n++) strip.appendChild(line[n]);
+        block.appendChild(strip);
+        nodes.rows.appendChild(block);
+        nodes.lines.push(line);
       }
-      nodes.subtitle.textContent = text;
-      var markable = total && zone === 'grid' && !detail && kind !== sections.calendar;
-      nodes.help.style.display = markable ? '' : 'none';
-      // Whatever has the cursor can be read in full here, however its card cuts it.
-      var name = '';
-      if (!detail && zone === 'grid' && kind.items) name = kind.items[kind.item].title;
-      else if (!detail && zone === 'folders' && kind.folders) name = kind.folders[kind.folder].name;
-      // The heading already says it when it is that of the open folder.
-      nodes.selection.textContent = name === nodes.title.textContent ? '' : name;
-      drawOnAir(kind);
+      var end = Math.min(kind.rows.length, kind.row + VISIBLE);
+      for (var r = kind.row; r < end; r++) add(kind.rows[r]);
+      prepare();
     }
 
-    // The channel the cursor rests on says what it is showing.
-    function drawOnAir(kind) {
+    // first: the row's name, or the episode's inside an open series.
+    function detailsOf(data, first) {
+      var parts = [first];
+      if (data.type === 'tv') {
+        var split = splitName(data.title);
+        if (split.quality) parts.push(split.quality);
+      }
+      if (data.rating) parts.push('★ ' + data.rating);
+      if (data.length) parts.push(data.length);
+      var resumable = data.type === 'movies' || data.type === 'episodes';
+      var watched = resumable ? LocalcastPlayer.saved(data.id) : null;
+      if (watched) parts.push('Vas por ' + LocalcastPlayer.clock(watched.p));
+      return parts.join(' · ');
+    }
+
+    // Above the rows, whatever has the cursor can be read in full, however its card cuts it.
+    function drawHero() {
+      var kind = current();
+      var data = pointed();
+      var row = currentRow();
+      var title = kind.label;
+      var line = '';
+      if (detail) {
+        title = detail.series.title;
+        line = data ? detailsOf(data, data.title) : '';
+      } else if (data) {
+        title = data.title;
+        line = data.type === 'events' ? data.channel.title : detailsOf(data, row.name);
+      } else if (zone === 'rows' && row) title = row.name;
+      nodes.title.textContent = title;
+      nodes.info.textContent = line;
+      var markable = data && data.type !== 'episodes' && data.type !== 'events';
+      nodes.help.style.display = markable ? '' : 'none';
+      nodes.action.style.display = detail && detail.rows ? '' : 'none';
+      if (detail)
+        nodes.action.textContent = isFavorite(detail.series)
+          ? '★ Quitar de favoritos'
+          : '☆ Añadir a favoritos';
+      drawOnAir(kind, data);
+    }
+
+    // Under it, what a channel is showing, or what an event or a series is about.
+    function drawOnAir(kind, data) {
       clearTimeout(guideTimer);
-      var data = zone === 'grid' && kind.items ? kind.items[kind.item] : null;
-      var text = '';
+      var text = detail ? detail.plot : '';
       if (data && data.type === 'events') text = data.description;
       nodes.onair.textContent = text;
       if (!data || data.type !== 'tv') return;
       var shownIn = nodes;
       function say(list, ok) {
-        var still = zone === 'grid' && current() === kind && kind.items;
-        if (nodes !== shownIn || !still || kind.items[kind.item] !== data) return;
+        if (nodes !== shownIn || current() !== kind || pointed() !== data) return;
         var found = LocalcastGuide.around(list, Date.now());
         var parts = [];
         if (found.now)
@@ -716,58 +704,131 @@
       if (kept) say(kept.list, kept.ok);
       else
         guideTimer = setTimeout(function () {
-          if (nodes === shownIn && zone === 'grid') guide.get(data.sid, say);
+          if (nodes === shownIn && pointed() === data) guide.get(data.sid, say);
         }, GUIDE_REST);
-    }
-
-    function drawContent() {
-      var kind = current();
-      var opened = kind.opened === null || !kind.folders ? null : kind.folders[kind.opened];
-      if (detail) {
-        nodes.title.textContent = detail.series.title;
-        nodes.plot.textContent = detail.plot;
-      } else {
-        nodes.title.textContent = opened ? opened.name : kind.label;
-        nodes.plot.textContent = '';
-      }
-      nodes.cards = [];
-      nodes.grid.textContent = '';
-      nodes.grid.className = 'cards ' + kind.layout.style;
-      nodes.note.textContent = kind.message;
-      if (kind.items) {
-        var columns = kind.layout.columns;
-        var first = kind.top * columns;
-        var last = Math.min(kind.items.length, first + kind.layout.rows * columns);
-        for (var i = first; i < last; i++) {
-          var node = cached(kind, i);
-          nodes.grid.appendChild(node);
-          nodes.cards.push(node);
-        }
-      }
-      drawPosition();
-      prepare();
     }
 
     function draw() {
       markTabs();
-      drawFolders();
-      drawContent();
+      drawRows();
       focus();
-      drawPosition();
+      drawHero();
+    }
+
+    // "Seguir viendo" heads films and series while something is left half way.
+    function continueItems(type) {
+      var list = readRecent();
+      var items = [];
+      var series = {};
+      for (var i = 0; i < list.length && items.length < KEPT_CONTINUE; i++) {
+        var entry = list[i];
+        if (!LocalcastPlayer.saved(entry.id)) continue;
+        if (type === 'movies' && entry.type === 'movies')
+          items.push(makeItem('movies', entry.sid, entry, 'Seguir viendo'));
+        if (type !== 'series' || entry.type !== 'episodes' || !entry.series) continue;
+        // One episode of each series: the one watched last.
+        if (series[entry.series.sid]) continue;
+        series[entry.series.sid] = true;
+        items.push({
+          type: 'episodes',
+          sid: entry.sid,
+          id: entry.id,
+          title: entry.series.name + ' · ' + entry.name,
+          image: entry.image || entry.series.image,
+          backdrop: entry.series.backdrop,
+          series: entry.series,
+        });
+      }
+      return items;
+    }
+
+    function updateContinue(kind) {
+      if (!kind.rows || (kind.type !== 'movies' && kind.type !== 'series')) return;
+      var at = kind.rows[kind.row];
+      var kept = kind.rows[0] && kind.rows[0].id === CONTINUE ? kind.rows.shift() : null;
+      var items = continueItems(kind.type);
+      if (items.length) {
+        var row = makeRow({ id: CONTINUE, name: 'Seguir viendo', items: items });
+        if (kept) row.item = kept.item;
+        scrollRow(row);
+        kind.rows.unshift(row);
+        if (at === kept) at = row;
+      }
+      kind.row = Math.max(0, kind.rows.indexOf(at));
+    }
+
+    function buildFavorites(kind) {
+      var stored = readFavorites();
+      var headings = { tv: 'TV', series: 'Series', movies: 'Películas' };
+      var before = kind.rows || [];
+      var at = before[kind.row] ? before[kind.row].id : '';
+      var rows = [];
+      function add(type) {
+        var items = [];
+        for (var i = 0; i < stored[type].length; i++)
+          items.push(makeItem(type, stored[type][i].sid, stored[type][i], 'Favoritos'));
+        if (!items.length) return;
+        var row = makeRow({ id: type, name: headings[type], type: type, items: items });
+        var old = before[indexById(before, type)];
+        if (old) {
+          row.item = old.item;
+          row.left = old.left;
+          scrollRow(row);
+        }
+        rows.push(row);
+      }
+      add('tv');
+      add('series');
+      add('movies');
+      kind.rows = rows.length ? rows : null;
+      kind.row = Math.max(0, indexById(rows, at));
+      kind.message = rows.length ? '' : 'Todavía no hay favoritos. Añádelos con el botón amarillo.';
+    }
+
+    function agendaRows() {
+      var kind = sections.calendar;
+      var headings = [
+        ['live', 'En directo ahora'],
+        ['today', 'Hoy'],
+        ['tomorrow', 'Mañana'],
+        ['later', 'Próximos días'],
+      ];
+      var before = kind.rows || [];
+      var at = before[kind.row] ? before[kind.row].id : '';
+      var rows = [];
+      for (var h = 0; h < headings.length; h++) {
+        var items = agendaFor(agenda.events, headings[h][0]);
+        if (!items.length) continue;
+        var row = makeRow({ id: headings[h][0], name: headings[h][1], items: items });
+        var old = before[indexById(before, row.id)];
+        if (old) {
+          row.item = old.item;
+          scrollRow(row);
+        }
+        rows.push(row);
+      }
+      kind.rows = rows.length ? rows : null;
+      kind.row = Math.max(0, indexById(rows, at));
+      kind.message = rows.length ? '' : 'No queda programación en la guía.';
     }
 
     // Favourites and positions may have changed while something was playing.
     function refresh() {
       var keys = Object.keys(sections);
-      for (var i = 0; i < keys.length; i++) sections[keys[i]].nodes = {};
-      if (detail) detail.nodes = {};
-      var favorites = sections.favorites;
-      if (favorites.opened !== null) showFavorites(favorites, favorites.opened);
+      for (var i = 0; i < keys.length; i++) {
+        var rows = sections[keys[i]].rows || [];
+        for (var r = 0; r < rows.length; r++) rows[r].nodes = {};
+      }
+      if (detail && detail.rows)
+        for (var d = 0; d < detail.rows.length; d++) detail.rows[d].nodes = {};
+      updateContinue(sections.movies);
+      updateContinue(sections.series);
+      if (sections.favorites.rows) buildFavorites(sections.favorites);
     }
 
     function attach() {
       var root = host.takeOver(key);
-      nodes = { tabs: [], folders: [], cards: [] };
+      nodes = { tabs: [], lines: [] };
       var top = element('div', 'topbar');
       var logo = element('img', 'logo');
       logo.src = 'icon.png';
@@ -790,64 +851,57 @@
       for (var i = 0; i < TABS.length; i++) addTab(i);
       root.appendChild(top);
 
-      var side = element('div', 'sidebar');
-      nodes.sideTitle = element('p', 'side-title');
-      nodes.list = element('div', 'folders');
-      nodes.sideCount = element('p', 'side-count');
-      side.appendChild(nodes.sideTitle);
-      side.appendChild(nodes.list);
-      side.appendChild(nodes.sideCount);
-      root.appendChild(side);
-
-      var content = element('div', 'content');
       var hero = element('div', 'hero');
       nodes.title = element('h2');
-      nodes.subtitle = element('p', 'subtitle');
-      nodes.plot = element('p', 'plot');
-      nodes.selection = element('p', 'selection');
+      nodes.info = element('p', 'info');
       nodes.help = element('p', 'help');
       nodes.help.appendChild(element('span', 'yellow-key'));
       nodes.help.appendChild(element('span', '', 'Botón amarillo: favorito'));
       nodes.onair = element('p', 'onair');
-      var heading = element('div', 'heading');
-      heading.appendChild(nodes.title);
-      heading.appendChild(nodes.subtitle);
-      heading.appendChild(nodes.help);
-      hero.appendChild(heading);
-      hero.appendChild(nodes.selection);
+      nodes.action = element('button', 'action');
+      nodes.action.type = 'button';
+      nodes.action.addEventListener('click', function (event) {
+        event.preventDefault();
+        zone = 'action';
+        toggleFavorite(detail.series);
+        drawHero();
+        focus();
+      });
+      var status = element('div', 'status-line');
+      status.appendChild(nodes.info);
+      status.appendChild(nodes.help);
+      hero.appendChild(nodes.title);
+      hero.appendChild(status);
       hero.appendChild(nodes.onair);
-      hero.appendChild(nodes.plot);
-      content.appendChild(hero);
-      nodes.grid = element('div', 'cards');
-      content.appendChild(nodes.grid);
+      hero.appendChild(nodes.action);
+      root.appendChild(hero);
+      nodes.rows = element('div', 'rows');
+      root.appendChild(nodes.rows);
       nodes.note = element('p', 'note');
-      content.appendChild(nodes.note);
-      root.appendChild(content);
+      root.appendChild(nodes.note);
       refresh();
       draw();
-      if (current().folders) openByItself();
-      else if (!loading) loadFolders();
+      openByItself();
     }
 
     // A newer request replaces the previous one, which must not stay "loading" for ever.
     function interrupt() {
+      clearTimeout(rowTimer);
       if (!loading) return;
       var stopped = loading;
       loading = null;
       host.cancel();
       if (stopped.kind === sections.calendar) agenda.building = false;
+      if (stopped.row) stopped.row.state = '';
       stopped.kind.message = '';
-      if (stopped.items) stopped.kind.opened = null;
     }
 
-    function request(kind, items, parameters, valid, done) {
-      var ticket = { kind: kind, items: items, enter: false };
+    function request(kind, parameters, valid, done, failure) {
+      var ticket = { kind: kind, row: null };
       loading = ticket;
       function failed(message) {
         loading = null;
-        if (ticket.failure) ticket.failure();
-        kind.message = message + ' Pulsa OK para volver a intentarlo.';
-        if (shown(kind)) draw();
+        failure(message);
       }
       host.ask(
         parameters,
@@ -879,14 +933,34 @@
       return folders;
     }
 
+    function failedSection(kind) {
+      return function (message) {
+        kind.message = message + ' Pulsa OK para volver a intentarlo.';
+        if (shown(kind)) draw();
+      };
+    }
+
     function showFolders(kind, all) {
       var folders = kind.sport ? sportFolders(kind.sport, all) : all;
-      kind.folders = folders.length ? folders : null;
-      kind.message = folders.length ? 'Elige una carpeta y pulsa OK.' : 'No hay carpetas aquí.';
+      var rows = [];
+      for (var i = 0; i < folders.length; i++)
+        rows.push(
+          makeRow({
+            id: folders[i].id,
+            name: folders[i].name,
+            category: folders[i].category || folders[i].id,
+            match: folders[i].match,
+          })
+        );
+      kind.rows = rows.length ? rows : null;
+      kind.row = 0;
+      kind.message = rows.length ? '' : 'No hay carpetas aquí.';
+      updateContinue(kind);
+      kind.row = 0;
       if (!shown(kind)) return;
-      if (follow && zone === 'tabs' && folders.length) zone = 'folders';
+      if (follow && zone === 'tabs' && kind.rows) zone = 'rows';
       draw();
-      openByItself();
+      pump();
     }
 
     function loadFolders() {
@@ -897,54 +971,129 @@
         showFolders(kind, liveCategories);
         return;
       }
-      kind.message = 'Cargando carpetas…';
-      drawContent();
-      request(kind, false, '&action=' + kind.folderAction, isList, function (data) {
-        var folders = toFolders(data);
-        if (live && folders.length) liveCategories = folders;
-        showFolders(kind, folders);
-      });
+      kind.message = 'Cargando…';
+      drawRows();
+      request(
+        kind,
+        '&action=' + kind.folderAction,
+        isList,
+        function (data) {
+          var folders = toFolders(data);
+          if (live && folders.length) liveCategories = folders;
+          showFolders(kind, folders);
+        },
+        failedSection(kind)
+      );
     }
 
-    function showFolderRow(kind) {
-      if (kind.folder < kind.folderTop) kind.folderTop = kind.folder;
-      else if (kind.folder >= kind.folderTop + FOLDER_ROWS)
-        kind.folderTop = kind.folder - FOLDER_ROWS + 1;
-    }
-
-    // Where a section is entered: the folder used last, else the first one with something.
-    function startingFolder(kind) {
-      var last = tab === 'calendar' ? null : lastFolders()[tab];
-      for (var i = 0; i < kind.folders.length; i++) if (kind.folders[i].id === last) return i;
-      if (tab === 'calendar') {
-        for (var h = 0; h < kind.folders.length; h++)
-          if (agendaFor(agenda.events, kind.folders[h].id).length) return h;
-        return 0;
-      }
-      if (tab === 'favorites') {
-        var stored = readFavorites();
-        for (var f = 0; f < kind.folders.length; f++)
-          if (stored[kind.folders[f].id].length) return f;
-      }
-      return 0;
-    }
-
-    // A section never greets with an empty screen. The cursor stays in its place, and the
-    // provider is asked once on the way in, never while moving through the folders.
+    // What a section needs on the way in. The cursor stays where it was put.
     function openByItself() {
       var kind = current();
-      if (detail || !kind.folders) return;
-      // An old calendar is read again on the way in, never from under the cursor.
-      var reading = kind === sections.calendar && !fresh() && !(kind.items && zone === 'grid');
-      if (reading) {
-        if (!agenda.building) buildAgenda();
+      if (detail || kind === sections.favorites) return;
+      if (kind === sections.calendar) {
+        // An old calendar is read again on the way in, never from under the cursor.
+        var keep = fresh() || (kind.rows && zone === 'rows');
+        if (!keep && !agenda.building) buildAgenda();
         return;
       }
-      if (kind.items || (loading && loading.kind === kind)) return;
-      kind.folder = kind.opened === null ? startingFolder(kind) : kind.opened;
-      showFolderRow(kind);
-      kind.opened = null;
-      openFolder(false);
+      if (!kind.rows) {
+        if (!loading) loadFolders();
+      } else pump();
+    }
+
+    // The rows on screen ask for what they hold, one at a time.
+    function pump() {
+      clearTimeout(rowTimer);
+      var kind = current();
+      if (detail || !kind.rows || !kind.itemAction || loading) return;
+      var end = Math.min(kind.rows.length, kind.row + VISIBLE);
+      for (var r = kind.row; r < end; r++) {
+        var row = kind.rows[r];
+        if (row.items || row.state === 'loading') continue;
+        // After a failure the provider is left alone until the user asks again.
+        if (row.state === 'failed') return;
+        loadRow(kind, row);
+        return;
+      }
+    }
+
+    // Going quickly through the rows asks for nothing until the cursor rests.
+    function pumpLater() {
+      clearTimeout(rowTimer);
+      rowTimer = setTimeout(pump, ROW_REST);
+    }
+
+    function retry(row) {
+      if (row.state !== 'failed') return;
+      row.state = '';
+      draw();
+      pump();
+    }
+
+    function forgetOld(kind, row) {
+      var at = filled.indexOf(row);
+      if (at !== -1) filled.splice(at, 1);
+      filled.push(row);
+      while (filled.length > KEPT_ROWS) {
+        var old = filled.shift();
+        var place = kind.rows.indexOf(old);
+        // One on screen stays, whatever its age.
+        if (place >= kind.row && place < kind.row + VISIBLE) {
+          filled.push(old);
+          return;
+        }
+        old.items = null;
+        old.nodes = {};
+        old.state = '';
+      }
+    }
+
+    function fillRow(kind, row, data) {
+      var items = toItems(kind.type, data, row);
+      var place = kind.rows.indexOf(row);
+      row.state = '';
+      // A folder with nothing in it is not shown.
+      if (!items.length) {
+        kind.rows.splice(place, 1);
+        if (place < kind.row || kind.row >= kind.rows.length) kind.row = Math.max(0, kind.row - 1);
+        if (!kind.rows.length) {
+          kind.rows = null;
+          kind.message = 'No hay nada en estas carpetas.';
+        }
+      } else {
+        row.items = items;
+        row.nodes = {};
+        scrollRow(row);
+        forgetOld(kind, row);
+      }
+      if (shown(kind)) draw();
+    }
+
+    function loadRow(kind, row) {
+      var live = kind.type === 'tv';
+      if (live && rawLive[row.category]) {
+        fillRow(kind, row, rawLive[row.category]);
+        pump();
+        return;
+      }
+      row.state = 'loading';
+      var asked = '&action=' + kind.itemAction + '&category_id=';
+      var ticket = request(
+        kind,
+        asked + encodeURIComponent(row.category),
+        isList,
+        function (data) {
+          if (live) keepRaw(row.category, data);
+          fillRow(kind, row, data);
+          pump();
+        },
+        function (message) {
+          row.state = 'failed';
+          row.error = message;
+          if (shown(kind)) draw();
+        }
+      );
+      if (loading === ticket) ticket.row = row;
     }
 
     function address(path, sid, extension) {
@@ -962,7 +1111,7 @@
       );
     }
 
-    /** A channel, film or series, from the provider's answer or from a favourite. */
+    /** A channel, film or series, from the provider's answer or from what was kept of it. */
     function makeItem(type, sid, source, group) {
       var rating = Number(source.rating);
       var item = {
@@ -971,6 +1120,7 @@
         id: (type === 'tv' ? 'live:' : type === 'movies' ? 'movie:' : 'series:') + sid,
         title: String(source.name || 'Sin nombre'),
         image: String(source.image || ''),
+        backdrop: String(source.backdrop || ''),
         extension: type === 'tv' ? 'ts' : String(source.extension || 'mp4'),
         rating: rating > 0 ? Math.round(rating * 10) / 10 : 0,
         group: group,
@@ -980,6 +1130,12 @@
       return item;
     }
 
+    // The wide picture comes as one address or as a list of them.
+    function wide(value) {
+      var first = isList(value) ? value[0] : value;
+      return typeof first === 'string' ? first : '';
+    }
+
     function fromProvider(type, entry, group) {
       return makeItem(
         type,
@@ -987,6 +1143,7 @@
         {
           name: entry.name,
           image: type === 'series' ? entry.cover : entry.stream_icon,
+          backdrop: type === 'tv' ? '' : wide(entry.backdrop_path),
           extension: entry.container_extension,
           rating: entry.rating,
         },
@@ -994,121 +1151,7 @@
       );
     }
 
-    function showItems(kind, items, empty) {
-      kind.items = items.length ? items : null;
-      kind.nodes = {};
-      kind.item = Math.max(0, Math.min(kind.item, items.length - 1));
-      kind.message = items.length ? '' : empty;
-    }
-
-    function showFavorites(kind, index) {
-      var type = kind.folders[index].id;
-      var stored = readFavorites()[type];
-      var items = [];
-      for (var i = 0; i < stored.length; i++)
-        items.push(makeItem(type, stored[i].sid, stored[i], 'Favoritos'));
-      kind.layout = LAYOUT[type];
-      showItems(kind, items, 'Todavía no hay favoritos aquí. Añádelos con el botón amarillo.');
-      scrollGrid(kind);
-    }
-
-    function toGrid() {
-      zone = 'grid';
-      drawFolders();
-      focus();
-      drawPosition();
-    }
-
-    function remember(kind, id, items) {
-      if (!kind.seen[id]) kind.order.push(id);
-      kind.seen[id] = items;
-      if (kind.order.length > KEPT_FOLDERS) delete kind.seen[kind.order.shift()];
-    }
-
-    // enter: asked for with OK, so the cursor goes on to what the folder holds.
-    function openFolder(enter) {
-      var kind = current();
-      if (detail && kind.folders[kind.folder].action) {
-        toggleFavorite(detail.series);
-        markSeries(detail);
-        drawFolders();
-        focus();
-        return;
-      }
-      if (kind.opened === kind.folder && kind.items) {
-        toGrid();
-        return;
-      }
-      // Already on its way: asking again would only start it over.
-      if (kind.opened === kind.folder && loading && loading.kind === kind) {
-        loading.enter = true;
-        return;
-      }
-      if (kind === sections.calendar && !fresh()) {
-        if (!agenda.building) buildAgenda();
-        return;
-      }
-      interrupt();
-      var folder = kind.folders[kind.folder];
-      kind.opened = kind.folder;
-      kind.items = null;
-      kind.nodes = {};
-      kind.item = 0;
-      kind.top = 0;
-      if (kind === sections.calendar) {
-        var events = agendaFor(agenda.events, folder.id);
-        showItems(kind, events, 'No hay emisiones en este apartado.');
-        if (enter && kind.items) zone = 'grid';
-        draw();
-        return;
-      }
-      if (detail || tab === 'favorites') {
-        if (detail) showItems(kind, folder.episodes, 'No hay episodios.');
-        else {
-          showFavorites(kind, kind.folder);
-          if (enter) keepLastFolder(tab, folder.id);
-        }
-        if (enter && kind.items) zone = 'grid';
-        draw();
-        return;
-      }
-      var category = folder.category || folder.id;
-      var live = kind.type === 'tv';
-      if (kind.seen[folder.id]) {
-        showItems(kind, kind.seen[folder.id], '');
-        keepLastFolder(kind.key, folder.id);
-        if (enter) zone = 'grid';
-        draw();
-        return;
-      }
-      function fill(data) {
-        var items = toItems(kind.type, data, folder);
-        if (items.length) {
-          remember(kind, folder.id, items);
-          keepLastFolder(kind.key, folder.id);
-        }
-        showItems(kind, items, 'No hay elementos en esta carpeta.');
-        return items.length;
-      }
-      if (live && rawLive[category]) {
-        if (fill(rawLive[category]) && enter) zone = 'grid';
-        draw();
-        return;
-      }
-      kind.message = 'Cargando…';
-      draw();
-      var asked = '&action=' + kind.itemAction + '&category_id=' + encodeURIComponent(category);
-      var ticket = request(kind, true, asked, isList, function (data) {
-        if (live) keepRaw(category, data);
-        var count = fill(data);
-        if (!shown(kind)) return;
-        if (ticket.enter && follow && zone === 'folders' && count) zone = 'grid';
-        draw();
-      });
-      ticket.enter = enter;
-    }
-
-    // Several folders of the sport sections come from one folder of the provider.
+    // Several rows of the sport sections come from one folder of the provider.
     function keepRaw(category, data) {
       learnLogos(data);
       if (!rawLive[category]) rawOrder.push(category);
@@ -1149,16 +1192,22 @@
       interrupt();
       var run = ++agenda.run;
       agenda.building = true;
-      kind.items = null;
-      kind.opened = null;
-      kind.nodes = {};
+      kind.rows = null;
+      kind.row = 0;
       function say(text) {
         kind.message = text;
-        if (shown(kind)) drawContent();
+        if (shown(kind)) {
+          drawRows();
+          drawHero();
+        }
       }
       function give(text) {
         agenda.building = false;
         say(text);
+      }
+      // A failed question leaves its own message; the calendar is no longer on its way.
+      function failed(message) {
+        give(message + ' Pulsa OK para volver a intentarlo.');
       }
       say('Preparando el calendario…');
 
@@ -1204,6 +1253,7 @@
           seen[id] = true;
           events.push({
             type: 'events',
+            id: id,
             sid: channel.sid,
             title: programme.title,
             description: programme.description,
@@ -1225,11 +1275,10 @@
         agenda.channels = chosen;
         agenda.builtAt = Date.now();
         agenda.building = false;
-        kind.message = '';
+        agendaRows();
         if (!shown(kind)) return;
-        // A heading chosen while waiting is the one that opens.
-        if (kind.folder > 0) kind.opened = kind.folder;
-        openByItself();
+        if (follow && zone === 'tabs' && kind.rows) zone = 'rows';
+        draw();
       }
 
       function channelsOf(category) {
@@ -1239,10 +1288,16 @@
         if (rawLive[category.id]) use(rawLive[category.id]);
         else {
           var asked = '&action=get_live_streams&category_id=' + encodeURIComponent(category.id);
-          request(kind, false, asked, isList, function (data) {
-            keepRaw(category.id, data);
-            use(data);
-          });
+          request(
+            kind,
+            asked,
+            isList,
+            function (data) {
+              keepRaw(category.id, data);
+              use(data);
+            },
+            failed
+          );
         }
       }
 
@@ -1251,29 +1306,25 @@
         for (var i = 0; i < categories.length && !found; i++)
           if (SPANISH_SPORTS.test(categories[i].name)) found = categories[i];
         for (var s = 0; s < categories.length && !found; s++)
-          if (themeOf(categories[s].name) === 'sport') found = categories[s];
+          if (isSport(categories[s].name)) found = categories[s];
         if (found) channelsOf(found);
         else give('No hay una carpeta de deportes para el calendario.');
       }
 
-      // A failed question leaves its own message; the calendar is no longer on its way.
-      function failing() {
-        if (loading && loading.kind === kind)
-          loading.failure = function () {
-            agenda.building = false;
-          };
-      }
-
       if (liveCategories) sportsOf(liveCategories);
       else {
-        request(kind, false, '&action=get_live_categories', isList, function (data) {
-          var folders = toFolders(data);
-          if (folders.length) liveCategories = folders;
-          sportsOf(folders);
-          failing();
-        });
+        request(
+          kind,
+          '&action=get_live_categories',
+          isList,
+          function (data) {
+            var folders = toFolders(data);
+            if (folders.length) liveCategories = folders;
+            sportsOf(folders);
+          },
+          failed
+        );
       }
-      failing();
     }
 
     function names(text) {
@@ -1286,24 +1337,22 @@
       return list;
     }
 
-    function markSeries(open) {
-      var marked = isFavorite(open.series);
-      open.folders[0].name = marked ? 'Quitar de favoritos' : 'Añadir a favoritos';
-    }
-
     function episodeItem(series, season, entry, index) {
       var info = entry.info || {};
       var number = entry.episode_num || index + 1;
       var sid = String(entry.id);
+      var extension = entry.container_extension || 'mp4';
       return {
         type: 'episodes',
         sid: sid,
         id: 'episode:' + sid,
         title: 'E' + number + ' · ' + String(entry.title || 'Episodio ' + number),
         image: String(info.movie_image || series.image || ''),
+        backdrop: info.movie_image ? '' : String(series.backdrop || ''),
+        extension: String(extension),
         length: String(info.duration || ''),
         season: season,
-        url: address('/series/', sid, entry.container_extension || 'mp4'),
+        url: address('/series/', sid, extension),
       };
     }
 
@@ -1323,22 +1372,25 @@
           if (entries[i] && entries[i].id !== undefined)
             episodes.push(episodeItem(series, number, entries[i], i));
         if (episodes.length)
-          list.push({ name: 'Temporada ' + number, icon: 'stack', episodes: episodes });
+          list.push(
+            makeRow({
+              id: String(number),
+              name: 'Temporada ' + number,
+              type: 'episodes',
+              items: episodes,
+            })
+          );
       }
       for (var k = 0; k < keys.length; k++) add(keys[k]);
       return list;
     }
 
-    function openSeries(series) {
-      var from = current();
-      var open = view({
-        type: 'episodes',
-        label: series.title,
-        layout: LAYOUT.episodes,
-        message: 'Cargando episodios…',
-      });
+    // target: the episode the cursor should be on, coming from "Seguir viendo".
+    function openSeries(series, target) {
+      var open = view({ type: 'episodes', label: series.title });
+      open.message = 'Cargando episodios…';
       open.series = series;
-      open.from = from;
+      open.target = target || '';
       open.plot = '';
       open.cast = [];
       detail = open;
@@ -1350,11 +1402,12 @@
     function loadSeries(open) {
       interrupt();
       open.message = 'Cargando episodios…';
+      if (shown(open)) drawRows();
       var parameters = '&action=get_series_info&series_id=' + encodeURIComponent(open.series.sid);
       function valid(data) {
         return Boolean(data && data.episodes);
       }
-      request(open, false, parameters, valid, function (data) {
+      function done(data) {
         var info = data.info || {};
         open.plot = String(info.plot || '');
         open.cast = names(info.cast || info.actors);
@@ -1364,34 +1417,29 @@
           if (shown(open)) draw();
           return;
         }
-        list.unshift({ name: '', icon: 'star', action: true });
-        open.folders = list;
-        open.folder = 1;
-        open.opened = 1;
-        markSeries(open);
-        showItems(open, list[1].episodes, '');
+        open.rows = list;
+        open.row = 0;
+        for (var r = 0; r < list.length; r++) {
+          var at = indexById(list[r].items, 'episode:' + open.target);
+          if (at === -1) continue;
+          open.row = r;
+          list[r].item = at;
+          scrollRow(list[r]);
+        }
         if (!shown(open)) return;
-        if (follow) zone = 'grid';
+        if (follow) zone = 'rows';
         draw();
-      });
+      }
+      request(open, parameters, valid, done, failedSection(open));
     }
 
     function closeSeries() {
       interrupt();
       detail = null;
-      zone = 'grid';
+      zone = 'rows';
       refresh();
       draw();
-    }
-
-    function scrollGrid(kind) {
-      var row = Math.floor(kind.item / kind.layout.columns);
-      var top = kind.top;
-      if (row < top) top = row;
-      else if (row >= top + kind.layout.rows) top = row - kind.layout.rows + 1;
-      var moved = top !== kind.top;
-      kind.top = top;
-      return moved;
+      pump();
     }
 
     // The cast of a film is a question of its own; a series already brought it.
@@ -1400,7 +1448,7 @@
         done(detail.cast);
         return;
       }
-      host.ask(
+      host.askAside(
         '&action=get_vod_info&vod_id=' + encodeURIComponent(item.sid),
         function (data) {
           var info = (data && data.info) || {};
@@ -1428,7 +1476,7 @@
         guide: guideOf,
         favorite: { has: isFavorite, toggle: toggleFavorite },
         onExit: function () {
-          zone = 'grid';
+          zone = 'rows';
           attach();
         },
       });
@@ -1436,22 +1484,35 @@
 
     function watch(from) {
       var kind = current();
-      var data = kind.items[kind.item];
+      var row = currentRow();
+      var items = row.items;
+      var data = items[row.item];
       var live = data.type === 'tv';
+      var series = detail ? detail.series : null;
+      clearTimeout(rowTimer);
       guide.drop();
+      noteRecent(data, series);
       var session = {
         live: live,
         episodes: Boolean(detail),
-        items: kind.items,
-        index: kind.item,
-        folder: detail
-          ? detail.series.title + ' · ' + detail.folders[detail.opened].name
-          : kind.folders[kind.opened].name,
+        items: items,
+        index: row.item,
+        folder: detail ? series.title + ' · ' + row.name : row.name,
         from: from,
         onExit: function (index) {
-          kind.item = index;
-          scrollGrid(kind);
-          zone = 'grid';
+          var played = items[index];
+          noteRecent(played, series);
+          zone = 'rows';
+          row.item = index;
+          scrollRow(row);
+          refresh();
+          // The row may have been rebuilt, and in another order.
+          var after = kind.rows && kind.rows[kind.row];
+          if (after && after.items) {
+            var at = indexById(after.items, played.id);
+            if (at !== -1) after.item = at;
+            scrollRow(after);
+          }
           attach();
         },
       };
@@ -1463,9 +1524,9 @@
 
     // Something left half way asks where to start.
     function choose() {
+      var data = pointed();
+      if (!data) return;
       interrupt();
-      var kind = current();
-      var data = kind.items[kind.item];
       if (data.type === 'events') {
         if (data.start <= Date.now()) watchEvent(data);
         else
@@ -1494,6 +1555,11 @@
       }
       if (data.type === 'series') {
         openSeries(data);
+        return;
+      }
+      // An episode of "Seguir viendo" goes to its place inside the series.
+      if (data.series) {
+        openSeries(makeItem('series', data.series.sid, data.series, 'Series'), data.sid);
         return;
       }
       var watched = data.type === 'tv' ? null : LocalcastPlayer.saved(data.id);
@@ -1529,12 +1595,27 @@
       tab = next;
     }
 
+    // What is already there takes the cursor at once; the rest takes it when it arrives.
+    function enterSection() {
+      var kind = current();
+      if (kind === sections.favorites) buildFavorites(kind);
+      if (kind === sections.calendar) {
+        if (fresh()) agendaRows();
+        else if (!agenda.building) kind.rows = null;
+      }
+      zone = kind.rows ? 'rows' : 'tabs';
+      draw();
+      openByItself();
+    }
+
     // A section reached from "Más".
     function openSection(id) {
       leaveSection(id);
-      zone = current().folders ? 'folders' : 'tabs';
+      zone = 'tabs';
       tabFocus = MORE;
       follow = true;
+      if (current() === sections.favorites) buildFavorites(sections.favorites);
+      if (current().rows) zone = 'rows';
       attach();
     }
 
@@ -1575,39 +1656,35 @@
         return;
       }
       leaveSection(id);
-      if (current().folders) {
-        zone = 'folders';
-        draw();
-        openByItself();
-      } else {
-        draw();
-        if (!loading) loadFolders();
-      }
-    }
-
-    function goToItem(index) {
-      var kind = current();
-      kind.item = Math.max(0, Math.min(kind.items.length - 1, index));
-      if (scrollGrid(kind)) drawContent();
-      focus();
-      drawPosition();
-    }
-
-    function goToFolder(index) {
-      var kind = current();
-      kind.folder = Math.max(0, Math.min(kind.folders.length - 1, index));
-      var top = kind.folderTop;
-      showFolderRow(kind);
-      if (top !== kind.folderTop) drawFolders();
-      else countFolders();
-      focus();
-      drawPosition();
+      enterSection();
     }
 
     function enter(next) {
       zone = next;
       focus();
-      drawPosition();
+      drawHero();
+    }
+
+    function goToItem(index) {
+      var row = currentRow();
+      if (!row.items) return;
+      row.item = index;
+      if (scrollRow(row)) drawRows();
+      focus();
+      drawHero();
+    }
+
+    function goToRow(index) {
+      var kind = current();
+      kind.row = index;
+      drawRows();
+      focus();
+      drawHero();
+      pumpLater();
+    }
+
+    function toRows() {
+      if (current().rows) enter('rows');
     }
 
     function tabKey(code) {
@@ -1617,10 +1694,11 @@
         focus();
       } else if (code === CODE.ok) {
         // A series that failed to load is asked for again.
-        if (detail && !detail.folders && !loading) loadSeries(detail);
+        if (detail && !detail.rows && !loading) loadSeries(detail);
         else chooseTab();
       } else if (code === CODE.down) {
-        if (current().folders) enter('folders');
+        if (detail && detail.rows) enter('action');
+        else toRows();
       } else if (code === CODE.back) {
         if (detail) closeSeries();
         else {
@@ -1630,60 +1708,49 @@
       }
     }
 
-    function folderKey(code) {
+    function actionKey(code) {
+      if (code === CODE.up) enter('tabs');
+      else if (code === CODE.down) toRows();
+      else if (code === CODE.ok) nodes.action.click();
+      else if (code === CODE.back) closeSeries();
+    }
+
+    function mark() {
+      var data = pointed();
+      if (!data || data.type === 'episodes' || data.type === 'events') return;
+      toggleFavorite(data);
+      var row = currentRow();
+      delete row.nodes[row.item];
+      if (!detail && tab === 'favorites') buildFavorites(current());
+      draw();
+    }
+
+    function rowKey(code) {
       var kind = current();
-      if (code === CODE.up) {
-        if (kind.folder === 0) enter('tabs');
-        else goToFolder(kind.folder - 1);
-      } else if (code === CODE.down) goToFolder(kind.folder + 1);
-      else if (code === CODE.channelUp) goToFolder(kind.folder - FOLDER_ROWS);
-      else if (code === CODE.channelDown) goToFolder(kind.folder + FOLDER_ROWS);
-      else if (code === CODE.ok) openFolder(true);
-      else if (code === CODE.right) {
-        if (kind.items) enter('grid');
-      } else if (code === CODE.back) {
+      var row = currentRow();
+      if (code === CODE.left) goToItem(row.item - 1);
+      else if (code === CODE.right) goToItem(row.item + 1);
+      else if (code === CODE.up) {
+        if (kind.row > 0) goToRow(kind.row - 1);
+        else enter(detail ? 'action' : 'tabs');
+      } else if (code === CODE.down) {
+        if (kind.row < kind.rows.length - 1) goToRow(kind.row + 1);
+      } else if (code === CODE.channelUp) goToItem(row.item - COLUMNS);
+      else if (code === CODE.channelDown) goToItem(row.item + COLUMNS);
+      else if (code === CODE.ok) {
+        if (row.items) choose();
+        else retry(row);
+      } else if (code === CODE.yellow) mark();
+      else if (code === CODE.back) {
         if (detail) closeSeries();
         else enter('tabs');
       }
     }
 
-    function mark() {
-      var kind = current();
-      var data = kind.items[kind.item];
-      if (data.type === 'episodes' || data.type === 'events') return;
-      toggleFavorite(data);
-      delete kind.nodes[kind.item];
-      if (!detail && tab === 'favorites') showFavorites(kind, kind.opened);
-      if (!kind.items) zone = 'folders';
-      draw();
-    }
-
-    function gridKey(code) {
-      var kind = current();
-      var columns = kind.layout.columns;
-      var page = kind.layout.rows * columns;
-      if (code === CODE.left) {
-        if (kind.item % columns === 0) enter('folders');
-        else goToItem(kind.item - 1);
-      } else if (code === CODE.right) {
-        if (columns > 1) goToItem(kind.item + 1);
-      } else if (code === CODE.up) {
-        if (kind.item < columns) enter('tabs');
-        else goToItem(kind.item - columns);
-      } else if (code === CODE.down) {
-        var lastRow = Math.floor((kind.items.length - 1) / columns);
-        if (Math.floor(kind.item / columns) < lastRow) goToItem(kind.item + columns);
-      } else if (code === CODE.channelUp) goToItem(kind.item - page);
-      else if (code === CODE.channelDown) goToItem(kind.item + page);
-      else if (code === CODE.ok) choose();
-      else if (code === CODE.yellow) mark();
-      else if (code === CODE.back) enter('folders');
-    }
-
     function key(code) {
       follow = code === CODE.ok;
-      if (zone === 'grid') gridKey(code);
-      else if (zone === 'folders') folderKey(code);
+      if (zone === 'rows' && current().rows) rowKey(code);
+      else if (zone === 'action') actionKey(code);
       else tabKey(code);
     }
 
@@ -1700,7 +1767,9 @@
     create: create,
     forget: function () {
       localStorage.removeItem(FAVORITES);
-      localStorage.removeItem(LAST_FOLDERS);
+      localStorage.removeItem(RECENT);
+      // Left by earlier versions.
+      localStorage.removeItem('localcast.folders');
     },
   };
 })();
