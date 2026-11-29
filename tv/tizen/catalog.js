@@ -85,8 +85,9 @@
     select();
   }
 
-  function ask(account, parameters, done, failed) {
-    cancel();
+  // "aside" questions, those of the programme guide, neither cancel nor are cancelled.
+  function ask(account, parameters, done, failed, aside) {
+    if (!aside) cancel();
     var url =
       account.server +
       '/player_api.php?username=' +
@@ -95,10 +96,12 @@
       encodeURIComponent(account.password) +
       parameters;
     var current = new XMLHttpRequest();
-    request = current;
+    if (!aside) request = current;
+    var finished = false;
     function finish(message, data) {
-      if (request !== current) return;
-      request = null;
+      if (finished || (!aside && request !== current)) return;
+      finished = true;
+      if (!aside) request = null;
       if (message) failed(message);
       else done(data);
     }
@@ -124,7 +127,7 @@
     };
     try {
       current.open('GET', url, true);
-      current.timeout = 30000;
+      current.timeout = aside ? 15000 : 30000;
       current.send();
     } catch (error) {
       finish('La dirección del proveedor no es válida.');
@@ -362,6 +365,9 @@
       account: account,
       ask: function (parameters, done, failed) {
         ask(account, parameters, done, failed);
+      },
+      askAside: function (parameters, done, failed) {
+        ask(account, parameters, done, failed, true);
       },
       cancel: cancel,
       takeOver: takeOver,

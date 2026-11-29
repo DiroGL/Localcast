@@ -394,8 +394,8 @@ test('the package declares what the television needs and ships ES5 only', () => 
   assert.ok(page.indexOf('src="provider.js"') < page.indexOf('src="catalog.js"'));
   // A provider address belongs only to a package built privately, never to the repository.
   assert.doesNotMatch(read('provider.js'), /:\/\//);
-  const scripts = ['app.js', 'catalog.js', 'browse.js', 'player.js', 'provider.js'];
-  for (const script of ['browse.js', 'player.js'])
+  const scripts = ['app.js', 'catalog.js', 'browse.js', 'player.js', 'guide.js', 'provider.js'];
+  for (const script of ['browse.js', 'player.js', 'guide.js'])
     assert.ok(page.indexOf(`src="${script}"`) < page.indexOf('src="catalog.js"'), script);
   for (const file of [...scripts, 'index.html', 'style.css', 'config.xml'])
     assert.doesNotMatch(read(file), /192\.168\./, `${file} must not hardcode an address`);

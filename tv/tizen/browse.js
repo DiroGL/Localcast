@@ -19,14 +19,59 @@
     channelUp: 427,
     channelDown: 428,
   };
+  // The menu across the top. "Más" is not a section: it offers the rest.
   var TABS = [
-    { id: 'tv', label: 'TV', icon: 'tv' },
-    { id: 'series', label: 'Series', icon: 'stack' },
-    { id: 'movies', label: 'Películas', icon: 'film' },
-    { id: 'favorites', label: 'Favoritos', icon: 'star' },
-    { id: 'pc', label: 'Mi PC', icon: 'monitor' },
-    { id: 'account', label: 'Cerrar sesión', icon: 'leave' },
+    { id: 'futbol', label: 'Fútbol' },
+    { id: 'calendar', label: 'Calendario deportivo' },
+    { id: 'basket', label: 'Baloncesto' },
+    { id: 'sports', label: 'Deportes' },
+    { id: 'series', label: 'Series' },
+    { id: 'movies', label: 'Cine' },
+    { id: 'more', label: 'Más' },
   ];
+  var MORE = TABS.length - 1;
+  // The provider's folder of Spanish sports mixes everything: the sport sections take from it,
+  // by the name of each channel, folders of their own.
+  var SPANISH_SPORTS = /deport[a-z]* *espa/i;
+  var FOOTBALL_PARTS = [
+    ['liga', 'LaLiga', /^(?!.*(hyper|femen|campeones)).*(la ?liga|fanzone)/i],
+    ['champions', 'Liga de Campeones', /liga de campeones|champions/i],
+    ['hypermotion', 'LaLiga Hypermotion', /hyper ?motion/i],
+    ['femenino', 'Fútbol femenino', /femen/i],
+    ['clubes', 'GOL y clubes', /^gol\b|\bfc tv\b|real madrid|betis/i],
+    ['dazn', 'DAZN y Vamos', /^(m[.+] ?)?dazn \d|vamos/i],
+  ];
+  var BASKET_PART = /baloncesto|basket|\bacb\b|euroliga|\bnba\b/i;
+  var FOOTBALL_FOLDER = /liga|f[uú]tbol(?! americano)|premier|bundesliga|calcio/i;
+  var BASKET_FOLDER = /\bnba\b|baloncesto|basket/i;
+  // The channels the sports calendar reads, and how many of each kind at most.
+  var AGENDA_CHANNELS = [
+    [/^(?!.*(hyper|femen|campeones)).*la ?liga/i, 4],
+    [/liga de campeones/i, 4],
+    [/^(m[.+] ?)?dazn \d/i, 4],
+    [/vamos|^(m[.+] ?)?deportes\b/i, 4],
+    [/hyper ?motion/i, 2],
+    [/baloncesto/i, 2],
+    [/teledeporte/i, 1],
+    [/eurosport/i, 2],
+    [/golf/i, 1],
+  ];
+  var AGENDA_LIMIT = 24;
+  var AGENDA_KEPT = 600000;
+  // Today and the three days after it.
+  var AGENDA_DAYS = 4;
+  var DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  // A channel without a picture takes that of an equivalent one from the same provider.
+  var BRANDS = [
+    ['hypermotion', /hyper ?motion/i],
+    ['campeones', /liga de campeones|champions/i],
+    ['dazn', /dazn/i],
+    ['laliga', /la ?liga/i],
+    ['vamos', /vamos/i],
+  ];
+  // The cursor has to rest on a channel before its guide is asked for.
+  var GUIDE_REST = 700;
+  var KEPT_CATEGORIES = 4;
   // How each type of content is drawn: cards in each row and rows on screen.
   var LAYOUT = {
     tv: { columns: 5, rows: 3, style: 'live', one: 'canal', many: 'canales' },
@@ -40,15 +85,13 @@
     },
     series: { columns: 5, rows: 2, style: 'films', badge: 'SERIE', one: 'serie', many: 'series' },
     episodes: { columns: 1, rows: 7, style: 'episodes', one: 'episodio', many: 'episodios' },
+    events: { columns: 1, rows: 7, style: 'episodes events', one: 'emisión', many: 'emisiones' },
   };
   // Fixed drawings of this application; nothing from the provider is ever read as markup.
   var ICONS = {
-    tv: '<path d="M3 5h18v12H3zM8 21h8"/>',
     stack: '<path d="M5 9h14v11H5zM7 6h10M9 3h6"/>',
     film: '<path d="M3 9h18v11H3zM3 9l1-5 17 1v4M9 4l3 5M15 5l3 4"/>',
     star: '<path d="m12 3 3 6 6 1-4 4 1 6-6-3-6 3 1-6-4-4 6-1z"/>',
-    monitor: '<path d="M3 4h18v13H3zM9 21h6M12 17v4"/>',
-    leave: '<path d="M10 4H4v16h6M15 8l4 4-4 4M9 12h10"/>',
     folder: '<path d="M3 6h6l2 3h10v10H3z"/>',
     sport:
       '<path d="M7 4h10v6a5 5 0 0 1-10 0zM12 15v5M8 20h8M7 6H4c0 3 1 4 3 4M17 6h3c0 3-1 4-3 4"/>',
@@ -184,6 +227,95 @@
     }
   }
 
+  function brandOf(title) {
+    for (var i = 0; i < BRANDS.length; i++) if (BRANDS[i][1].test(title)) return BRANDS[i][0];
+    return '';
+  }
+
+  function baseOf(title) {
+    return splitName(title).base.toLowerCase();
+  }
+
+  function sportsFolder(id, name, category, match) {
+    return { id: id, name: name, category: category, match: match, icon: 'sport' };
+  }
+
+  /** The folders of a sport section, out of the provider's folders of live channels. */
+  function sportFolders(sport, categories) {
+    var spain = null;
+    var others = [];
+    for (var i = 0; i < categories.length; i++)
+      if (!spain && SPANISH_SPORTS.test(categories[i].name)) spain = categories[i];
+      else others.push(categories[i]);
+    var list = [];
+    function part(key, name, match) {
+      list.push(sportsFolder(spain.id + ':' + key, name, spain.id, match));
+    }
+    if (spain && sport === 'football')
+      for (var p = 0; p < FOOTBALL_PARTS.length; p++)
+        part(FOOTBALL_PARTS[p][0], FOOTBALL_PARTS[p][1], FOOTBALL_PARTS[p][2]);
+    if (spain && sport === 'basket') part('basket', 'Baloncesto España', BASKET_PART);
+    if (spain && sport === 'sports') list.push(sportsFolder(spain.id, spain.name, spain.id));
+    for (var o = 0; o < others.length; o++) {
+      var name = others[o].name;
+      var football = FOOTBALL_FOLDER.test(name) && !/americano/i.test(name);
+      var basket = BASKET_FOLDER.test(name);
+      var wanted = football;
+      if (sport === 'basket') wanted = basket;
+      if (sport === 'sports')
+        wanted = !football && !basket && (themeOf(name) === 'sport' || /^eventos/i.test(name));
+      if (wanted) list.push(sportsFolder(others[o].id, name, others[o].id));
+    }
+    return list;
+  }
+
+  /** The main sports channels, one of each name, whatever its qualities and copies. */
+  function agendaChannels(items) {
+    var chosen = [];
+    var seen = {};
+    function take(rule, most) {
+      var taken = 0;
+      for (var i = 0; i < items.length && taken < most; i++) {
+        var base = baseOf(items[i].title);
+        if (seen[base] || chosen.length >= AGENDA_LIMIT || !rule.test(items[i].title)) continue;
+        seen[base] = true;
+        chosen.push(items[i]);
+        taken++;
+      }
+    }
+    for (var r = 0; r < AGENDA_CHANNELS.length; r++)
+      take(AGENDA_CHANNELS[r][0], AGENDA_CHANNELS[r][1]);
+    if (!chosen.length) take(/./, AGENDA_LIMIT);
+    return chosen;
+  }
+
+  function midnight(time, daysLater) {
+    var date = new Date(time);
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate() + daysLater).getTime();
+  }
+
+  function dayName(time) {
+    if (time < midnight(Date.now(), 1)) return '';
+    var date = new Date(time);
+    return DAYS[date.getDay()] + ' ' + date.getDate();
+  }
+
+  /** What is still to be seen of the calendar, under each of its headings. */
+  function agendaFor(events, heading) {
+    var now = Date.now();
+    var tomorrow = midnight(now, 1);
+    var after = midnight(now, 2);
+    return events.filter(function (event) {
+      if (event.end <= now) return false;
+      var on = event.start <= now;
+      if (heading === 'live') return on;
+      if (on) return false;
+      if (heading === 'today') return event.start < tomorrow;
+      if (heading === 'tomorrow') return event.start >= tomorrow && event.start < after;
+      return event.start >= after;
+    });
+  }
+
   function lastFolders() {
     try {
       return JSON.parse(localStorage.getItem(LAST_FOLDERS)) || {};
@@ -222,29 +354,53 @@
     return settings;
   }
 
-  /** host: { account, ask(parameters, done, failed), cancel, takeOver(key), dialog, openPC,
-   *  signOut(back), exit }. Positions survive leaving and coming back. */
+  /** host: { account, ask(parameters, done, failed), askAside(the same), cancel,
+   *  takeOver(key), dialog, openPC, signOut(back), exit }. Positions survive leaving and
+   *  coming back. */
   function create(host) {
-    var sections = {
-      tv: view({
+    function channels(key, label, sport) {
+      return view({
+        key: key,
         type: 'tv',
-        label: 'TV',
+        sport: sport,
+        label: label,
         folderAction: 'get_live_categories',
         itemAction: 'get_live_streams',
+      });
+    }
+    var sections = {
+      futbol: channels('futbol', 'Fútbol', 'football'),
+      calendar: view({
+        key: 'calendar',
+        type: 'calendar',
+        label: 'Calendario deportivo',
+        layout: LAYOUT.events,
+        folders: [
+          { id: 'live', name: 'En directo ahora', icon: 'sport' },
+          { id: 'today', name: 'Hoy', icon: 'sport' },
+          { id: 'tomorrow', name: 'Mañana', icon: 'sport' },
+          { id: 'later', name: 'Próximos días', icon: 'sport' },
+        ],
       }),
+      basket: channels('basket', 'Baloncesto', 'basket'),
+      sports: channels('sports', 'Deportes', 'sports'),
+      tv: channels('tv', 'TV'),
       series: view({
+        key: 'series',
         type: 'series',
         label: 'Series',
         folderAction: 'get_series_categories',
         itemAction: 'get_series',
       }),
       movies: view({
+        key: 'movies',
         type: 'movies',
-        label: 'Películas',
+        label: 'Cine',
         folderAction: 'get_vod_categories',
         itemAction: 'get_vod_streams',
       }),
       favorites: view({
+        key: 'favorites',
         type: 'favorites',
         label: 'Favoritos',
         folders: [
@@ -255,9 +411,19 @@
         message: 'Elige qué favoritos ver y pulsa OK.',
       }),
     };
-    var tab = 'tv';
+    var tab = 'futbol';
     var tabFocus = 0;
     var zone = 'tabs';
+    var guide = LocalcastGuide.create(host.askAside);
+    var guideTimer = null;
+    // The folders of live channels and what is in the latest of them, shared by the sections.
+    var liveCategories = null;
+    var rawLive = {};
+    var rawOrder = [];
+    var agenda = { events: null, channels: [], builtAt: 0, building: false, run: 0 };
+    // Pictures seen on the provider's channels, by name and by brand, and those that failed.
+    var logos = {};
+    var broken = {};
     // A series that is open: its seasons on the left and the episodes on the right.
     var detail = null;
     var loading = null;
@@ -289,15 +455,18 @@
     }
 
     function markTabs() {
+      var chosen = tab === 'tv' || tab === 'favorites' ? 'more' : tab;
       for (var i = 0; i < TABS.length; i++)
-        nodes.tabs[i].className = TABS[i].id === tab ? 'tab selected' : 'tab';
+        nodes.tabs[i].className = TABS[i].id === chosen ? 'tab selected' : 'tab';
     }
 
     function drawFolders() {
       var kind = current();
       nodes.sideTitle.textContent = detail
         ? 'TEMPORADAS'
-        : (tab === 'favorites' ? 'TUS ' : 'CARPETAS · ') + kind.label.toUpperCase();
+        : tab === 'calendar'
+          ? 'CALENDARIO'
+          : (tab === 'favorites' ? 'TUS ' : 'CARPETAS · ') + kind.label.toUpperCase();
       nodes.list.textContent = '';
       nodes.folders = [];
       var total = kind.folders ? kind.folders.length : 0;
@@ -329,7 +498,42 @@
       var place = detail ? kind.folder : kind.folder + 1;
       if (detail) total -= 1;
       var what = detail ? 'Temporada ' : tab === 'favorites' ? 'Lista ' : 'Carpeta ';
+      if (!detail && tab === 'calendar') what = 'Apartado ';
       nodes.sideCount.textContent = total > 0 && place > 0 ? what + place + ' de ' + total : '';
+    }
+
+    function learnLogos(entries) {
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (!entry || !web(entry.stream_icon)) continue;
+        var url = String(entry.stream_icon);
+        var base = '=' + baseOf(String(entry.name || ''));
+        if (!logos[base]) logos[base] = url;
+        var brand = brandOf(String(entry.name || ''));
+        // For a whole brand, the pictures of Movistar+ are the ones wanted.
+        if (brand && (!logos['#' + brand] || /movistarplus/i.test(url))) logos['#' + brand] = url;
+      }
+    }
+
+    // The channel's own picture first; then the same address without the encryption that old
+    // televisions may not manage; then that of an equivalent channel.
+    function pictures(data, width) {
+      var list = [];
+      function add(url) {
+        if (web(url) && !broken[url] && list.indexOf(url) === -1) list.push(url);
+      }
+      if (web(data.image)) {
+        add(smaller(data.image, width));
+        add(data.image);
+        if (data.type === 'tv') add(data.image.replace(/^https:/i, 'http:'));
+      }
+      if (data.type === 'tv') {
+        var base = baseOf(data.title);
+        add(logos['=' + base]);
+        add(logos['=' + base.replace(/ \d+$/, '')]);
+        add(logos['#' + brandOf(data.title)]);
+      }
+      return list;
     }
 
     // The initials, when asked for, are there from the start; the picture appears over them
@@ -337,10 +541,10 @@
     function poster(data, width, letters, arrived) {
       var node = element('span', 'poster');
       if (letters) node.appendChild(element('span', 'placeholder', initials(data.title)));
-      if (!web(data.image)) return node;
+      var waiting = pictures(data, width);
+      if (!waiting.length) return node;
       var picture = element('img', 'arriving');
-      var small = smaller(data.image, width);
-      var retried = small === data.image;
+      var asked = waiting.shift();
       picture.alt = '';
       picture.onload = function () {
         picture.className = '';
@@ -348,12 +552,13 @@
         if (arrived) arrived();
       };
       picture.onerror = function () {
-        if (!retried) {
-          retried = true;
-          picture.src = data.image;
+        broken[asked] = true;
+        if (waiting.length) {
+          asked = waiting.shift();
+          picture.src = asked;
         } else if (picture.parentNode === node) node.removeChild(picture);
       };
-      picture.src = small;
+      picture.src = asked;
       node.appendChild(picture);
       return node;
     }
@@ -403,6 +608,21 @@
       node.appendChild(caption);
     }
 
+    // A line of the calendar: when it is on, what it is and where.
+    function eventFace(node, data) {
+      var when = element('span', 'when');
+      when.appendChild(element('span', 'from', LocalcastGuide.hour(data.start)));
+      when.appendChild(element('span', 'to', 'a ' + LocalcastGuide.hour(data.end)));
+      node.appendChild(when);
+      var caption = element('span', 'caption');
+      caption.appendChild(element('span', 'name', data.title));
+      var details = [data.channel.title];
+      if (dayName(data.start)) details.unshift(dayName(data.start));
+      if (data.start <= Date.now()) details.unshift('EN DIRECTO');
+      caption.appendChild(element('span', 'meta', details.join(' · ')));
+      node.appendChild(caption);
+    }
+
     function card(kind, index) {
       var data = kind.items[index];
       var episode = data.type === 'episodes';
@@ -410,9 +630,11 @@
       node.type = 'button';
       var watched = data.type === 'movies' || episode ? LocalcastPlayer.saved(data.id) : null;
       if (data.type === 'tv') channelFace(node, data);
+      else if (data.type === 'events') eventFace(node, data);
       else posterFace(node, data, watched);
       progressBar(node, watched);
-      if (!episode && isFavorite(data)) node.appendChild(element('span', 'favorite', '★'));
+      if (!episode && data.type !== 'events' && isFavorite(data))
+        node.appendChild(element('span', 'favorite', '★'));
       node.addEventListener('click', function (event) {
         event.preventDefault();
         follow = true;
@@ -459,12 +681,43 @@
         if (zone === 'grid') text += ' · ' + (kind.item + 1) + ' de ' + total;
       }
       nodes.subtitle.textContent = text;
-      nodes.help.style.display = total && zone === 'grid' && !detail ? '' : 'none';
+      var markable = total && zone === 'grid' && !detail && kind !== sections.calendar;
+      nodes.help.style.display = markable ? '' : 'none';
       // Whatever has the cursor can be read in full here, however its card cuts it.
       var name = '';
       if (!detail && zone === 'grid' && kind.items) name = kind.items[kind.item].title;
       else if (!detail && zone === 'folders' && kind.folders) name = kind.folders[kind.folder].name;
-      nodes.selection.textContent = name;
+      // The heading already says it when it is that of the open folder.
+      nodes.selection.textContent = name === nodes.title.textContent ? '' : name;
+      drawOnAir(kind);
+    }
+
+    // The channel the cursor rests on says what it is showing.
+    function drawOnAir(kind) {
+      clearTimeout(guideTimer);
+      var data = zone === 'grid' && kind.items ? kind.items[kind.item] : null;
+      var text = '';
+      if (data && data.type === 'events') text = data.description;
+      nodes.onair.textContent = text;
+      if (!data || data.type !== 'tv') return;
+      var shownIn = nodes;
+      function say(list, ok) {
+        var still = zone === 'grid' && current() === kind && kind.items;
+        if (nodes !== shownIn || !still || kind.items[kind.item] !== data) return;
+        var found = LocalcastGuide.around(list, Date.now());
+        var parts = [];
+        if (found.now)
+          parts.push('Ahora ' + LocalcastGuide.span(found.now) + ' · ' + found.now.title);
+        if (found.next)
+          parts.push('Después ' + LocalcastGuide.hour(found.next.start) + ' ' + found.next.title);
+        nodes.onair.textContent = parts.join('  |  ') || (ok ? 'Sin guía en este momento.' : '');
+      }
+      var kept = guide.peek(data.sid);
+      if (kept) say(kept.list, kept.ok);
+      else
+        guideTimer = setTimeout(function () {
+          if (nodes === shownIn && zone === 'grid') guide.get(data.sid, say);
+        }, GUIDE_REST);
     }
 
     function drawContent() {
@@ -522,10 +775,8 @@
       top.appendChild(logo);
       top.appendChild(element('span', 'brand', 'localcast.'));
       function addTab(index) {
-        var node = element('button', 'tab');
+        var node = element('button', 'tab', TABS[index].label);
         node.type = 'button';
-        node.appendChild(icon(TABS[index].icon));
-        node.appendChild(element('span', 'label', TABS[index].label));
         node.addEventListener('click', function (event) {
           event.preventDefault();
           follow = true;
@@ -557,12 +808,14 @@
       nodes.help = element('p', 'help');
       nodes.help.appendChild(element('span', 'yellow-key'));
       nodes.help.appendChild(element('span', '', 'Botón amarillo: favorito'));
-      var status = element('div', 'status-line');
-      status.appendChild(nodes.subtitle);
-      status.appendChild(nodes.help);
-      hero.appendChild(nodes.title);
-      hero.appendChild(status);
+      nodes.onair = element('p', 'onair');
+      var heading = element('div', 'heading');
+      heading.appendChild(nodes.title);
+      heading.appendChild(nodes.subtitle);
+      heading.appendChild(nodes.help);
+      hero.appendChild(heading);
       hero.appendChild(nodes.selection);
+      hero.appendChild(nodes.onair);
       hero.appendChild(nodes.plot);
       content.appendChild(hero);
       nodes.grid = element('div', 'cards');
@@ -582,6 +835,7 @@
       var stopped = loading;
       loading = null;
       host.cancel();
+      if (stopped.kind === sections.calendar) agenda.building = false;
       stopped.kind.message = '';
       if (stopped.items) stopped.kind.opened = null;
     }
@@ -591,6 +845,7 @@
       loading = ticket;
       function failed(message) {
         loading = null;
+        if (ticket.failure) ticket.failure();
         kind.message = message + ' Pulsa OK para volver a intentarlo.';
         if (shown(kind)) draw();
       }
@@ -613,25 +868,41 @@
       return Object.prototype.toString.call(data) === '[object Array]';
     }
 
+    function toFolders(data) {
+      var folders = [];
+      for (var i = 0; i < data.length; i++)
+        if (data[i])
+          folders.push({
+            id: String(data[i].category_id),
+            name: String(data[i].category_name || 'Sin nombre'),
+          });
+      return folders;
+    }
+
+    function showFolders(kind, all) {
+      var folders = kind.sport ? sportFolders(kind.sport, all) : all;
+      kind.folders = folders.length ? folders : null;
+      kind.message = folders.length ? 'Elige una carpeta y pulsa OK.' : 'No hay carpetas aquí.';
+      if (!shown(kind)) return;
+      if (follow && zone === 'tabs' && folders.length) zone = 'folders';
+      draw();
+      openByItself();
+    }
+
     function loadFolders() {
       var kind = current();
       interrupt();
+      var live = kind.folderAction === 'get_live_categories';
+      if (live && liveCategories) {
+        showFolders(kind, liveCategories);
+        return;
+      }
       kind.message = 'Cargando carpetas…';
       drawContent();
       request(kind, false, '&action=' + kind.folderAction, isList, function (data) {
-        var folders = [];
-        for (var i = 0; i < data.length; i++)
-          if (data[i])
-            folders.push({
-              id: String(data[i].category_id),
-              name: String(data[i].category_name || 'Sin nombre'),
-            });
-        kind.folders = folders.length ? folders : null;
-        kind.message = folders.length ? 'Elige una carpeta y pulsa OK.' : 'No hay carpetas.';
-        if (!shown(kind)) return;
-        if (follow && zone === 'tabs' && folders.length) zone = 'folders';
-        draw();
-        openByItself();
+        var folders = toFolders(data);
+        if (live && folders.length) liveCategories = folders;
+        showFolders(kind, folders);
       });
     }
 
@@ -643,8 +914,13 @@
 
     // Where a section is entered: the folder used last, else the first one with something.
     function startingFolder(kind) {
-      var last = lastFolders()[tab];
+      var last = tab === 'calendar' ? null : lastFolders()[tab];
       for (var i = 0; i < kind.folders.length; i++) if (kind.folders[i].id === last) return i;
+      if (tab === 'calendar') {
+        for (var h = 0; h < kind.folders.length; h++)
+          if (agendaFor(agenda.events, kind.folders[h].id).length) return h;
+        return 0;
+      }
       if (tab === 'favorites') {
         var stored = readFavorites();
         for (var f = 0; f < kind.folders.length; f++)
@@ -657,7 +933,14 @@
     // provider is asked once on the way in, never while moving through the folders.
     function openByItself() {
       var kind = current();
-      if (detail || !kind.folders || kind.items || (loading && loading.kind === kind)) return;
+      if (detail || !kind.folders) return;
+      // An old calendar is read again on the way in, never from under the cursor.
+      var reading = kind === sections.calendar && !fresh() && !(kind.items && zone === 'grid');
+      if (reading) {
+        if (!agenda.building) buildAgenda();
+        return;
+      }
+      if (kind.items || (loading && loading.kind === kind)) return;
       kind.folder = kind.opened === null ? startingFolder(kind) : kind.opened;
       showFolderRow(kind);
       kind.opened = null;
@@ -761,6 +1044,10 @@
         loading.enter = true;
         return;
       }
+      if (kind === sections.calendar && !fresh()) {
+        if (!agenda.building) buildAgenda();
+        return;
+      }
       interrupt();
       var folder = kind.folders[kind.folder];
       kind.opened = kind.folder;
@@ -768,6 +1055,13 @@
       kind.nodes = {};
       kind.item = 0;
       kind.top = 0;
+      if (kind === sections.calendar) {
+        var events = agendaFor(agenda.events, folder.id);
+        showItems(kind, events, 'No hay emisiones en este apartado.');
+        if (enter && kind.items) zone = 'grid';
+        draw();
+        return;
+      }
       if (detail || tab === 'favorites') {
         if (detail) showItems(kind, folder.episodes, 'No hay episodios.');
         else {
@@ -778,35 +1072,208 @@
         draw();
         return;
       }
+      var category = folder.category || folder.id;
+      var live = kind.type === 'tv';
       if (kind.seen[folder.id]) {
         showItems(kind, kind.seen[folder.id], '');
-        keepLastFolder(kind.type, folder.id);
+        keepLastFolder(kind.key, folder.id);
         if (enter) zone = 'grid';
+        draw();
+        return;
+      }
+      function fill(data) {
+        var items = toItems(kind.type, data, folder);
+        if (items.length) {
+          remember(kind, folder.id, items);
+          keepLastFolder(kind.key, folder.id);
+        }
+        showItems(kind, items, 'No hay elementos en esta carpeta.');
+        return items.length;
+      }
+      if (live && rawLive[category]) {
+        if (fill(rawLive[category]) && enter) zone = 'grid';
         draw();
         return;
       }
       kind.message = 'Cargando…';
       draw();
-      var parameters = '&action=' + kind.itemAction + '&category_id=';
-      var asked = parameters + encodeURIComponent(folder.id);
+      var asked = '&action=' + kind.itemAction + '&category_id=' + encodeURIComponent(category);
       var ticket = request(kind, true, asked, isList, function (data) {
-        var items = [];
-        for (var i = 0; i < data.length; i++) {
-          var entry = data[i];
-          if (!entry) continue;
-          var sid = kind.type === 'series' ? entry.series_id : entry.stream_id;
-          if (sid !== undefined) items.push(fromProvider(kind.type, entry, folder.name));
-        }
-        if (items.length) {
-          remember(kind, folder.id, items);
-          keepLastFolder(kind.type, folder.id);
-        }
-        showItems(kind, items, 'No hay elementos en esta carpeta.');
+        if (live) keepRaw(category, data);
+        var count = fill(data);
         if (!shown(kind)) return;
-        if (ticket.enter && follow && zone === 'folders' && items.length) zone = 'grid';
+        if (ticket.enter && follow && zone === 'folders' && count) zone = 'grid';
         draw();
       });
       ticket.enter = enter;
+    }
+
+    // Several folders of the sport sections come from one folder of the provider.
+    function keepRaw(category, data) {
+      learnLogos(data);
+      if (!rawLive[category]) rawOrder.push(category);
+      rawLive[category] = data;
+      if (rawOrder.length > KEPT_CATEGORIES) delete rawLive[rawOrder.shift()];
+    }
+
+    function toItems(type, data, folder) {
+      var items = [];
+      for (var i = 0; i < data.length; i++) {
+        var entry = data[i];
+        if (!entry) continue;
+        var sid = type === 'series' ? entry.series_id : entry.stream_id;
+        if (sid === undefined) continue;
+        if (folder.match && !folder.match.test(String(entry.name || ''))) continue;
+        items.push(fromProvider(type, entry, folder.name));
+      }
+      return items;
+    }
+
+    function fresh() {
+      return Boolean(agenda.events) && Date.now() - agenda.builtAt < AGENDA_KEPT;
+    }
+
+    // Leaving the calendar, or watching something, stops what it still wanted to ask.
+    function stopAgenda() {
+      if (agenda.building) {
+        agenda.run++;
+        agenda.building = false;
+        sections.calendar.message = '';
+      }
+      guide.drop();
+    }
+
+    // The guide of each main sports channel, put together in order of time.
+    function buildAgenda() {
+      var kind = sections.calendar;
+      interrupt();
+      var run = ++agenda.run;
+      agenda.building = true;
+      kind.items = null;
+      kind.opened = null;
+      kind.nodes = {};
+      function say(text) {
+        kind.message = text;
+        if (shown(kind)) drawContent();
+      }
+      function give(text) {
+        agenda.building = false;
+        say(text);
+      }
+      say('Preparando el calendario…');
+
+      function read(list) {
+        var chosen = agendaChannels(list);
+        if (!chosen.length) {
+          give('No hay canales de deportes para el calendario.');
+          return;
+        }
+        var guides = [];
+        var left = chosen.length;
+        var answered = 0;
+        say('Leyendo la guía de ' + chosen.length + ' canales…');
+        function collect(position) {
+          guide.get(
+            chosen[position].sid,
+            function (programmes, ok) {
+              if (run !== agenda.run) return;
+              guides[position] = programmes;
+              if (ok) answered++;
+              left--;
+              if (left)
+                say('Leyendo la guía: faltan ' + left + ' de ' + chosen.length + ' canales…');
+              else finish(chosen, guides, answered);
+            },
+            true
+          );
+        }
+        for (var i = 0; i < chosen.length; i++) collect(i);
+      }
+
+      function finish(chosen, guides, answered) {
+        if (!answered) {
+          give('No se pudo obtener la guía. Pulsa OK para volver a intentarlo.');
+          return;
+        }
+        var events = [];
+        var seen = {};
+        var limit = midnight(Date.now(), AGENDA_DAYS);
+        function add(channel, programme) {
+          var id = programme.title.toLowerCase() + '@' + programme.start;
+          if (seen[id] || programme.end <= Date.now() || programme.start >= limit) return;
+          seen[id] = true;
+          events.push({
+            type: 'events',
+            sid: channel.sid,
+            title: programme.title,
+            description: programme.description,
+            start: programme.start,
+            end: programme.end,
+            channel: channel,
+          });
+        }
+        for (var c = 0; c < chosen.length; c++)
+          for (var p = 0; p < guides[c].length; p++) add(chosen[c], guides[c][p]);
+        if (!events.length) {
+          give('El proveedor no da programación de estos canales.');
+          return;
+        }
+        events.sort(function (a, b) {
+          return a.start - b.start;
+        });
+        agenda.events = events;
+        agenda.channels = chosen;
+        agenda.builtAt = Date.now();
+        agenda.building = false;
+        kind.message = '';
+        if (!shown(kind)) return;
+        // A heading chosen while waiting is the one that opens.
+        if (kind.folder > 0) kind.opened = kind.folder;
+        openByItself();
+      }
+
+      function channelsOf(category) {
+        function use(data) {
+          read(toItems('tv', data, category));
+        }
+        if (rawLive[category.id]) use(rawLive[category.id]);
+        else {
+          var asked = '&action=get_live_streams&category_id=' + encodeURIComponent(category.id);
+          request(kind, false, asked, isList, function (data) {
+            keepRaw(category.id, data);
+            use(data);
+          });
+        }
+      }
+
+      function sportsOf(categories) {
+        var found = null;
+        for (var i = 0; i < categories.length && !found; i++)
+          if (SPANISH_SPORTS.test(categories[i].name)) found = categories[i];
+        for (var s = 0; s < categories.length && !found; s++)
+          if (themeOf(categories[s].name) === 'sport') found = categories[s];
+        if (found) channelsOf(found);
+        else give('No hay una carpeta de deportes para el calendario.');
+      }
+
+      // A failed question leaves its own message; the calendar is no longer on its way.
+      function failing() {
+        if (loading && loading.kind === kind)
+          loading.failure = function () {
+            agenda.building = false;
+          };
+      }
+
+      if (liveCategories) sportsOf(liveCategories);
+      else {
+        request(kind, false, '&action=get_live_categories', isList, function (data) {
+          var folders = toFolders(data);
+          if (folders.length) liveCategories = folders;
+          sportsOf(folders);
+          failing();
+        });
+      }
+      failing();
     }
 
     function names(text) {
@@ -945,10 +1412,33 @@
       );
     }
 
+    function guideOf(item, done) {
+      guide.get(item.sid, done);
+    }
+
+    // A line of the calendar opens its channel; the others of the calendar are one key away.
+    function watchEvent(event) {
+      stopAgenda();
+      LocalcastPlayer.open({
+        live: true,
+        items: agenda.channels,
+        index: Math.max(0, agenda.channels.indexOf(event.channel)),
+        folder: 'Calendario deportivo',
+        from: 0,
+        guide: guideOf,
+        favorite: { has: isFavorite, toggle: toggleFavorite },
+        onExit: function () {
+          zone = 'grid';
+          attach();
+        },
+      });
+    }
+
     function watch(from) {
       var kind = current();
       var data = kind.items[kind.item];
       var live = data.type === 'tv';
+      guide.drop();
       var session = {
         live: live,
         episodes: Boolean(detail),
@@ -965,7 +1455,8 @@
           attach();
         },
       };
-      if (!live) session.cast = castOf;
+      if (live) session.guide = guideOf;
+      else session.cast = castOf;
       if (!detail) session.favorite = { has: isFavorite, toggle: toggleFavorite };
       LocalcastPlayer.open(session);
     }
@@ -975,6 +1466,32 @@
       interrupt();
       var kind = current();
       var data = kind.items[kind.item];
+      if (data.type === 'events') {
+        if (data.start <= Date.now()) watchEvent(data);
+        else
+          host.dialog(
+            data.title,
+            [
+              {
+                label: 'Ver ahora ' + data.channel.title,
+                open: function () {
+                  watchEvent(data);
+                },
+              },
+              {
+                label:
+                  'Volver (empieza ' +
+                  (dayName(data.start) ? 'el ' + dayName(data.start) + ' ' : '') +
+                  'a las ' +
+                  LocalcastGuide.hour(data.start) +
+                  ')',
+                open: attach,
+              },
+            ],
+            attach
+          );
+        return;
+      }
       if (data.type === 'series') {
         openSeries(data);
         return;
@@ -1004,26 +1521,67 @@
       );
     }
 
+    function leaveSection(next) {
+      if (next !== tab || detail) interrupt();
+      if (next !== 'calendar') stopAgenda();
+      clearTimeout(guideTimer);
+      detail = null;
+      tab = next;
+    }
+
+    // A section reached from "Más".
+    function openSection(id) {
+      leaveSection(id);
+      zone = current().folders ? 'folders' : 'tabs';
+      tabFocus = MORE;
+      follow = true;
+      attach();
+    }
+
+    function openMore() {
+      interrupt();
+      stopAgenda();
+      clearTimeout(guideTimer);
+      function section(label, id) {
+        return {
+          label: label,
+          open: function () {
+            openSection(id);
+          },
+        };
+      }
+      host.dialog(
+        'Más',
+        [
+          section('Todos los canales', 'tv'),
+          section('Favoritos', 'favorites'),
+          { label: 'Mi PC', open: host.openPC },
+          {
+            label: 'Cerrar sesión',
+            open: function () {
+              host.signOut(attach);
+            },
+          },
+          { label: 'Volver', open: attach },
+        ],
+        attach
+      );
+    }
+
     function chooseTab() {
       var id = TABS[tabFocus].id;
-      if (id === 'pc') {
-        interrupt();
-        host.openPC();
-      } else if (id === 'account') {
-        interrupt();
-        host.signOut(attach);
+      if (id === 'more') {
+        openMore();
+        return;
+      }
+      leaveSection(id);
+      if (current().folders) {
+        zone = 'folders';
+        draw();
+        openByItself();
       } else {
-        if (id !== tab || detail) interrupt();
-        detail = null;
-        tab = id;
-        if (current().folders) {
-          zone = 'folders';
-          draw();
-          openByItself();
-        } else {
-          draw();
-          if (!loading) loadFolders();
-        }
+        draw();
+        if (!loading) loadFolders();
       }
     }
 
@@ -1092,7 +1650,7 @@
     function mark() {
       var kind = current();
       var data = kind.items[kind.item];
-      if (data.type === 'episodes') return;
+      if (data.type === 'episodes' || data.type === 'events') return;
       toggleFavorite(data);
       delete kind.nodes[kind.item];
       if (!detail && tab === 'favorites') showFavorites(kind, kind.opened);

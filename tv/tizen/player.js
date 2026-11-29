@@ -181,6 +181,17 @@
     parts.osd.appendChild(top);
 
     var bottom = element('div', 'osd-bottom');
+    parts.guide = element('div', 'guide');
+    parts.onWhen = element('p', 'guide-when');
+    parts.onTitle = element('p', 'guide-title');
+    parts.onBar = element('span', 'guide-bar');
+    parts.onDone = element('span', 'guide-done');
+    parts.onBar.appendChild(parts.onDone);
+    parts.onPlot = element('p', 'guide-plot');
+    parts.onNext = element('p', 'guide-next');
+    var rows = [parts.onWhen, parts.onTitle, parts.onBar, parts.onPlot, parts.onNext];
+    for (var i = 0; i < rows.length; i++) parts.guide.appendChild(rows[i]);
+    bottom.appendChild(parts.guide);
     parts.notice = element('p', 'notice');
     bottom.appendChild(parts.notice);
     parts.pillRow = element('div', 'pills');
@@ -379,6 +390,44 @@
     parts.total.textContent = video.duration ? clock(video.duration, long) : '--:--';
   }
 
+  // What is on this channel, since when and until when, and what comes after it.
+  function drawGuide() {
+    var wanted = video.live && video.session.guide;
+    parts.guide.style.display = wanted ? '' : 'none';
+    if (!wanted) return;
+    video.guideAt = Date.now();
+    var data = video.programmes;
+    var found = data ? LocalcastGuide.around(data.list, Date.now()) : {};
+    var on = found.now;
+    var next = found.next;
+    var title = on ? on.title : '';
+    if (!data) title = 'Buscando la guía…';
+    else if (!data.ok) title = 'No se pudo obtener la guía.';
+    else if (!on) title = 'El proveedor no da guía de lo que se emite ahora.';
+    parts.onWhen.textContent = on ? 'AHORA · ' + LocalcastGuide.span(on) : '';
+    parts.onTitle.textContent = title;
+    parts.onTitle.className = on ? 'guide-title' : 'guide-title missing';
+    parts.onBar.style.display = on ? '' : 'none';
+    if (on)
+      parts.onDone.style.width =
+        Math.round(((Date.now() - on.start) / (on.end - on.start)) * 100) + '%';
+    parts.onPlot.textContent = on ? on.description : '';
+    parts.onNext.textContent = next
+      ? 'Después · ' + LocalcastGuide.span(next) + ' · ' + next.title
+      : '';
+  }
+
+  function findGuide(current) {
+    if (!current.live || !current.session.guide || current.asking) return;
+    current.asking = true;
+    current.session.guide(current.session.items[current.index], function (list, ok) {
+      current.asking = false;
+      if (video !== current || current.failed) return;
+      current.programmes = { list: list, ok: ok };
+      drawGuide();
+    });
+  }
+
   function aim() {
     if (!video.visible || video.listing !== null || video.casting !== null || video.failed) return;
     if (video.zone === 'bar') parts.timeline.focus();
@@ -417,6 +466,9 @@
     parts.osd.style.display = 'block';
     labels();
     times();
+    // The guide kept for this channel says by itself when it has to be asked again.
+    if (video.ready) findGuide(video);
+    drawGuide();
     aim();
     waitToHide();
   }
@@ -688,7 +740,10 @@
     var position = number('getCurrentTime');
     if (position) current.position = position;
     if (!current.duration) current.duration = number('getDuration');
-    if (current.visible) times();
+    if (current.visible) {
+      times();
+      if (Date.now() - current.guideAt > 15000) drawGuide();
+    }
     if (Date.now() - current.savedAt > 10000) {
       current.savedAt = Date.now();
       save();
@@ -741,6 +796,9 @@
       listing: null,
       casting: null,
       cast: null,
+      programmes: null,
+      asking: false,
+      guideAt: 0,
       savedAt: Date.now(),
     };
     var current = video;
@@ -798,6 +856,7 @@
           times();
           waitToHide();
           findCast(current);
+          findGuide(current);
         },
         function (error) {
           fail(current, error);
@@ -822,8 +881,9 @@
 
   /**
    * session: { live, episodes, items: [{ id, title, image, url }], index, folder, from,
-   * onExit(index), cast(item, done(names)), favorite: { has(item), toggle(item) } }.
-   * "from" is where it starts, in milliseconds. "cast" and "favorite" are optional.
+   * onExit(index), cast(item, done(names)), guide(item, done(programmes, ok)),
+   * favorite: { has(item), toggle(item) } }. "from" is where it starts, in milliseconds.
+   * "cast", "guide" and "favorite" are optional.
    */
   function open(session) {
     video = { session: session, opened: false, failed: false };
