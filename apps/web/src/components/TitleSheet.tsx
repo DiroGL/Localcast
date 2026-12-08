@@ -1,0 +1,245 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Cast, MonitorPlay, Star, X } from 'lucide-react';
+import type { Channel, TitleDetails } from '../../../../packages/shared/src/index.js';
+import { sizedImage } from '../lib/images.js';
+import { useTitleDetails } from '../lib/title-details.js';
+import { folderLabel } from '../lib/text.js';
+
+// The first of these pictures that loads. Without any, nothing is drawn and no room is kept.
+function Picture({ sources, className }: { sources: string[]; className?: string }) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const source = sources.find((value) => !failed.includes(value));
+  return source ? (
+    <img
+      className={className}
+      src={source}
+      alt=""
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed((values) => [...values, source])}
+    />
+  ) : null;
+}
+
+/** The title's own wide picture behind its sheet, or else its poster, out of focus. */
+export function TitleBackdrop({
+  details,
+  logo,
+}: {
+  details: TitleDetails | null;
+  logo: string | null;
+}) {
+  const wide = details?.backdrop;
+  const sources = [
+    wide && sizedImage(wide, 'w1280'),
+    details?.poster && sizedImage(details.poster, 'w500'),
+    logo && sizedImage(logo, 'w500'),
+  ].filter((value): value is string => Boolean(value));
+  if (!sources.length) return null;
+  return (
+    <div className={`title-backdrop ${wide ? '' : 'blurred'}`} aria-hidden="true">
+      <Picture sources={sources} />
+    </div>
+  );
+}
+
+function lasting(minutes: number) {
+  if (!minutes) return '';
+  const hours = Math.floor(minutes / 60);
+  return (hours ? `${hours} h ` : '') + `${minutes % 60} min`;
+}
+
+/** Poster, data and synopsis. Only what is known is shown. */
+export function TitleSheet({
+  heading,
+  logo,
+  year,
+  rating,
+  facts = [],
+  details,
+  loading,
+  compact = false,
+}: {
+  heading: ReactNode;
+  logo: string | null;
+  year?: number | null;
+  rating?: string | null;
+  facts?: string[];
+  details: TitleDetails | null;
+  loading: boolean;
+  compact?: boolean;
+}) {
+  const [whole, setWhole] = useState(false);
+  // "Leer más" only where the synopsis is really cut, whatever the width.
+  const [clipped, setClipped] = useState(false);
+  const text = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const element = text.current;
+    if (!element || whole) return;
+    const observer = new ResizeObserver(() =>
+      setClipped(element.scrollHeight > element.clientHeight + 1),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [details?.plot, whole]);
+  const posters = [details?.poster, logo]
+    .filter((value): value is string => Boolean(value))
+    .map((value) => sizedImage(value, 'w780'));
+  const stars = details?.rating || rating;
+  const data = [
+    details?.year || (year ? String(year) : ''),
+    lasting(details?.minutes ?? 0),
+    details?.genres.join(', ') ?? '',
+    stars ? `★ ${stars}` : '',
+    ...facts,
+  ].filter(Boolean);
+  const plot = details?.plot ?? '';
+  return (
+    <div className={`title-sheet ${compact ? 'compact' : ''}`}>
+      <Picture sources={posters} className="title-poster" />
+      <div className="title-text">
+        {heading}
+        {data.length > 0 && (
+          <ul className="title-facts">
+            {data.map((value, index) => (
+              <li key={index}>{value}</li>
+            ))}
+          </ul>
+        )}
+        {loading && (
+          <div className="title-waiting" role="status" aria-label="Buscando la sinopsis">
+            <span />
+            <span />
+            <span />
+          </div>
+        )}
+        {plot && (
+          <p ref={text} className={`title-plot ${whole ? 'whole' : ''}`}>
+            {plot}
+          </p>
+        )}
+        {plot && clipped && (
+          <button className="text-button title-more" onClick={() => setWhole(!whole)}>
+            {whole ? 'Ver menos' : 'Leer más'}
+          </button>
+        )}
+        {!compact && details && details.cast.length > 0 && (
+          <p className="title-credit">
+            <b>Reparto</b> {details.cast.join(', ')}
+          </p>
+        )}
+        {!compact && details?.director && (
+          <p className="title-credit">
+            <b>Dirección</b> {details.director}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The sheet of a film, over the catalogue, with the same two ways of playing as its card. */
+export function TitleDialog({
+  channel,
+  revision,
+  importing,
+  rating,
+  disabled,
+  localDisabled,
+  onWatch,
+  onEmit,
+  onFavorite,
+  onClose,
+}: {
+  channel: Channel;
+  revision: number;
+  importing: boolean;
+  rating?: string | null;
+  disabled: boolean;
+  localDisabled: boolean;
+  onWatch: () => void;
+  onEmit: () => void;
+  onFavorite: () => void;
+  onClose: () => void;
+}) {
+  const { details, loading } = useTitleDetails(channel.id, revision, importing);
+  const dialog = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    dialog.current?.focus();
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close.current();
+      }
+      if (event.key === 'Tab') {
+        const buttons = Array.from(
+          dialog.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [],
+        );
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const next = index < 0 ? (event.shiftKey ? -1 : 0) : index + (event.shiftKey ? -1 : 1);
+        event.preventDefault();
+        buttons[(next + buttons.length) % buttons.length]?.focus();
+      }
+    };
+    document.addEventListener('keydown', keydown);
+    return () => {
+      document.removeEventListener('keydown', keydown);
+      previous?.focus();
+    };
+  }, []);
+  const play = (action: () => void) => () => {
+    onClose();
+    action();
+  };
+  return (
+    <div
+      className="modal-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialog}
+        tabIndex={-1}
+        className="title-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="title-dialog-name"
+      >
+        <TitleBackdrop details={details} logo={channel.logo ?? null} />
+        <button className="title-close" onClick={onClose} aria-label="Cerrar ficha">
+          <X size={18} />
+        </button>
+        <TitleSheet
+          heading={<h2 id="title-dialog-name">{channel.name}</h2>}
+          logo={channel.logo ?? null}
+          year={channel.year}
+          rating={rating}
+          facts={[folderLabel(channel.group)]}
+          details={details}
+          loading={loading}
+        />
+        {!loading && !details?.plot && (
+          <p className="title-missing">El proveedor no tiene sinopsis de este título.</p>
+        )}
+        <div className="title-actions">
+          <button className="primary" disabled={localDisabled} onClick={play(onWatch)}>
+            <MonitorPlay size={17} aria-hidden="true" />
+            Ver yo
+          </button>
+          <button className="secondary" disabled={disabled} onClick={play(onEmit)}>
+            <Cast size={17} aria-hidden="true" />
+            Emitir
+          </button>
+          <button className="secondary" onClick={onFavorite}>
+            <Star size={17} fill={channel.favorite ? 'currentColor' : 'none'} aria-hidden="true" />
+            {channel.favorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

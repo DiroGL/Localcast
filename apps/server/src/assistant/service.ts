@@ -686,6 +686,36 @@ export class AssistantService {
       this.active.delete(controller);
     }
   }
+  async details(value: Record<string, unknown>, signal: AbortSignal) {
+    const id = value.id;
+    if (typeof id !== 'string' || id.length > 160) throw new Error('Consulta de ficha no válida.');
+    this.sync();
+    const epoch = this.epoch;
+    const revision = this.revision();
+    const series = this.catalog.series(id, this.hideAdult());
+    const channel = series ? null : this.catalog.get(id);
+    const raw = series || channel;
+    if (
+      !raw ||
+      raw.category === 'tv' ||
+      (this.hideAdult() && adultLabel(raw.name + ' ' + raw.group))
+    )
+      return { details: null };
+    const item = series || { ...channel!, itemType: 'channel' as const };
+    const controller = new AbortController();
+    this.active.add(controller);
+    const combined = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(30000)]);
+    try {
+      const details = await this.provider.withBudget(() =>
+        this.provider.details(item, this.hideAdult(), combined),
+      );
+      if (epoch !== this.epoch || revision !== this.revision())
+        throw new Error('La biblioteca ha cambiado.');
+      return { details };
+    } finally {
+      this.active.delete(controller);
+    }
+  }
   guideProgress() {
     return { ...this.provider.guideProgress, version: this.provider.guideVersion() };
   }

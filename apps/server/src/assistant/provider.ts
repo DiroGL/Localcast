@@ -7,6 +7,7 @@ import type {
   Channel,
   LibraryItem,
   PrivateChannel,
+  TitleDetails,
 } from '../../../../packages/shared/src/index.js';
 import { normalized, type AssistantIntent } from '../../../../packages/shared/src/assistant.js';
 import { limitedJson } from './gemini.js';
@@ -59,6 +60,50 @@ function clean(value: unknown, max = 500) {
         .replace(/https?:\/\/\S+/gi, '[enlace]')
         .slice(0, max)
     : '';
+}
+// A picture's address reaches the panel, so one that carries the account is left out.
+function picture(value: unknown, p: Provider) {
+  const text = Array.isArray(value) ? value[0] : value;
+  if (typeof text !== 'string' || text.length > 1000) return null;
+  try {
+    const url = new URL(text);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    const parts = [
+      ...url.pathname.split('/').map(decodeURIComponent),
+      ...url.searchParams.values(),
+    ];
+    return parts.includes(p.username) || parts.includes(p.password) ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+function list(value: unknown, pattern: RegExp, most: number) {
+  return clean(value, 2000)
+    .split(pattern)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, most);
+}
+function titleDetails(info: Record<string, unknown>, p: Provider): TitleDetails | null {
+  const date = info.releasedate || info.release_date || info.releaseDate || info.year;
+  const clock = /^(\d{1,2}):(\d\d):(\d\d)$/.exec(String(info.duration || ''));
+  const seconds =
+    Number(info.duration_secs) ||
+    (clock ? Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]) : 0);
+  const details: TitleDetails = {
+    plot: clean(info.plot || info.description, 1200).trim(),
+    genres: list(info.genre, /[,/|]/, 4),
+    cast: list(info.cast || info.actors, /,/, 8),
+    director: clean(info.director, 200).trim(),
+    year: /\b(19|20)\d\d\b/.exec(String(date || ''))?.[0] || '',
+    minutes: seconds > 0 ? Math.round(seconds / 60) : 0,
+    rating: providerRating(info),
+    poster: picture(info.cover_big, p) || picture(info.movie_image, p) || picture(info.cover, p),
+    backdrop: picture(info.backdrop_path, p),
+  };
+  return Object.values(details).some((value) => (Array.isArray(value) ? value.length : value))
+    ? details
+    : null;
 }
 function epgText(value: unknown) {
   if (typeof value !== 'string') return '';
@@ -113,6 +158,7 @@ export class ProviderData {
   private queryBudget = { bytes: 0, calls: 0 };
   private refreshBudget = new AsyncLocalStorage<{ bytes: number; calls: number }>();
   private metadataLoads = new Map<string, Promise<any>>();
+  private sheets = new Map<string, { details: TitleDetails | null; updated: number }>();
   withBudget<T>(task: () => Promise<T>) {
     return this.refreshBudget.run({ bytes: 0, calls: 0 }, task);
   }
@@ -142,6 +188,7 @@ export class ProviderData {
   setScope(scope: string, guideScope = scope) {
     if (this.scope === scope) return;
     this.scope = scope;
+    this.sheets.clear();
     const previous = this.db.prepare("SELECT value FROM state WHERE key='scope'").get()?.value;
     const previousGuide = this.db
       .prepare("SELECT value FROM state WHERE key='guide-scope'")
@@ -469,7 +516,9 @@ export class ProviderData {
               now + (intent.when === 'tomorrow' ? 60 : 36) * 3600,
             ];
     const rows = this.db
-      .prepare(`SELECT * FROM guide WHERE ${catchup ? 'archive=1 AND days>0 AND end<=? AND start>=? - days*86400 AND end-start<=43200' : timeFilter} ORDER BY start ${catchup ? 'DESC' : 'ASC'},channel LIMIT 50000`)
+      .prepare(
+        `SELECT * FROM guide WHERE ${catchup ? 'archive=1 AND days>0 AND end<=? AND start>=? - days*86400 AND end-start<=43200' : timeFilter} ORDER BY start ${catchup ? 'DESC' : 'ASC'},channel LIMIT 50000`,
+      )
       .all(...(catchup ? [now, now] : bounds)) as unknown as Programme[];
     const matches = rows.filter(
       (x) =>
@@ -526,18 +575,61 @@ export class ProviderData {
       updatedAt: this.status(hideAdult).updatedAt,
     };
   }
+  // The account a title comes from; a series answers for it through its first episode.
+  private account(item: LibraryItem, hideAdult: boolean) {
+    const raw =
+      item.itemType === 'series'
+        ? this.catalog.page({ seriesId: item.id, hideAdult, limit: 1 }).items[0]
+        : item;
+    const privateItem = raw && this.catalog.get(raw.id);
+    return privateItem ? providerSource(privateItem.url) : null;
+  }
+  /** Synopsis, data and pictures of one film or series, for its sheet. */
+  async details(
+    item: LibraryItem,
+    hideAdult: boolean,
+    signal: AbortSignal,
+  ): Promise<TitleDetails | null> {
+    const saved = this.sheets.get(item.id);
+    if (saved && saved.updated > this.clock() - 86400000) return saved.details;
+    const p = item.category === 'tv' ? null : this.account(item, hideAdult);
+    if (!p) return null;
+    const series = item.itemType === 'series';
+    // The address of a film carries its number; a series is found by name in the provider's list.
+    const row = series ? await this.metadata(item, hideAdult, signal) : null;
+    const id = series ? row?.id : p.id;
+    if (!id) return null;
+    let info: Record<string, unknown>;
+    try {
+      const answer: any = await this.api(
+        p,
+        series ? 'get_series_info' : 'get_vod_info',
+        { [series ? 'series_id' : 'vod_id']: id },
+        signal,
+      );
+      info = answer?.info && !Array.isArray(answer.info) ? answer.info : {};
+    } catch (error) {
+      if (!row) throw error;
+      signal.throwIfAborted();
+      return titleDetails({ plot: row.plot, genre: row.genre }, p);
+    }
+    signal.throwIfAborted();
+    const details = titleDetails(
+      row ? { ...info, plot: info.plot || row.plot, genre: info.genre || row.genre } : info,
+      p,
+    );
+    if (details && !details.rating) details.rating = row?.rating || null;
+    this.sheets.set(item.id, { details, updated: this.clock() });
+    if (this.sheets.size > 500) this.sheets.delete(this.sheets.keys().next().value!);
+    return details;
+  }
   async metadata(
     item: LibraryItem,
     hideAdult: boolean,
     signal: AbortSignal,
   ): Promise<Metadata | null> {
     if (item.category === 'tv') return null;
-    const raw =
-      item.itemType === 'series'
-        ? this.catalog.page({ seriesId: item.id, hideAdult, limit: 1 }).items[0]
-        : item;
-    const privateItem = raw && this.catalog.get(raw.id);
-    const p = privateItem && providerSource(privateItem.url);
+    const p = this.account(item, hideAdult);
     if (!p) return null;
     // Scope is account-specific through the catalogue fingerprint; no credentials enter the cache.
     const kind = item.category === 'series' ? 'series' : 'movies';

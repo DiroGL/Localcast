@@ -1,0 +1,257 @@
+/* The sheet of a film or series: its own picture behind, a sharp poster and what it is about. */
+.title-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.title-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+}
+.title-backdrop.blurred img {
+  filter: blur(28px) saturate(1.2);
+  transform: scale(1.2);
+}
+.title-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(0deg, #0b1311 2%, #0b131199 45%, #0b131166),
+    linear-gradient(90deg, #0b1311f2 15%, #0b131199 65%, #0b131144);
+}
+.cinema-shell .library-hero.title-hero {
+  position: relative;
+  isolation: isolate;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 18px;
+  padding-top: 32px;
+}
+.cinema-shell .title-hero .title-sheet h1 {
+  margin-bottom: 10px;
+}
+.cinema-shell .title-hero .heading-actions {
+  align-self: flex-end;
+  max-width: 100%;
+}
+.title-sheet {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  min-width: 0;
+}
+.title-poster {
+  flex-shrink: 0;
+  width: 200px;
+  max-height: 300px;
+  object-fit: contain;
+  align-self: flex-start;
+  border-radius: 12px;
+  box-shadow: 0 14px 40px #000a;
+}
+.title-text {
+  min-width: 0;
+  flex: 1;
+  align-self: center;
+}
+.title-text h2 {
+  margin: 0 0 10px;
+  font-size: clamp(24px, 2.6vw, 36px);
+  line-height: 1.15;
+  color: #f5f8f6;
+  overflow-wrap: anywhere;
+}
+.title-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.title-facts li {
+  padding: 4px 9px;
+  border: 1px solid #ffffff24;
+  border-radius: 6px;
+  background: #0e1d16cc;
+  font-size: 12px;
+  color: #dbe9e1;
+}
+.title-hero .title-sheet p.title-plot,
+.title-sheet p.title-plot {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  max-width: 68ch;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: #e3eee8;
+  text-shadow: 0 2px 12px #000;
+}
+.title-hero .title-sheet p.title-plot.whole,
+.title-sheet p.title-plot.whole {
+  display: block;
+}
+.title-sheet .title-more {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.title-hero .title-sheet p.title-credit,
+.title-sheet p.title-credit {
+  max-width: 68ch;
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #bfcec5;
+}
+.title-credit b {
+  margin-right: 6px;
+  color: #8fb49d;
+  font-weight: 600;
+}
+.title-waiting span {
+  display: block;
+  width: min(100%, 62ch);
+  height: 11px;
+  margin: 0 0 10px;
+  border-radius: 6px;
+  background: #ffffff14;
+  animation: title-wait 1.2s ease-in-out infinite alternate;
+}
+.title-waiting span:last-child {
+  width: min(70%, 42ch);
+}
+@keyframes title-wait {
+  to {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .title-waiting span {
+    animation: none;
+  }
+}
+/* Over the episodes the sheet gives the room to the list. */
+.title-sheet.compact .title-poster {
+  width: 92px;
+  max-height: 138px;
+}
+.title-hero .title-sheet.compact p.title-plot {
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+}
+.title-hero .title-sheet.compact p.title-plot.whole {
+  -webkit-line-clamp: none;
+}
+
+.title-dialog {
+  position: relative;
+  isolation: isolate;
+  overflow: auto;
+  width: min(820px, 100%);
+  max-height: calc(100vh - 40px);
+  padding: 32px;
+  border: 1px solid #46634e;
+  border-radius: 16px;
+  background: #0b1311;
+  color: #dbe9e1;
+}
+.title-dialog:focus {
+  outline: none;
+}
+.title-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #ffffff24;
+  border-radius: 10px;
+  background: #101a16dc;
+  color: #f2f7f3;
+}
+.title-dialog .title-sheet {
+  margin-top: 28px;
+}
+.title-missing {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: #92b19d;
+}
+.title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.title-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The poster of a film opens its sheet; the favourite star and the badge stay above it. */
+.catalog-grid .card-details-open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0 70px;
+  border: 0;
+  background: transparent;
+  color: #f2f7f3;
+}
+.card-details-open span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid #ffffff38;
+  border-radius: 20px;
+  background: #101a16e6;
+  font-size: 12px;
+  opacity: 0;
+}
+.channel-card:hover .card-details-open span,
+.card-details-open:focus-visible span {
+  opacity: 1;
+}
+@media (hover: none) {
+  .card-details-open span {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 600px) {
+  .title-sheet {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .title-poster {
+    width: 130px;
+    max-height: 195px;
+  }
+  .title-sheet.compact {
+    flex-direction: row;
+  }
+  .title-sheet.compact .title-poster {
+    width: 72px;
+  }
+  .title-dialog {
+    padding: 20px;
+  }
+}

@@ -1,4 +1,13 @@
-import { Star, MonitorPlay, Cast, Signal, CheckCircle2, Clock3, CalendarDays } from 'lucide-react';
+import {
+  Star,
+  MonitorPlay,
+  Cast,
+  Signal,
+  CheckCircle2,
+  Clock3,
+  CalendarDays,
+  Info,
+} from 'lucide-react';
 import type { Channel } from '../../../../packages/shared/src/index.js';
 import { displayGroup } from '../lib/text.js';
 import { CatalogImage } from './CatalogImage.js';
@@ -7,6 +16,7 @@ import { canSaveProgress, toggleWatched, type PlaybackMode } from '../lib/playba
 import { timeLabel } from './PlaybackControls.js';
 export function ChannelCard({
   onGuide,
+  onDetails,
   detail,
   providerRating,
   channel,
@@ -19,6 +29,7 @@ export function ChannelCard({
   onFavorite,
 }: {
   onGuide?: () => void;
+  onDetails?: () => void;
   detail?: string;
   providerRating?: string | null;
   channel: Channel;
@@ -39,6 +50,19 @@ export function ChannelCard({
     <article className={`channel-card ${selected ? 'playing' : ''}`}>
       <div className="card-top">
         <CatalogImage url={channel.logo} name={channel.name} category={channel.category} />
+        {onDetails && (
+          <button
+            className="card-details-open"
+            onClick={onDetails}
+            title="Ver ficha"
+            aria-label={`Ver ficha de ${channel.name}`}
+          >
+            <span>
+              <Info size={15} aria-hidden="true" />
+              Ver ficha
+            </span>
+          </button>
+        )}
         {onGuide && (
           <button
             className="favorite-button channel-guide-button"

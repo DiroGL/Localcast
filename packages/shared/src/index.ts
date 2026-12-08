@@ -93,6 +93,18 @@ export interface Season {
 export interface SeriesDetail extends SeriesCard {
   seasons: Season[];
 }
+/** What the provider says about one film or series; whatever it does not say is empty. */
+export interface TitleDetails {
+  plot: string;
+  genres: string[];
+  cast: string[];
+  director: string;
+  year: string;
+  minutes: number;
+  rating: string | null;
+  poster: string | null;
+  backdrop: string | null;
+}
 export interface NetworkOption {
   name: string;
   address: string;

@@ -13,6 +13,23 @@ function adminToken() {
     });
   return token;
 }
+export async function askAssistant<T>(
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+): Promise<T> {
+  const secret = await adminToken();
+  const res = await fetch('/api/assistant/' + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Localcast-Token': secret },
+    body: JSON.stringify(body),
+    signal,
+  });
+  // A restarted server has another token.
+  if (res.status === 403) token = null;
+  if (!res.ok) throw new Error();
+  return res.json();
+}
 export function useProviderRatings(ids: string[], revision: number, disabled: boolean) {
   const signature = ids.join(',');
   const [ratings, setRatings] = useState<Record<string, string | null>>({});
@@ -29,20 +46,15 @@ export function useProviderRatings(ids: string[], revision: number, disabled: bo
     if (disabled || !missing.length) return () => abort.abort();
     const load = async () => {
       try {
-        const secret = await adminToken();
-        const res = await fetch('/api/assistant/ratings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Localcast-Token': secret },
-          body: JSON.stringify({ ids: missing.slice(0, 100) }),
-          signal: abort.signal,
-        });
-        // A restarted server has another token.
-        if (res.status === 403) token = null;
-        if (!res.ok) throw new Error();
-        const result = await res.json();
+        const result = await askAssistant<{ ratings?: Record<string, unknown> }>(
+          'ratings',
+          { ids: missing.slice(0, 100) },
+          abort.signal,
+        );
         if (abort.signal.aborted) return;
         for (const id of missing) {
-          const rating = typeof result.ratings?.[id] === 'string' ? result.ratings[id] : null;
+          const value = result.ratings?.[id];
+          const rating = typeof value === 'string' ? value : null;
           current[id] = rating;
           cache.set(revision + ':' + id, {
             rating,

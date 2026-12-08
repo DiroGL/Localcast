@@ -31,6 +31,8 @@ import { preloadTvGuide, checkTvGuideUpdates, useTvGuideSnapshot } from '../lib/
 import { useProviderRatings } from '../lib/provider-ratings.js';
 import { ChannelCard } from './ChannelCard.js';
 import { useCatalogLayout } from '../lib/use-catalog-layout.js';
+import { TitleBackdrop, TitleDialog, TitleSheet } from './TitleSheet.js';
+import { useTitleDetails } from '../lib/title-details.js';
 
 export interface LibraryLocation {
   category: Category;
@@ -243,6 +245,19 @@ export function LibraryBrowser(props: Props) {
     revision,
     props.importing,
   );
+  const sheetSeries = (seasonsView || episodesView) && series?.id === location.seriesId && series;
+  const seriesSheet = useTitleDetails(
+    sheetSeries ? sheetSeries.id : null,
+    revision,
+    props.importing,
+  );
+  const [film, setFilm] = useState<{ channel: Channel; playable: boolean } | null>(null);
+  useEffect(() => setFilm(null), [location.category, location.group, location.seriesId, favorites]);
+  // The star of the open sheet follows the catalogue.
+  const shownFilm =
+    film &&
+    ((data?.items.find((item) => item.id === film.channel.id) as Channel | undefined) ??
+      film.channel);
   const title = global
     ? props.assistantResults
       ? 'Resultados del asistente'
@@ -284,11 +299,53 @@ export function LibraryBrowser(props: Props) {
       {guideSelection !== null && (
         <TvGuideBrowser channel={guideSelection} onClose={() => setGuideSelection(null)} />
       )}
-      <div className="page-heading library-hero">
-        <div>
-          <h1>{title}</h1>
-          <p>{subtitle}</p>
-        </div>
+      {film && shownFilm && (
+        <TitleDialog
+          channel={shownFilm}
+          revision={revision}
+          importing={props.importing}
+          rating={providerRatings[shownFilm.id]}
+          disabled={props.disabled || !film.playable || shownFilm.id === props.selectedId}
+          localDisabled={props.localDisabled || !film.playable}
+          onWatch={() => props.onWatch(shownFilm)}
+          onEmit={() => props.onEmit(shownFilm)}
+          onFavorite={() => {
+            props.onFavorite(shownFilm);
+            setFilm({
+              ...film,
+              channel: { ...shownFilm, favorite: !shownFilm.favorite },
+            });
+          }}
+          onClose={() => setFilm(null)}
+        />
+      )}
+      <div className={`page-heading library-hero ${sheetSeries ? 'title-hero' : ''}`}>
+        {sheetSeries ? (
+          <>
+            <TitleBackdrop details={seriesSheet.details} logo={sheetSeries.logo} />
+            <TitleSheet
+              key={sheetSeries.id}
+              heading={<h1>{title}</h1>}
+              logo={sheetSeries.logo}
+              year={sheetSeries.year}
+              facts={[
+                episodesView
+                  ? seasonLabel(location.season!)
+                  : sheetSeries.seasonCount === 1
+                    ? '1 temporada'
+                    : `${sheetSeries.seasonCount} temporadas`,
+              ]}
+              details={seriesSheet.details}
+              loading={seriesSheet.loading}
+              compact={episodesView}
+            />
+          </>
+        ) : (
+          <div>
+            <h1>{title}</h1>
+            <p>{subtitle}</p>
+          </div>
+        )}
         <div className="heading-actions">
           {props.importing && (
             <span
@@ -582,6 +639,16 @@ export function LibraryBrowser(props: Props) {
                       localDisabled={
                         props.localDisabled ||
                         props.assistantResults?.reply.cards[index]?.playable === false
+                      }
+                      onDetails={
+                        item.category === 'movies' && !item.catchup
+                          ? () =>
+                              setFilm({
+                                channel: item,
+                                playable:
+                                  props.assistantResults?.reply.cards[index]?.playable !== false,
+                              })
+                          : undefined
                       }
                       onWatch={() => props.onWatch(item)}
                       onEmit={() => props.onEmit(item)}
