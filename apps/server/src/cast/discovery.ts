@@ -4,6 +4,7 @@
 import { createSocket, type Socket } from 'node:dgram';
 import { get } from 'node:http';
 import { connect } from 'node:net';
+import { connect as tlsConnect } from 'node:tls';
 import type { CastDevice } from '../../../../packages/shared/src/index.js';
 import { CAST_PORT } from './client.js';
 import { ADB_PORT } from './adb.js';
@@ -148,6 +149,20 @@ const reachable = (host: string, port: number) =>
     socket.once('error', () => end(false));
   });
 
+/** The Cast protocol is TLS. A Fire TV opens the same port but resets the handshake. */
+const answersCast = (host: string) =>
+  new Promise<boolean>((done) => {
+    // Receivers present a self-signed certificate; nothing is sent over this connection.
+    const socket = tlsConnect({ host, port: CAST_PORT, rejectUnauthorized: false });
+    const end = (cast: boolean) => {
+      socket.destroy();
+      done(cast);
+    };
+    socket.setTimeout(1500, () => end(false));
+    socket.once('secureConnect', () => end(true));
+    socket.once('error', () => end(false));
+  });
+
 /** The name a Chromecast shows in Google Home, from its local setup service. */
 const castName = (host: string) =>
   new Promise<string>((done) => {
@@ -179,7 +194,7 @@ const castName = (host: string) =>
  */
 export async function probeSubnet(
   interfaces: string[],
-  { connectable = reachable, describe = castName } = {},
+  { connectable = reachable, describe = castName, speaksCast = answersCast } = {},
 ): Promise<CastDevice[]> {
   const own = new Set(interfaces);
   const hosts = new Set<string>();
@@ -194,7 +209,7 @@ export async function probeSubnet(
         connectable(address, ADB_PORT),
       ]);
       // A Google TV may expose both ports; it is best handled as a Chromecast.
-      if (cast)
+      if (cast && (await speaksCast(address)))
         return { name: (await describe(address)) || 'Chromecast', address, model: 'Chromecast' };
       if (adb) return { name: `Fire TV (${address})`, address, model: 'ADB', kind: 'firetv' };
       return null;

@@ -70,6 +70,7 @@ test('probing the subnet finds televisions that multicast missed', async () => {
       return open.has(`${host}:${port}`);
     },
     describe: async () => 'Cocina',
+    speaksCast: async () => true,
   });
   assert.deepEqual(devices, [
     { name: 'Cocina', address: '192.0.2.30', model: 'Chromecast' },
@@ -77,4 +78,24 @@ test('probing the subnet finds televisions that multicast missed', async () => {
   ]);
   assert.ok(!tried.includes('192.0.2.2'), 'this computer is skipped');
   assert.ok(tried.every((host) => host.startsWith('192.0.2.')));
+});
+
+// A Fire TV also listens on the Cast port, but does not speak the protocol.
+test('an open Cast port alone does not make a Chromecast', async () => {
+  const open = new Set([
+    '192.0.2.30:8009',
+    '192.0.2.30:5555',
+    '192.0.2.40:8009',
+    '192.0.2.40:5555',
+    '192.0.2.50:8009',
+  ]);
+  const devices = await probeSubnet(['192.0.2.2'], {
+    connectable: async (host, port) => open.has(`${host}:${port}`),
+    describe: async () => '',
+    speaksCast: async (host) => host === '192.0.2.30',
+  });
+  assert.deepEqual(devices, [
+    { name: 'Chromecast', address: '192.0.2.30', model: 'Chromecast' },
+    { name: 'Fire TV (192.0.2.40)', address: '192.0.2.40', model: 'ADB', kind: 'firetv' },
+  ]);
 });

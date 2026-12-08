@@ -59,7 +59,9 @@ async function fakeFireTv({ accept = true, packages = ['org.videolan.vlc'] } = {
           commands.push(shell);
           const output = shell.startsWith('pm list packages')
             ? packages.map((name) => `package:${name}\n`).join('')
-            : 'ok\n';
+            : shell === 'wm size'
+              ? 'Physical size: 1280x720\n'
+              : 'ok\n';
           socket.write(frame('OKAY', 50, arg0));
           socket.write(frame('WRTE', 50, arg0, Buffer.from(output)));
           socket.write(frame('CLSE', 50, arg0));
@@ -78,7 +80,7 @@ async function fakeFireTv({ accept = true, packages = ['org.videolan.vlc'] } = {
 
 const STREAM = 'http://192.0.2.2:3001/live/one/cast.m3u8?audio=1';
 const clientFor = (port: number, timeoutMs = 1000) =>
-  new FireTvClient('127.0.0.1', privateKey, { port, timeoutMs });
+  new FireTvClient('127.0.0.1', privateKey, { port, timeoutMs, tapAfterMs: [1, 1] });
 
 test('VLC is told to play the broadcast, reported as playing, and closed on stop', async () => {
   const fake = await fakeFireTv();
@@ -97,14 +99,40 @@ test('VLC is told to play the broadcast, reported as playing, and closed on stop
   fake.close();
 });
 
-test('without VLC the Silk browser opens the viewer page', async () => {
+test('without VLC the Silk browser shows only the video and is tapped to start it', async () => {
   const fake = await fakeFireTv({ packages: [] });
   const client = clientFor(fake.port);
   await client.launch();
   await client.load(STREAM, 'Canal uno');
-  const start = fake.commands.find((command) => command.startsWith('am start'))!;
-  assert.ok(start.includes("'http://192.0.2.2:3001/ver?tv=1'"));
+  const opened = fake.commands.findIndex((command) => command.startsWith('am start'));
+  const start = fake.commands[opened];
+  assert.ok(start.includes("'http://192.0.2.2:3001/ver?tv=1&solo=1'"));
   assert.ok(start.endsWith('com.amazon.cloud9'));
+  // Silk blocks autoplay: a tap in the middle of the screen is the press it asks for.
+  assert.deepEqual(fake.commands.slice(opened + 1), [
+    'wm size',
+    'input tap 640 360',
+    'input tap 640 360',
+  ]);
+  fake.close();
+});
+
+test('stopping while Silk is still loading does not tap the television', async () => {
+  const fake = await fakeFireTv({ packages: [] });
+  const client = new FireTvClient('127.0.0.1', privateKey, {
+    port: fake.port,
+    timeoutMs: 1000,
+    tapAfterMs: [200],
+  });
+  await client.launch();
+  const loading = client.load(STREAM, 'Canal uno');
+  await new Promise((later) => setTimeout(later, 100));
+  await client.stopApp();
+  await loading;
+  assert.equal(
+    fake.commands.some((command) => command.startsWith('input tap')),
+    false,
+  );
   fake.close();
 });
 

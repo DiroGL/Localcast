@@ -535,7 +535,7 @@ export function App() {
               </div>
               <CastPanel
                 cast={status.cast}
-                live={live}
+                phase={status.stream.phase}
                 post={post}
                 onError={(message) => announce(message, true)}
               />

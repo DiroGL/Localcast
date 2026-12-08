@@ -5,10 +5,18 @@ import {
   type CastDevice,
   type CastState,
 } from '../../../../packages/shared/src/index.js';
+import type { StreamPhase } from '../../../../packages/shared/src/index.js';
+import { autoCast } from '../lib/auto-cast.js';
 
 const STORAGE = 'localcast.chromecast';
 
-function remembered(): { address: string; name: string; quality: number; kind?: 'firetv' } {
+function remembered(): {
+  address: string;
+  name: string;
+  quality: number;
+  auto: boolean;
+  kind?: 'firetv';
+} {
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE) ?? '{}');
     return {
@@ -16,24 +24,27 @@ function remembered(): { address: string; name: string; quality: number; kind?: 
       name: String(value.name ?? ''),
       ...(value.kind === 'firetv' ? { kind: 'firetv' as const } : {}),
       quality: CAST_QUALITIES.includes(value.quality) ? value.quality : 720,
+      auto: value.auto !== false,
     };
   } catch {
-    return { address: '', name: '', quality: 720 };
+    return { address: '', name: '', quality: 720, auto: true };
   }
 }
 
 export function CastPanel({
   cast,
-  live,
+  phase,
   post,
   onError,
 }: {
   cast: CastState;
-  live: boolean;
+  phase: StreamPhase;
   post: <T>(path: string, input?: unknown) => Promise<T>;
   onError: (message: string) => void;
 }) {
+  const live = phase === 'live';
   const [initial] = useState(remembered);
+  const [auto, setAuto] = useState(initial.auto);
   const [address, setAddress] = useState(initial.address);
   const [name, setName] = useState(initial.name);
   const [kind, setKind] = useState(initial.kind);
@@ -81,6 +92,14 @@ export function CastPanel({
   useEffect(() => {
     if (open && !active && devices === null) void search();
   }, [open]);
+  const save = (change: object) => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(STORAGE) ?? '{}');
+      localStorage.setItem(STORAGE, JSON.stringify({ ...stored, ...change }));
+    } catch {
+      /* Remembering the receiver is optional. */
+    }
+  };
   const send = () =>
     run(async () => {
       const device = {
@@ -89,12 +108,16 @@ export function CastPanel({
         ...(kind ? { kind } : {}),
       };
       await post('/api/cast/start', { ...device, quality });
-      try {
-        localStorage.setItem(STORAGE, JSON.stringify({ ...device, name, quality }));
-      } catch {
-        /* Remembering the receiver is optional. */
-      }
+      // `kind` is written even when empty, so a Chromecast replaces a remembered Fire TV.
+      save({ ...device, kind, name, quality });
     }, setBusy);
+  const armed = useRef(false);
+  useEffect(() => {
+    const next = autoCast(armed.current, phase);
+    armed.current = next.armed;
+    // Only to a television that was already sent to once.
+    if (next.send && auto && !active && remembered().address) void send();
+  }, [phase]);
 
   return (
     <details
@@ -200,6 +223,17 @@ export function CastPanel({
                   </option>
                 ))}
               </select>
+            </label>
+            <label className="cast-auto">
+              <input
+                type="checkbox"
+                checked={auto}
+                onChange={(event) => {
+                  setAuto(event.target.checked);
+                  save({ auto: event.target.checked });
+                }}
+              />
+              <span>Enviar solo al pulsar Emitir</span>
             </label>
             <button
               className="secondary"

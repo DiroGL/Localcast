@@ -14,7 +14,7 @@ import type {
 import { mediaPaths, probe, type Probe } from './media.js';
 import { makeVariants, sourceVariant, buildHlsArgs } from './hls.js';
 import { capture, redact } from './process.js';
-import { playbackStalled } from './progress.js';
+import { holdAhead, playbackStalled } from './progress.js';
 import { localVodBufferSeconds } from '../../shared/src/playback-buffer.js';
 import { mp4DecodeTime, mp4Timescale, removeMp4Edits, retimeMp4Fragment } from './mp4.js';
 import {
@@ -59,6 +59,8 @@ export class StreamEngine extends EventEmitter {
   private sourceInfo: Probe | null = null;
   private held = false;
   private reserveHeld = false;
+  /** Set when the broadcast must be clocked by video frames and held back by the engine. */
+  private frameRate = 0;
   private encodingEnded = false;
   private tick: NodeJS.Timeout | null = null;
   private clockAt = 0;
@@ -404,6 +406,13 @@ export class StreamEngine extends EventEmitter {
     this.held = false;
     this.reserveHeld = false;
     this.encodingEnded = false;
+    // FFmpeg's reported time follows the furthest subtitle cue, not the encoded video.
+    this.frameRate =
+      !this.localOnly &&
+      seekable &&
+      info.subtitleTracks?.some((track) => track.supported && !track.bitmap)
+        ? Math.min(60, info.fps)
+        : 0;
     this.update({
       playback: {
         compatible: this.localOnly && Boolean(options.compatible),
@@ -461,6 +470,8 @@ export class StreamEngine extends EventEmitter {
       sourceQuality: this.localOnly,
       compatible: this.localOnly && options.compatible,
     });
+    // A fast source covers seconds of film between the default half-second reports.
+    if (this.frameRate) args.unshift('-stats_period', '0.1');
     const paths = mediaPaths(this.root);
     const child = spawn(
       process.platform === 'win32' ? paths.host : paths.ffmpeg,
@@ -487,12 +498,24 @@ export class StreamEngine extends EventEmitter {
       const lines = progressBuffer.split(/\r?\n/);
       progressBuffer = lines.pop() ?? '';
       for (const line of lines) {
+        if (this.frameRate && this.state.playback && line.startsWith('frame=')) {
+          const encoded = offset + Number(line.slice(6)) / this.frameRate;
+          if (Number.isFinite(encoded))
+            this.state = {
+              ...this.state,
+              playback: {
+                ...this.state.playback,
+                encodedUntil: Math.min(info.duration ?? Infinity, encoded),
+              },
+            };
+          if (this.state.phase === 'live') this.syncHold();
+        }
         if (line.startsWith('out_time_us=')) {
           const outputTime = Number(line.slice(12));
           if (Number.isFinite(outputTime) && outputTime > lastOutputTime) {
             if (!this.localOnly) this.progressAt = performance.now();
             lastOutputTime = outputTime;
-            if (this.state.playback && !this.localOnly)
+            if (this.state.playback && !this.localOnly && !this.frameRate)
               this.state = {
                 ...this.state,
                 playback: {
@@ -762,7 +785,9 @@ export class StreamEngine extends EventEmitter {
       // also bounds FFmpeg's wall-clock catch-up after a long user pause, without
       // changing the player's rate, its position, or the provider connection.
       this.reserveHeld = this.reserveHeld ? ahead > Math.max(1, target - 3) : ahead >= target + 2;
-    } else this.reserveHeld = false;
+    } else if (this.frameRate && playback)
+      this.reserveHeld = holdAhead(playback.encodedUntil - playback.position, this.reserveHeld);
+    else this.reserveHeld = false;
     this.hold(Boolean(playback?.paused) || this.reserveHeld);
   }
   private hold(value: boolean) {

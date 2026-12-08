@@ -51,6 +51,8 @@
     (isTV &&
       (/(?:netcast)/i.test(navigator.userAgent || '') ||
         (chromiumVersion && Number(chromiumVersion[1]) < 53)));
+  // Sent by Localcast to a television: nothing but the video.
+  var solo = /(?:\?|&)solo=1(?:&|$)/.test(window.location.search);
   var legacyAudio = null;
   var compatibilityStream = false;
   var progressedAt = Date.now(),
@@ -655,6 +657,20 @@
       expandViewport(false);
     }
   });
+  if (solo) {
+    expandViewport(true);
+    document.body.className += ' tv-solo';
+    // One press anywhere starts the video and takes the browser's own bars away.
+    surface.onclick = function () {
+      if (needsPlay || video.paused) playButton.onclick();
+      if (document.fullscreenElement || document.webkitFullscreenElement) return;
+      try {
+        var request = box.requestFullscreen || box.webkitRequestFullscreen;
+        var result = request && request.call(box);
+        if (result && result.catch) result.catch(function () {});
+      } catch (e) {}
+    };
+  }
   surface.onmousemove = function () {
     wake();
   };

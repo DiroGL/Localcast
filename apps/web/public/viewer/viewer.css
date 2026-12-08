@@ -263,6 +263,10 @@ body.tv-fullscreen {
   outline: none;
   box-shadow: none;
 }
+.tv-solo .player-details,
+.tv-solo .player-chrome {
+  display: none;
+}
 @media (max-width: 600px) {
   .viewer-main {
     margin: 24px auto;

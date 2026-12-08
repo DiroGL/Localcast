@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { KeyObject } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { adbShell } from './adb.js';
 
 const VLC = 'org.videolan.vlc';
@@ -9,7 +10,8 @@ const REJECTED =
 
 /**
  * A Fire TV has no Cast receiver, so it is told over ADB to open an app. VLC plays the playlist
- * directly; without it the Silk browser opens the viewer page, which may ask for one press of OK.
+ * directly; without it the Silk browser opens the viewer page and is tapped, because it will not
+ * start video with sound on its own.
  * ADB reports nothing about playback: closing the app on the television is not detected.
  */
 export class FireTvClient extends EventEmitter {
@@ -18,7 +20,7 @@ export class FireTvClient extends EventEmitter {
   constructor(
     private readonly host: string,
     private readonly key: KeyObject,
-    private readonly options: { port?: number; timeoutMs?: number } = {},
+    private readonly options: { port?: number; timeoutMs?: number; tapAfterMs?: number[] } = {},
   ) {
     super();
   }
@@ -35,7 +37,7 @@ export class FireTvClient extends EventEmitter {
 
   async load(url: string, _title: string) {
     if (!this.player) throw new Error(REJECTED);
-    const target = this.player === VLC ? url : `${new URL(url).origin}/ver?tv=1`;
+    const target = this.player === VLC ? url : `${new URL(url).origin}/ver?tv=1&solo=1`;
     // The address is built by Localcast; refuse anything that could leave the quotes.
     if (!/^http:\/\/[\w.:/?=&-]+$/.test(target)) throw new Error(REJECTED);
     const type = this.player === VLC ? ' -t video/*' : '';
@@ -43,7 +45,19 @@ export class FireTvClient extends EventEmitter {
       `am start -a android.intent.action.VIEW -d '${target}'${type} ${this.player}`,
     );
     if (/^Error/im.test(output)) throw new Error(REJECTED);
+    if (this.player === SILK) await this.tap();
     this.emit('player', { state: 'PLAYING' });
+  }
+
+  /** Presses the middle of the page once it has loaded, and again in case it was slow. */
+  private async tap() {
+    const size = /(\d+)x(\d+)\s*$/.exec(await this.shell('wm size'));
+    const [x, y] = size ? [Number(size[1]) / 2, Number(size[2]) / 2] : [960, 540];
+    for (const wait of this.options.tapAfterMs ?? [7000, 6000]) {
+      await delay(wait);
+      if (this.player !== SILK) return;
+      await this.shell(`input tap ${Math.round(x)} ${Math.round(y)}`);
+    }
   }
 
   async stopApp() {
