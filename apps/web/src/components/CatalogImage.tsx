@@ -15,7 +15,7 @@ export function CatalogImage({
   const [failed, setFailed] = useState(false);
   const [visible, setVisible] = useState(false);
   const element = useRef<HTMLSpanElement>(null);
-  const source = url ? thumbnailUrl(url) : null;
+  const source = url ? thumbnailUrl(url, category) : null;
   const Icon = CATEGORY_ICONS[category];
   useEffect(() => setFailed(false), [url]);
   useEffect(() => {
