@@ -86,6 +86,7 @@ export function App() {
   const [libraryRevision, setLibraryRevision] = useState(0);
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null);
   const [fatal, setFatal] = useState('');
+  const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [mobile, setMobile] = useState(false);
@@ -118,8 +119,11 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    let token = '';
+    let lost = false;
     get<Bootstrap>('/api/bootstrap')
       .then((result) => {
+        token = result.token;
         setBoot(result);
         setStatus(result.status);
         setStats(result.stats);
@@ -137,6 +141,22 @@ export function App() {
       events.onmessage = (event) => {
         const value = JSON.parse(event.data);
         setStatus(value);
+      };
+      // The browser keeps retrying by itself; meanwhile nothing on the panel would work.
+      events.onerror = () => {
+        lost = true;
+        setOffline(true);
+      };
+      events.onopen = () => {
+        if (!lost) return;
+        void get<Bootstrap>('/api/bootstrap')
+          .then((result) => {
+            // A restarted server has another token, and maybe a newer panel.
+            if (result.token !== token) return window.location.reload();
+            lost = false;
+            setOffline(false);
+          })
+          .catch(() => {});
       };
     };
     connect();
@@ -287,6 +307,15 @@ export function App() {
           <br />
           Puedes cerrar esta pestaña. Abre Localcast de nuevo cuando quieras volver a usarlo.
         </p>
+      </div>
+    );
+  if (offline)
+    return (
+      <div className="splash" role="alert">
+        <Brand />
+        <LoaderCircle className="spin" size={32} />
+        <h1>Localcast está cerrado.</h1>
+        <p>Vuelve a abrirlo; esta pestaña se reconectará sola.</p>
       </div>
     );
   if (fatal)
