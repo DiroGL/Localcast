@@ -66,9 +66,9 @@ test('the broadcast pane finds a Chromecast, sends the emission, shows its state
   // Folded while unused, so the broadcast pane stays compact.
   await expect(panel).toBeVisible();
   await expect(send).toBeHidden();
-  await panel.getByText('Chromecast', { exact: true }).click();
+  await panel.getByText('Chromecast / Fire TV', { exact: true }).click();
   await panel.getByRole('button', { name: 'Buscar aparatos' }).click();
-  await expect(panel.getByLabel('Dirección IP del Chromecast')).toHaveValue('192.0.2.10');
+  await expect(panel.getByLabel('Dirección IP del televisor')).toHaveValue('192.0.2.10');
   await expect(send).toBeDisabled();
   await expect(panel.getByText('Inicia una emisión para poder enviarla.')).toBeVisible();
 
@@ -87,8 +87,8 @@ test('the broadcast pane finds a Chromecast, sends the emission, shows its state
 
   // The last receiver is remembered, and an address can be typed when discovery finds nothing.
   await page.reload();
-  await panel.getByText('Chromecast', { exact: true }).click();
-  const address = panel.getByLabel('Dirección IP del Chromecast');
+  await panel.getByText('Chromecast / Fire TV', { exact: true }).click();
+  const address = panel.getByLabel('Dirección IP del televisor');
   await expect(address).toHaveValue('192.0.2.10');
   await address.fill('192.0.2.44');
   await panel.getByLabel('Calidad en el televisor').selectOption('480');

@@ -176,6 +176,8 @@ export interface CastDevice {
   name: string;
   address: string;
   model?: string;
+  /** Absent means Chromecast. */
+  kind?: 'firetv';
 }
 export interface CastState {
   phase: CastPhase;

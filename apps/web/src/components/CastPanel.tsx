@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Search, Square, TvMinimalPlay } from 'lucide-react';
 import {
   CAST_QUALITIES,
@@ -8,12 +8,13 @@ import {
 
 const STORAGE = 'localcast.chromecast';
 
-function remembered(): { address: string; name: string; quality: number } {
+function remembered(): { address: string; name: string; quality: number; kind?: 'firetv' } {
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE) ?? '{}');
     return {
       address: String(value.address ?? ''),
       name: String(value.name ?? ''),
+      ...(value.kind === 'firetv' ? { kind: 'firetv' as const } : {}),
       quality: CAST_QUALITIES.includes(value.quality) ? value.quality : 720,
     };
   } catch {
@@ -35,6 +36,9 @@ export function CastPanel({
   const [initial] = useState(remembered);
   const [address, setAddress] = useState(initial.address);
   const [name, setName] = useState(initial.name);
+  const [kind, setKind] = useState(initial.kind);
+  /** An address typed by hand is never replaced by a search result. */
+  const typed = useRef(false);
   const [quality, setQuality] = useState(initial.quality);
   const [devices, setDevices] = useState<CastDevice[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -49,6 +53,8 @@ export function CastPanel({
   const choose = (device: CastDevice) => {
     setAddress(device.address);
     setName(device.name);
+    setKind(device.kind);
+    typed.current = false;
   };
   const run = async (action: () => Promise<unknown>, pending: (value: boolean) => void) => {
     pending(true);
@@ -64,12 +70,24 @@ export function CastPanel({
     run(async () => {
       const result = await post<{ devices: CastDevice[] }>('/api/cast/discover');
       setDevices(result.devices);
-      if (result.devices.length && !result.devices.some((item) => item.address === address))
-        choose(result.devices[0]);
+      if (typed.current) return;
+      // Matching by name follows a television whose address changed after being moved.
+      const same =
+        result.devices.find((item) => item.name === name) ??
+        result.devices.find((item) => item.address === address);
+      const device = same ?? result.devices[0];
+      if (device) choose(device);
     }, setSearching);
+  useEffect(() => {
+    if (open && !active && devices === null) void search();
+  }, [open]);
   const send = () =>
     run(async () => {
-      const device = { address: address.trim(), name: name || 'Chromecast' };
+      const device = {
+        address: address.trim(),
+        name: name || (kind ? 'Fire TV' : 'Chromecast'),
+        ...(kind ? { kind } : {}),
+      };
       await post('/api/cast/start', { ...device, quality });
       try {
         localStorage.setItem(STORAGE, JSON.stringify({ ...device, name, quality }));
@@ -88,7 +106,7 @@ export function CastPanel({
     >
       <summary>
         <TvMinimalPlay size={14} aria-hidden="true" />
-        Chromecast
+        Chromecast / Fire TV
       </summary>
       <div className="cast-content">
         {!active && (
@@ -129,7 +147,7 @@ export function CastPanel({
                   </option>
                   {devices.map((device) => (
                     <option key={device.address} value={device.address}>
-                      {device.name} · {device.address}
+                      {device.name} · {device.kind ? 'Fire TV' : 'Chromecast'} · {device.address}
                     </option>
                   ))}
                 </select>
@@ -137,21 +155,41 @@ export function CastPanel({
             )}
             {devices?.length === 0 && (
               <p className="cast-message">
-                No se encontró ningún Chromecast. Escribe su dirección.
+                No se encontró ningún televisor. Enciéndelo, usa la misma red o escribe su
+                dirección.
               </p>
             )}
             <label>
-              <span>Dirección IP del Chromecast</span>
+              <span>Dirección IP del televisor</span>
               <input
                 value={address}
                 inputMode="decimal"
-                placeholder="La muestra la app Google Home"
+                placeholder="Ej. 192.168.1.50"
                 onChange={(event) => {
                   setAddress(event.target.value);
                   setName('');
+                  typed.current = true;
                 }}
               />
             </label>
+            <label>
+              <span>Tipo de aparato</span>
+              <select
+                value={kind ?? 'chromecast'}
+                onChange={(event) =>
+                  setKind(event.target.value === 'firetv' ? 'firetv' : undefined)
+                }
+              >
+                <option value="chromecast">Chromecast</option>
+                <option value="firetv">Fire TV</option>
+              </select>
+            </label>
+            {kind && (
+              <p className="cast-message">
+                En el Fire TV activa Opciones para desarrolladores → Depuración ADB. Con VLC
+                instalado la reproducción empieza sola.
+              </p>
+            )}
             <label>
               <span>Calidad en el televisor</span>
               <select value={quality} onChange={(event) => setQuality(Number(event.target.value))}>

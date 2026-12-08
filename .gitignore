@@ -25,3 +25,6 @@ test-results/
 .buildResult/
 .sign/
 *.wgt
+
+# Claves privadas (p. ej. la de depuracion ADB del Fire TV)
+*.pem

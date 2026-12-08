@@ -24,6 +24,7 @@ Los avisos usan E y tres cifras, con una explicación breve y genérica. No atri
 | E802                      | Chromecast: no hay una emisión en directo que enviar.                              |
 | E803                      | Chromecast: no responde o se perdió la conexión.                                   |
 | E804                      | Chromecast: rechazó o no pudo reproducir la emisión.                               |
+| E805 / E806               | Fire TV: sin conexión ADB / falta aceptar la depuración en el televisor.           |
 
 ## Recuperación
 

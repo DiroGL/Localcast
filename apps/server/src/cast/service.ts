@@ -10,7 +10,7 @@ import {
   type StreamPhase,
 } from '../../../../packages/shared/src/index.js';
 import { peerInNetwork } from '../network.js';
-import type { CastClient, PlayerStatus } from './client.js';
+import type { PlayerStatus } from './client.js';
 
 /** The current broadcast, as far as a cast session needs to know it. */
 export interface CastSource {
@@ -29,10 +29,19 @@ export function castBaseUrl(address: string, open: NetworkOption[], port: number
   return network ? `http://${network.address}:${port}` : null;
 }
 
+/** What a session needs from a television, whatever protocol it speaks. */
+export interface CastReceiver {
+  on(event: string, listener: (...args: any[]) => void): unknown;
+  launch(): Promise<void>;
+  load(url: string, title: string): Promise<void>;
+  stopApp(): Promise<void>;
+  close(): void;
+}
+
 interface Session {
   device: CastDevice;
   maxHeight: number;
-  client: CastClient | null;
+  client: CastReceiver | null;
   /** Broadcast version requested from, and confirmed by, the receiver. */
   wanted: string | null;
   loaded: string | null;
@@ -46,12 +55,12 @@ const versionOf = (source: CastSource, address: string) =>
 
 const MESSAGES: Record<CastPhase, string> = {
   idle: 'Sin envío al Chromecast.',
-  connecting: 'Conectando con el Chromecast…',
+  connecting: 'Conectando con el televisor…',
   loading: 'Enviando la emisión…',
   waiting: 'Esperando la nueva señal de la emisión…',
   playing: 'Reproduciendo en el televisor.',
   buffering: 'Cargando en el televisor. Si no avanza, prueba una calidad menor.',
-  paused: 'Pausado desde el Chromecast.',
+  paused: 'Pausado desde el televisor.',
   error: '',
 };
 
@@ -62,7 +71,7 @@ export class CastService extends EventEmitter {
 
   constructor(
     private readonly source: () => CastSource,
-    private readonly connect: (address: string) => Promise<CastClient>,
+    private readonly connect: (address: string, device: CastDevice) => Promise<CastReceiver>,
     private readonly options: { retryMs?: number } = {},
   ) {
     super();
@@ -140,7 +149,7 @@ export class CastService extends EventEmitter {
     if (stale()) return;
     try {
       if (!session.client) {
-        const client = await this.connect(session.device.address);
+        const client = await this.connect(session.device.address, session.device);
         if (this.session !== session) {
           client.close();
           return;
@@ -171,7 +180,7 @@ export class CastService extends EventEmitter {
     }
   }
 
-  private watch(session: Session, client: CastClient) {
+  private watch(session: Session, client: CastReceiver) {
     const current = () => this.session === session;
     client.on('player', (status: PlayerStatus) => {
       if (!current()) return;

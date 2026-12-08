@@ -57,7 +57,9 @@ import { CastService, castBaseUrl } from './cast/service.js';
 import { CastClient } from './cast/client.js';
 import { castAccess } from './cast/http.js';
 import { castMasterPlaylist } from './cast/playlist.js';
-import { discoverCasts } from './cast/discovery.js';
+import { findTelevisions } from './cast/discovery.js';
+import { FireTvClient } from './cast/firetv.js';
+import { loadAdbKey } from './cast/adb.js';
 
 const session = process.env.LOCALCAST_SESSION_ID || randomUUID();
 const catalog = new Catalog(DB);
@@ -413,7 +415,10 @@ const cast = new CastService(
         VIEWER_PORT,
       ),
   }),
-  (address) => CastClient.connect(address),
+  async (address, device) =>
+    device.kind === 'firetv'
+      ? new FireTvClient(address, loadAdbKey(resolve(DATA, 'adb-key.pem')))
+      : CastClient.connect(address),
 );
 cast.on('state', broadcast);
 coordinator.on('state', () => {
@@ -877,12 +882,13 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
     } else if (path === '/api/cast/discover') {
       // Test mode never sends traffic outside loopback.
       const interfaces = TEST_MODE ? [] : networks().filter(managementNetwork);
-      json(res, { devices: await discoverCasts(interfaces.map((network) => network.address)) });
+      json(res, { devices: await findTelevisions(interfaces.map((network) => network.address)) });
     } else if (path === '/api/cast/start') {
       cast.start(
         {
           address: String(input.address ?? '').trim(),
           name: String(input.name || 'Chromecast').slice(0, 80),
+          ...(input.kind === 'firetv' ? { kind: 'firetv' as const } : {}),
         },
         input.quality === undefined ? undefined : Number(input.quality),
       );

@@ -1,4 +1,4 @@
-# Chromecast
+# Chromecast y Fire TV
 
 ## Uso
 
@@ -8,6 +8,18 @@
 4. **Detener envío** cierra el reproductor del televisor. Detener la emisión o salir de Localcast también lo cierra.
 
 La dirección, el nombre y la calidad elegidos se recuerdan en el navegador del panel. No hay direcciones fijas en el código. Si el router cambia la IP del Chromecast, vuelve a buscarlo; conviene reservarla en el router.
+
+## Búsqueda
+
+Al desplegar el panel se buscan televisores automáticamente: anuncios mDNS (`_googlecast` y `_amzn-wplay`) y, para routers que no pasan multicast entre cable y wifi, un sondeo de los puertos 8009 y 5555 en la subred `/24` de cada red privada. El aparato recordado se reconoce por su nombre, así que se sigue aunque cambie de IP al moverlo. El televisor debe estar encendido y en la misma red.
+
+## Fire TV
+
+1. En el Fire TV: **Ajustes → Mi Fire TV → Acerca de**, pulsa 7 veces sobre el nombre para activar las opciones para desarrolladores, y en **Opciones para desarrolladores** activa **Depuración ADB**.
+2. Instala **VLC** en el Fire TV (recomendado). Sin VLC se abre la página del visor en el navegador Silk, que puede pedir pulsar OK.
+3. La primera vez el televisor pregunta si permite la depuración desde este ordenador: marca «permitir siempre», acepta y, si el panel mostró E806, vuelve a enviar.
+
+Límites: ADB no informa de la reproducción, así que «Reproduciendo» significa que la app se abrió, y cerrarla en el televisor no se detecta. La depuración ADB permite controlar el aparato desde la red local; desactívala si no la usas. La clave de este ordenador se guarda en `data/adb-key.pem`. Los modelos con Vega OS no admiten este método. **No se ha probado en un Fire TV real**, solo con un aparato simulado.
 
 ## Comportamiento
 
