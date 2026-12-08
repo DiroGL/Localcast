@@ -516,9 +516,8 @@ export class StreamEngine extends EventEmitter {
       subtitle,
       sourceQuality: this.localOnly,
       compatible: this.localOnly && options.compatible,
+      enginePaced: this.frameRate > 0,
     });
-    // A fast source covers seconds of film between the default half-second reports.
-    if (this.frameRate) args.unshift('-stats_period', '0.1');
     const paths = mediaPaths(this.root);
     const child = spawn(
       process.platform === 'win32' ? paths.host : paths.ffmpeg,
@@ -556,6 +555,9 @@ export class StreamEngine extends EventEmitter {
               },
             };
           if (this.state.phase === 'live') this.syncHold();
+          // Unpaced it would run far ahead before going live, but holding it before the
+          // first pieces exist would keep it from ever getting there.
+          else if (encoded - offset >= 4) this.hold(true);
         }
         if (line.startsWith('out_time_us=')) {
           const outputTime = Number(line.slice(12));

@@ -69,6 +69,8 @@ export function buildHlsArgs(options: {
   subtitle?: number | null;
   sourceQuality?: boolean;
   compatible?: boolean;
+  /** The engine holds the encoder back itself, so FFmpeg must read without pacing. */
+  enginePaced?: boolean;
 }): string[] {
   const { channel, demo, probe, settings, variants, encoder, output, sourceQuality } = options;
   const args = [
@@ -77,7 +79,8 @@ export function buildHlsArgs(options: {
     'warning',
     '-y',
     '-stats_period',
-    '1',
+    // A fast source covers seconds of film between slower reports, too late to hold it.
+    options.enginePaced ? '0.1' : '1',
     '-progress',
     'pipe:1',
   ];
@@ -103,16 +106,20 @@ export function buildHlsArgs(options: {
         : settings.sourceMode;
     // Local VOD may replenish a lost reserve slightly faster than playback.
     // The engine bounds it against the played position, including after a pause.
-    if (sourceQuality || mode === 'vod' || (mode !== 'live' && probe.duration))
-      args.push(
-        '-re',
-        '-readrate_initial_burst',
-        mode === 'vod' || (mode !== 'live' && probe.duration)
-          ? String(sourceQuality ? localVodBufferSeconds(probe.bitrate) : 3)
-          : '0',
-        '-readrate_catchup',
-        sourceQuality && (mode === 'vod' || (mode !== 'live' && probe.duration)) ? '1.25' : '1',
-      );
+    if (sourceQuality || mode === 'vod' || (mode !== 'live' && probe.duration)) {
+      // -re also paces subtitle lines: reading one that lies ahead stops the video until its
+      // moment, and the pieces then come out in bursts that a television cannot follow.
+      if (!options.enginePaced)
+        args.push(
+          '-re',
+          '-readrate_initial_burst',
+          mode === 'vod' || (mode !== 'live' && probe.duration)
+            ? String(sourceQuality ? localVodBufferSeconds(probe.bitrate) : 3)
+            : '0',
+          '-readrate_catchup',
+          sourceQuality && (mode === 'vod' || (mode !== 'live' && probe.duration)) ? '1.25' : '1',
+        );
+    }
     // A live source arrives in real time, so FFmpeg's default 5 s analysis delays the first
     // segment by that long. Keep ffprobe's size limit so both see the same tracks.
     else args.push('-analyzeduration', '2000000', '-probesize', '5000000');
@@ -276,7 +283,9 @@ export function buildHlsArgs(options: {
     '-hls_time',
     '2',
     '-hls_list_size',
-    sourceQuality ? '0' : '6',
+    // Pieces do not come out evenly (the engine holds the encoder back on subtitled titles). 60 s
+    // gives a television that hesitates something to fall back on instead of losing its place.
+    sourceQuality ? '0' : '30',
     '-hls_delete_threshold',
     '4',
     '-hls_flags',

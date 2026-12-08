@@ -89,6 +89,15 @@ test('the seasons of a series appear first and its synopsis and pictures arrive 
   await expect(hero).toContainText('Lucía Herrán');
 });
 
+test('a series also opens from its picture, which is most of the card', async ({ page }) => {
+  await simulate(page);
+  await section(page, /^Series/);
+  const card = page.locator('.collection-card', { hasText: series.name });
+  // A real click at a point of the picture, not on the button under it.
+  await card.locator('.card-top').click({ position: { x: 60, y: 80 } });
+  await expect(page.locator('.season-card')).toBeVisible();
+});
+
 test('a film opens its sheet without losing the buttons to watch and emit', async ({ page }) => {
   const answer = await simulate(page);
   answer();

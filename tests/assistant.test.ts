@@ -120,7 +120,13 @@ async function fixture() {
       ]);
     if (action === 'get_series')
       return Response.json([
-        { series_id: 99, name: 'Mi serie (2020)', rating: '8', rating_5based: '4' },
+        {
+          series_id: 99,
+          name: 'Mi serie (2020)',
+          rating: '8',
+          rating_5based: '4',
+          cover: 'https://images.test/mi-serie.jpg',
+        },
       ]);
     if (action === 'info')
       return Response.json({
@@ -746,6 +752,8 @@ test('provider ratings load in batches by default, use persistent metadata cache
     for (const result of [first, second]) {
       assert.equal(result.ratings[matrix.id], '4.35/5 · Proveedor');
       assert.equal(result.ratings[series.id], '4/5 · Proveedor');
+      // The card of a series shows the same poster as its sheet.
+      assert.deepEqual({ ...result.posters }, { [series.id]: 'https://images.test/mi-serie.jpg' });
       assert.equal(result.ratings[missing.id], null);
       assert.equal(result.ratings[tv.id], undefined);
       assert.equal(result.ratings[adult.id], undefined);

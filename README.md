@@ -6,6 +6,28 @@ Al ejecutarlo se crea una copia instalada para tu usuario, con accesos **Localca
 
 Emisor de vídeo para Windows, para tu LAN y redes VPN como Hamachi. Admite perfiles Público, Privado y Dominio. Lee tu M3U y permite elegir qué ven todos los dispositivos, con calidad automática o manual. Puedes **Ver yo** en un reproductor privado o **Emitir** para los espectadores. La emisión por sí sola no muestra vídeo ni reproduce sonido en el ordenador servidor.
 
+## Novedades de esta rama (`feature/firetv-deteccion`)
+
+**Televisores**
+
+- Detección en la red de Chromecast y Fire TV, también cuando cambian de dirección.
+- La misma emisión puede verse en varios televisores a la vez; cada uno se añade y se detiene por separado, y al pulsar **Emitir** se envía a los que usaste.
+- El Chromecast deja de pararse en títulos con subtítulos: sus listas van sin la marca de fecha que lo detenía, y la emisión guarda 60 segundos de margen en lugar de 12.
+- Si un Chromecast se sigue parando, se le baja la calidad solo, sin tocar la emisión de los demás.
+- Un televisor que no responde se avisa y no recibe nada; un Fire TV en reposo no se enciende.
+
+**Catálogo**
+
+- TV, películas, series y temporadas se abren sin esperas.
+- Ficha de películas y series con sinopsis, reparto, carátula e imágenes del proveedor.
+- La tarjeta de una serie muestra la misma carátula que su ficha y se abre pulsando en cualquier punto de ella.
+
+**Reproducción y panel**
+
+- Los subtítulos siguen el reloj del vídeo y se muestran completos.
+- Los directos arrancan antes, y un título que termina ya no se confunde con un corte.
+- Un panel abierto avisa si Localcast se ha cerrado y se recupera al reiniciarlo.
+
 ## Primer uso
 
 1. Necesitas Node.js 22.13 o posterior; se recomienda una versión LTS. Puedes importar tu M3U desde cualquier carpeta en **Ajustes → Seleccionar archivo M3U**, o pegar su enlace en **Enlace de la lista M3U → Descargar e importar**. Las listas que ya estén en la carpeta del proyecto también siguen disponibles.
@@ -36,9 +58,14 @@ Si rechazas UAC, el catálogo y **Ver yo** siguen funcionando; **Emitir** permit
 
 El auxiliar retira su regla al detener, terminar el contenido, salir o detectar que el servidor murió. También limpia el antiguo bloqueo de perfiles públicos si existe de una versión anterior. Si desaparece el auxiliar, el servidor cierra el acceso y detiene la señal. Un cierre forzado del auxiliar o un apagón puede dejar reglas pendientes: el siguiente arranque autorizado las comprueba y retira.
 
-## Chromecast
+## Chromecast y Fire TV
 
-En **Tu emisión**, despliega **Chromecast**, pulsa **Buscar aparatos** o escribe la IP del aparato y pulsa **Enviar al televisor** mientras emites. El envío sigue los cambios de contenido y de audio, y termina al detener la emisión. No necesita reglas de firewall adicionales. Consulta [uso, seguridad y límites](docs/CHROMECAST.md).
+En **Tu emisión**, despliega **Chromecast / Fire TV**: los aparatos se buscan solos al abrirlo. Elige uno (o escribe su IP) y pulsa **Enviar al televisor** mientras emites. El envío sigue los cambios de contenido y de audio, y termina al detener la emisión. No necesita reglas de firewall adicionales.
+
+- **Chromecast:** no hay que configurar nada.
+- **Fire TV:** activa la **Depuración ADB** en las opciones para desarrolladores, acepta el aviso del televisor la primera vez e instala **VLC** (sin él se usa el navegador Silk).
+
+Un Chromecast no informa de si la pantalla está apagada: si sigue alimentado, recibe la emisión. Consulta [uso, seguridad y límites](docs/CHROMECAST.md) y [los códigos de aviso](docs/ERRORES.md).
 
 ## Televisores Samsung
 

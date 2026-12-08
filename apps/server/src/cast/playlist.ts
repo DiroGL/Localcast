@@ -1,4 +1,12 @@
 /**
+ * A video or audio list for a television. With a date on every piece a Chromecast played a few
+ * seconds and stopped, over and over; without them it played through. The dates only line up
+ * subtitles, which a television is not sent.
+ */
+export const castMediaPlaylist = (playlist: string) =>
+  playlist.replace(/^#EXT-X-PROGRAM-DATE-TIME:.*\r?\n/gm, '');
+
+/**
  * Master playlist for a Chromecast. An old receiver stayed buffering with the full adaptive list
  * from a 1080p broadcast and played it once reduced to 720p, so it gets one video variant and one
  * audio track. The exact limit is not established: the 720p variant can declare level 4.2 too.

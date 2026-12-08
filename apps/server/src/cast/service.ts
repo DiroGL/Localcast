@@ -20,6 +20,8 @@ export interface CastSource {
   generation: string | null;
   audio: number | null;
   title: string;
+  /** Height of the best quality the broadcast offers, once it is known. */
+  height?: number;
   /** Viewer server origin that this receiver can reach, if one is open. */
   baseUrl: (address: string) => string | null;
 }
@@ -46,6 +48,14 @@ interface Session {
   wanted: string | null;
   loaded: string | null;
   queue: Promise<void>;
+  /** Whether this load has played; what comes before is the normal wait to start. */
+  played: boolean;
+  stalled: boolean;
+  /** When each recent stop-and-go began. */
+  stalls: number[];
+  stuck: NodeJS.Timeout | null;
+  /** Why the quality is not the one that was asked for. */
+  note: string;
 }
 
 const versionOf = (source: CastSource, address: string) =>
@@ -64,7 +74,7 @@ const MESSAGES: Record<CastPhase, string> = {
   error: '',
 };
 
-/** One cast session at a time. It follows the broadcast until either side ends it. */
+/** The session of one television. It follows the broadcast until either side ends it. */
 export class CastService extends EventEmitter {
   state: CastState = { phase: 'idle', device: null, quality: 720, message: MESSAGES.idle };
   private session: Session | null = null;
@@ -72,7 +82,11 @@ export class CastService extends EventEmitter {
   constructor(
     private readonly source: () => CastSource,
     private readonly connect: (address: string, device: CastDevice) => Promise<CastReceiver>,
-    private readonly options: { retryMs?: number } = {},
+    private readonly options: {
+      retryMs?: number;
+      /** How much stopping means the television cannot keep up with this quality. */
+      struggle?: { stalls: number; windowMs: number; stuckMs: number };
+    } = {},
   ) {
     super();
   }
@@ -117,6 +131,11 @@ export class CastService extends EventEmitter {
       client: null,
       wanted: null,
       loaded: null,
+      played: false,
+      stalled: false,
+      stalls: [],
+      stuck: null,
+      note: '',
       queue: previous ? this.release(previous) : Promise.resolve(),
     };
     this.state = { ...this.state, quality: maxHeight };
@@ -141,6 +160,7 @@ export class CastService extends EventEmitter {
     }
     if (version === session.wanted) return;
     session.wanted = version;
+    this.settle(session);
     session.queue = session.queue.then(() => this.load(session, version));
   }
 
@@ -180,15 +200,55 @@ export class CastService extends EventEmitter {
     }
   }
 
+  /** Forgets what is known about how the current load is going. */
+  private settle(session: Session) {
+    if (session.stuck) clearTimeout(session.stuck);
+    session.stuck = null;
+    session.played = session.stalled = false;
+    session.stalls = [];
+  }
+
+  /** A television that keeps stopping, or never gets going again, is given less to carry. */
+  private struggle(session: Session) {
+    const limits = this.options.struggle ?? { stalls: 4, windowMs: 60000, stuckMs: 15000 };
+    if (!session.played || session.stalled) return;
+    session.stalled = true;
+    const now = Date.now();
+    session.stalls = [...session.stalls.filter((at) => now - at < limits.windowMs), now];
+    if (session.stalls.length >= limits.stalls) this.lower(session);
+    else session.stuck = setTimeout(() => this.lower(session), limits.stuckMs);
+  }
+
+  private lower(session: Session) {
+    if (this.session !== session) return;
+    const current = Math.min(session.maxHeight, this.source().height ?? session.maxHeight);
+    const next = [...CAST_QUALITIES].reverse().find((height) => height < current);
+    this.settle(session);
+    if (!next) return;
+    session.maxHeight = next;
+    session.note = ` Calidad bajada a ${next}p porque el televisor se paraba.`;
+    this.state = { ...this.state, quality: next };
+    session.wanted = null;
+    this.sync();
+    this.emit('state');
+  }
+
   private watch(session: Session, client: CastReceiver) {
     const current = () => this.session === session;
     client.on('player', (status: PlayerStatus) => {
       if (!current()) return;
       // Failures of a retired playlist are expected while the broadcast changes.
       const upToDate = session.wanted === versionOf(this.source(), session.device.address);
-      if (status.state === 'PLAYING') this.update('playing');
-      else if (status.state === 'BUFFERING') this.update('buffering');
-      else if (status.state === 'PAUSED') this.update('paused');
+      if (status.state === 'PLAYING') {
+        if (session.stuck) clearTimeout(session.stuck);
+        session.stuck = null;
+        session.played = true;
+        session.stalled = false;
+        this.update('playing', MESSAGES.playing + session.note);
+      } else if (status.state === 'BUFFERING') {
+        this.update('buffering', MESSAGES.buffering + session.note);
+        if (upToDate) this.struggle(session);
+      } else if (status.state === 'PAUSED') this.update('paused');
       else if (status.idleReason === 'CANCELLED')
         void this.end('idle', 'El envío se detuvo desde el Chromecast.');
       else if (status.idleReason === 'ERROR' && upToDate && session.wanted)
@@ -217,6 +277,7 @@ export class CastService extends EventEmitter {
     const session = this.session;
     if (!session) return;
     this.update(phase, message);
+    this.settle(session);
     this.session = null;
     await this.release(session);
   }
@@ -224,6 +285,58 @@ export class CastService extends EventEmitter {
   async stop(message = MESSAGES.idle) {
     if (this.session) await this.end('idle', message);
     else this.update('idle', message);
+  }
+
+  async close() {
+    await this.stop();
+  }
+}
+
+/** The same broadcast can play on several televisions at once, one session each. */
+export class CastGroup extends EventEmitter {
+  private readonly services = new Map<string, CastService>();
+
+  constructor(private readonly create: () => CastService) {
+    super();
+  }
+
+  /** Every television sent to since the server started, in that order. */
+  get states(): CastState[] {
+    return [...this.services.values()].map((service) => service.state);
+  }
+
+  start(device: CastDevice, maxHeight?: number) {
+    let service = this.services.get(device.address);
+    if (!service) {
+      service = this.create();
+      service.on('state', () => this.emit('state'));
+    }
+    // Throws before the television is listed.
+    service.start(device, maxHeight);
+    this.services.set(device.address, service);
+    this.emit('state');
+  }
+
+  private receiving(peer: string | undefined) {
+    return [...this.services.values()].find((service) => service.allows(peer));
+  }
+
+  allows(peer: string | undefined) {
+    return Boolean(this.receiving(peer));
+  }
+
+  maxHeight(peer: string | undefined) {
+    return this.receiving(peer)?.maxHeight ?? 720;
+  }
+
+  sync() {
+    for (const service of this.services.values()) service.sync();
+  }
+
+  /** One television, or all of them when no address is given. */
+  async stop(address?: string) {
+    const chosen = address ? [this.services.get(address)] : [...this.services.values()];
+    await Promise.all(chosen.map((service) => service?.stop()));
   }
 
   async close() {

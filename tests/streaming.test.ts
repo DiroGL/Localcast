@@ -52,7 +52,8 @@ test('one source feeds all aligned HLS outputs with bounded fragment retention',
   assert.equal(args.filter((a) => a === channel.url).length, 1);
   assert.ok(args.includes('-re'));
   assert.equal(args[args.indexOf('-readrate_catchup') + 1], '1');
-  assert.equal(args[args.indexOf('-hls_list_size') + 1], '6');
+  // 60 s of pieces: a television that hesitates still finds its place in the list.
+  assert.equal(args[args.indexOf('-hls_list_size') + 1], '30');
   assert.ok(
     args.includes(
       'v:0,agroup:audio,name:720p v:1,agroup:audio,name:480p v:2,agroup:audio,name:360p a:0,agroup:audio,name:audio0,language:und,default:yes',

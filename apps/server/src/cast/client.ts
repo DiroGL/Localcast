@@ -13,7 +13,7 @@ const NS = {
   media: 'urn:x-cast:com.google.cast.media',
 };
 const UNREACHABLE =
-  'E803 · No se pudo conectar con el Chromecast. Comprueba su dirección y la red.';
+  'E803 · El Chromecast no responde. Comprueba que está encendido y en la misma red.';
 const REJECTED = 'E804 · El Chromecast no pudo reproducir la emisión. Prueba una calidad menor.';
 
 export type CastTransport = (host: string, port: number, signal: AbortSignal) => Promise<Duplex>;
@@ -85,11 +85,12 @@ export class CastClient extends EventEmitter {
     host: string,
     port = CAST_PORT,
     transport: CastTransport = tlsTransport,
-    { timeoutMs = 15000, heartbeatMs = 5000 } = {},
+    { timeoutMs = 15000, heartbeatMs = 5000, connectMs = 5000 } = {},
   ) {
     let socket: Duplex;
     try {
-      socket = await transport(host, port, AbortSignal.timeout(timeoutMs));
+      // A television that is off does not answer at all, so there is no point in waiting long.
+      socket = await transport(host, port, AbortSignal.timeout(Math.min(timeoutMs, connectMs)));
     } catch {
       throw new Error(UNREACHABLE);
     }

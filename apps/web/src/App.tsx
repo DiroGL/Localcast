@@ -121,6 +121,7 @@ export function App() {
   useEffect(() => {
     let token = '';
     let lost = false;
+    let notice: number | undefined;
     get<Bootstrap>('/api/bootstrap')
       .then((result) => {
         token = result.token;
@@ -143,11 +144,14 @@ export function App() {
         setStatus(value);
       };
       // The browser keeps retrying by itself; meanwhile nothing on the panel would work.
+      // A short cut reconnects at once and must not take the panel down with it.
       events.onerror = () => {
         lost = true;
-        setOffline(true);
+        notice ??= window.setTimeout(() => setOffline(true), 2000);
       };
       events.onopen = () => {
+        window.clearTimeout(notice);
+        notice = undefined;
         if (!lost) return;
         void get<Bootstrap>('/api/bootstrap')
           .then((result) => {
@@ -167,6 +171,7 @@ export function App() {
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', restore);
     return () => {
+      window.clearTimeout(notice);
       events.close();
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', restore);
@@ -563,7 +568,7 @@ export function App() {
                 )}
               </div>
               <CastPanel
-                cast={status.cast}
+                casts={status.casts}
                 phase={status.stream.phase}
                 post={post}
                 onError={(message) => announce(message, true)}

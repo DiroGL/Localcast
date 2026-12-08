@@ -53,10 +53,10 @@ import { PanelLifecycle } from './panel-lifecycle.js';
 import { PlaylistStore, MAX_PLAYLIST_BYTES } from './playlist-store.js';
 import { CatchupService } from './catchup.js';
 import { AssistantService } from './assistant/service.js';
-import { CastService, castBaseUrl } from './cast/service.js';
+import { CastGroup, CastService, castBaseUrl } from './cast/service.js';
 import { CastClient } from './cast/client.js';
 import { castAccess } from './cast/http.js';
-import { castMasterPlaylist } from './cast/playlist.js';
+import { castMasterPlaylist, castMediaPlaylist } from './cast/playlist.js';
 import { findTelevisions } from './cast/discovery.js';
 import { FireTvClient } from './cast/firetv.js';
 import { loadAdbKey } from './cast/adb.js';
@@ -122,7 +122,7 @@ function status(): AppStatus {
     viewers: viewerEvents.size,
     viewerUrl,
     viewerUrls,
-    cast: cast.state,
+    casts: casts.states,
     importing: importing || uploading,
     importError,
     testMode: TEST_MODE,
@@ -192,7 +192,7 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
       res.end();
       return;
     }
-    const access = castAccess((peer) => cast.allows(peer), req, res, url.pathname);
+    const access = castAccess((peer) => casts.allows(peer), req, res, url.pathname);
     if (access === 'handled') return;
     if (req.method !== 'GET' && access !== 'cast') {
       json(res, { error: 'Método no permitido.' }, 405);
@@ -265,10 +265,12 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
         const text =
           name === 'cast.m3u8'
             ? castMasterPlaylist(await engine.playlist('master.m3u8'), {
-                maxHeight: cast.maxHeight,
+                maxHeight: casts.maxHeight(req.socket.remoteAddress),
                 audio: engine.state.playback?.audio ?? null,
               })
-            : await engine.playlist(name);
+            : access === 'cast'
+              ? castMediaPlaylist(await engine.playlist(name))
+              : await engine.playlist(name);
         res.writeHead(200, {
           'Content-Type': 'application/vnd.apple.mpegurl',
           'Cache-Control': 'no-store',
@@ -406,30 +408,35 @@ const coordinator = new Coordinator(
   closeViewers,
   TEST_MODE,
 );
-const cast = new CastService(
-  () => ({
-    active: coordinator.active,
-    phase: engine.state.phase,
-    generation: engine.state.generation,
-    audio: engine.state.playback?.audio ?? null,
-    title: engine.state.channel?.name ?? 'Localcast',
-    baseUrl: (address) =>
-      castBaseUrl(
-        address,
-        (TEST_MODE ? loopbackNetworks(process.env.LOCALCAST_TEST_INTERFACES) : networks()).filter(
-          (network) => viewerServers.has(network.address),
-        ),
-        VIEWER_PORT,
-      ),
-  }),
-  async (address, device) =>
-    device.kind === 'firetv'
-      ? new FireTvClient(address, loadAdbKey(resolve(DATA, 'adb-key.pem')))
-      : CastClient.connect(address),
+const casts = new CastGroup(
+  () =>
+    new CastService(
+      () => ({
+        active: coordinator.active,
+        phase: engine.state.phase,
+        generation: engine.state.generation,
+        audio: engine.state.playback?.audio ?? null,
+        title: engine.state.channel?.name ?? 'Localcast',
+        height: engine.state.variants[0]?.height,
+        baseUrl: (address) =>
+          castBaseUrl(
+            address,
+            (TEST_MODE
+              ? loopbackNetworks(process.env.LOCALCAST_TEST_INTERFACES)
+              : networks()
+            ).filter((network) => viewerServers.has(network.address)),
+            VIEWER_PORT,
+          ),
+      }),
+      async (address, device) =>
+        device.kind === 'firetv'
+          ? new FireTvClient(address, loadAdbKey(resolve(DATA, 'adb-key.pem')))
+          : CastClient.connect(address),
+    ),
 );
-cast.on('state', broadcast);
+casts.on('state', broadcast);
 coordinator.on('state', () => {
-  cast.sync();
+  casts.sync();
   broadcast();
 });
 const localCoordinator = new Coordinator(
@@ -893,7 +900,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       const interfaces = TEST_MODE ? [] : networks().filter(managementNetwork);
       json(res, { devices: await findTelevisions(interfaces.map((network) => network.address)) });
     } else if (path === '/api/cast/start') {
-      cast.start(
+      casts.start(
         {
           address: String(input.address ?? '').trim(),
           name: String(input.name || 'Chromecast').slice(0, 80),
@@ -903,7 +910,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       );
       json(res, { ok: true }, 202);
     } else if (path === '/api/cast/stop') {
-      await cast.stop();
+      await casts.stop(typeof input.address === 'string' ? input.address : undefined);
       json(res, status());
     } else if (path === '/api/stop') {
       await coordinator.stop();
@@ -985,7 +992,7 @@ async function shutdown() {
   await assistant.close();
   await initialization;
   if (worker) await worker.terminate();
-  await cast.close();
+  await casts.close();
   await coordinator.stop();
   await legacyHls.close();
   await localCoordinator.stop();

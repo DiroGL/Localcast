@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CastService, castBaseUrl, type CastSource } from '../apps/server/src/cast/service.js';
+import {
+  CastGroup,
+  CastService,
+  castBaseUrl,
+  type CastSource,
+} from '../apps/server/src/cast/service.js';
 import { CastClient } from '../apps/server/src/cast/client.js';
 import { describeError } from '../packages/shared/src/errors.js';
 import { fakeChromecast, until } from './helpers/fake-chromecast.js';
@@ -17,6 +22,7 @@ async function setup() {
     audio: 1 as number | null,
     title: 'Canal uno',
     reachable: true,
+    height: 720,
   };
   let connections = 0;
   const cast = new CastService(
@@ -28,7 +34,7 @@ async function setup() {
       connections++;
       return CastClient.connect(address, 8009, fake.transport, { timeoutMs: 1000 });
     },
-    { retryMs: 20 },
+    { retryMs: 20, struggle: { stalls: 3, windowMs: 5000, stuckMs: 150 } },
   );
   const playing = async () => {
     cast.start(device);
@@ -152,6 +158,41 @@ test('a receiver that never leaves buffering stays visible as buffering', async 
   await f.finish();
 });
 
+/** One stop-and-go of the receiver, long enough to be seen and too short to count as stuck. */
+async function stall(f: Awaited<ReturnType<typeof setup>>) {
+  f.fake.player('BUFFERING');
+  await until(() => f.cast.state.phase === 'buffering');
+  f.fake.player('PLAYING');
+  await until(() => f.cast.state.phase === 'playing');
+}
+
+test('a television that keeps stopping is sent a lower quality by itself', async () => {
+  const f = await setup();
+  f.cast.start(device, 1080);
+  await until(() => f.cast.state.phase === 'playing');
+  await stall(f);
+  await stall(f);
+  assert.equal(f.fake.loads().length, 1, 'two stops are not yet a pattern');
+  f.fake.player('BUFFERING');
+  // 720 is already the best this broadcast has, so the next real step down is 480.
+  await until(() => f.fake.loads().length === 2 && f.cast.state.phase === 'playing');
+  assert.equal(f.cast.state.quality, 480);
+  assert.match(f.cast.state.message, /480p/);
+  // Nothing lower to offer: it is left alone instead of being reloaded for ever.
+  for (let i = 0; i < 4; i++) await stall(f);
+  assert.equal(f.fake.loads().length, 2);
+  await f.finish();
+});
+
+test('a television stuck loading is also sent a lower quality', async () => {
+  const f = await setup();
+  await f.playing();
+  f.fake.player('BUFFERING');
+  await until(() => f.fake.loads().length === 2 && f.cast.state.phase === 'playing');
+  assert.equal(f.cast.state.quality, 480);
+  await f.finish();
+});
+
 test('stopping while still connecting never loads video', async () => {
   const f = await setup();
   f.cast.start(device);
@@ -181,4 +222,44 @@ test('the playlist address uses the open interface that shares the receiver subn
   assert.equal(castBaseUrl('198.51.100.10', [vpn, lan], 3001), null);
   assert.equal(castBaseUrl('192.0.2.2', [lan], 3001), null, 'the server itself is not a receiver');
   assert.equal(castBaseUrl('192.0.2.10', [], 3001), null);
+});
+
+test('the same broadcast plays on two televisions, each with its own quality and stop', async () => {
+  const fakes = new Map([
+    ['192.0.2.10', await fakeChromecast()],
+    ['192.0.2.11', await fakeChromecast()],
+  ]);
+  const casts = new CastGroup(
+    () =>
+      new CastService(
+        () => ({
+          active: true,
+          phase: 'live',
+          generation: 'one',
+          audio: 1,
+          title: 'Canal uno',
+          baseUrl: () => 'http://192.0.2.2:3001',
+        }),
+        (address) =>
+          CastClient.connect(address, 8009, fakes.get(address)!.transport, { timeoutMs: 1000 }),
+      ),
+  );
+  const phases = () => casts.states.map((state) => `${state.device!.name} ${state.phase}`);
+  casts.start({ address: '192.0.2.10', name: 'Salón' }, 480);
+  casts.start({ address: '192.0.2.11', name: 'Cocina' }, 1080);
+  await until(() => phases().join() === 'Salón playing,Cocina playing');
+  assert.equal(casts.maxHeight('::ffff:192.0.2.10'), 480);
+  assert.equal(casts.maxHeight('192.0.2.11'), 1080);
+  assert.equal(casts.allows('192.0.2.12'), false);
+
+  await casts.stop('192.0.2.10');
+  assert.deepEqual(phases(), ['Salón idle', 'Cocina playing']);
+  assert.equal(casts.allows('192.0.2.10'), false);
+  assert.equal(casts.allows('192.0.2.11'), true);
+
+  await casts.close();
+  assert.deepEqual(phases(), ['Salón idle', 'Cocina idle']);
+  assert.throws(() => casts.start({ address: 'televisor.local', name: 'Otro' }), /^Error: E801/);
+  assert.equal(casts.states.length, 2);
+  for (const fake of fakes.values()) await fake.close();
 });

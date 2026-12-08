@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { get, type Bootstrap } from './api.js';
 const cache = new Map<string, { rating: string | null; expires: number }>();
+// The provider's own poster of a series, which comes with its rating.
+const posters = new Map<string, string>();
+export const providerPoster = (id: string, revision: number) => posters.get(revision + ':' + id);
 // Asked for once: bootstrap counts the whole catalogue, and the server answers nothing else
 // meanwhile.
 let token: Promise<string> | null = null;
@@ -46,15 +49,17 @@ export function useProviderRatings(ids: string[], revision: number, disabled: bo
     if (disabled || !missing.length) return () => abort.abort();
     const load = async () => {
       try {
-        const result = await askAssistant<{ ratings?: Record<string, unknown> }>(
-          'ratings',
-          { ids: missing.slice(0, 100) },
-          abort.signal,
-        );
+        const result = await askAssistant<{
+          ratings?: Record<string, unknown>;
+          posters?: Record<string, unknown>;
+        }>('ratings', { ids: missing.slice(0, 100) }, abort.signal);
         if (abort.signal.aborted) return;
         for (const id of missing) {
           const value = result.ratings?.[id];
           const rating = typeof value === 'string' ? value : null;
+          const poster = result.posters?.[id];
+          if (typeof poster === 'string') posters.set(revision + ':' + id, poster);
+          if (posters.size > 2048) posters.delete(posters.keys().next().value!);
           current[id] = rating;
           cache.set(revision + ':' + id, {
             rating,

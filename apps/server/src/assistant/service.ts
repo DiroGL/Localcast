@@ -658,6 +658,7 @@ export class AssistantService {
     try {
       return await this.provider.withBudget(async () => {
         const ratings: Record<string, string | null> = Object.create(null);
+        const posters: Record<string, string> = Object.create(null);
         for (const id of new Set(value.ids as string[])) {
           combined.throwIfAborted();
           const series = this.catalog.series(id, this.hideAdult());
@@ -671,8 +672,9 @@ export class AssistantService {
             continue;
           const item = series || { ...channel!, itemType: 'channel' as const };
           try {
-            ratings[id] =
-              (await this.provider.metadata(item, this.hideAdult(), combined))?.rating || null;
+            const meta = await this.provider.metadata(item, this.hideAdult(), combined);
+            ratings[id] = meta?.rating || null;
+            if (series && meta?.cover) posters[id] = meta.cover;
           } catch {
             combined.throwIfAborted();
             ratings[id] = null;
@@ -680,7 +682,7 @@ export class AssistantService {
         }
         if (epoch !== this.epoch || revision !== this.revision())
           throw new Error('La biblioteca ha cambiado.');
-        return { ratings };
+        return { ratings, posters };
       });
     } finally {
       this.active.delete(controller);

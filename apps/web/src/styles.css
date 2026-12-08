@@ -2710,6 +2710,13 @@ input {
   width: auto;
   min-height: 0;
 }
+.cast-session {
+  display: grid;
+  gap: 5px;
+}
+.cast-session > button {
+  justify-self: start;
+}
 .cast-device {
   margin: 0;
   font-size: 13px;

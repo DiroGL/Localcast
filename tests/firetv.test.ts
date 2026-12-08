@@ -24,7 +24,11 @@ function frame(command: string, arg0: number, arg1: number, data: Buffer = Buffe
 }
 
 /** A device that speaks enough of the ADB protocol to authorise and run shell commands. */
-async function fakeFireTv({ accept = true, packages = ['org.videolan.vlc'] } = {}) {
+async function fakeFireTv({
+  accept = true,
+  packages = ['org.videolan.vlc'],
+  wakefulness = 'Awake',
+} = {}) {
   const commands: string[] = [];
   let trusted = false;
   const sockets = new Set<Socket>();
@@ -59,9 +63,12 @@ async function fakeFireTv({ accept = true, packages = ['org.videolan.vlc'] } = {
           commands.push(shell);
           const output = shell.startsWith('pm list packages')
             ? packages.map((name) => `package:${name}\n`).join('')
-            : shell === 'wm size'
-              ? 'Physical size: 1280x720\n'
-              : 'ok\n';
+            : shell === 'dumpsys power'
+              ? `  mWakefulness=${wakefulness}
+`
+              : shell === 'wm size'
+                ? 'Physical size: 1280x720\n'
+                : 'ok\n';
           socket.write(frame('OKAY', 50, arg0));
           socket.write(frame('WRTE', 50, arg0, Buffer.from(output)));
           socket.write(frame('CLSE', 50, arg0));
@@ -141,6 +148,13 @@ test('an unanswered authorisation prompt and a closed port explain what to do', 
   await assert.rejects(clientFor(fake.port, 300).launch(), /^Error: E806/);
   fake.close();
   await assert.rejects(clientFor(fake.port, 300).launch(), /^Error: E805/);
+});
+
+test('a sleeping Fire TV is reported and left asleep', async () => {
+  const fake = await fakeFireTv({ wakefulness: 'Asleep' });
+  await assert.rejects(clientFor(fake.port).launch(), /^Error: E807/);
+  assert.deepEqual(fake.commands, ['dumpsys power']);
+  fake.close();
 });
 
 test('the public key uses the Android layout', () => {

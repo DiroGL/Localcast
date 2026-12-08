@@ -198,7 +198,8 @@ export interface CastState {
   message: string;
 }
 export interface AppStatus {
-  cast: CastState;
+  /** One entry per television sent to. */
+  casts: CastState[];
   stream: StreamState;
   local: StreamState;
   firewall: FirewallState;

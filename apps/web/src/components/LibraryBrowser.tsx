@@ -28,7 +28,7 @@ import { number, folderLabel } from '../lib/text.js';
 import { CatalogImage } from './CatalogImage.js';
 import { TvGuideBrowser } from './TvGuideBrowser.js';
 import { preloadTvGuide, checkTvGuideUpdates, useTvGuideSnapshot } from '../lib/tv-guide-cache.js';
-import { useProviderRatings } from '../lib/provider-ratings.js';
+import { providerPoster, useProviderRatings } from '../lib/provider-ratings.js';
 import { ChannelCard } from './ChannelCard.js';
 import { useCatalogLayout } from '../lib/use-catalog-layout.js';
 import { TitleBackdrop, TitleDialog, TitleSheet } from './TitleSheet.js';
@@ -606,6 +606,7 @@ export function LibraryBrowser(props: Props) {
                     <SeriesCollection
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       series={item}
+                      poster={providerPoster(item.id, revision)}
                       providerRating={providerRatings[item.id]}
                       onFavorite={() => props.onFavorite(item)}
                       onOpen={() =>
@@ -694,11 +695,13 @@ export function LibraryBrowser(props: Props) {
 }
 function SeriesCollection({
   series,
+  poster,
   providerRating,
   onOpen,
   onFavorite,
 }: {
   series: SeriesCard;
+  poster?: string;
   providerRating?: string | null;
   onOpen: () => void;
   onFavorite: () => void;
@@ -706,8 +709,12 @@ function SeriesCollection({
   return (
     <article className="channel-card collection-card">
       <div className="card-top">
-        <CatalogImage url={series.logo} name={series.name} category="series" />
+        <CatalogImage url={poster ?? series.logo} name={series.name} category="series" />
         <span className="collection-badge">SERIE</span>
+        {/* The picture is most of the card, so it opens the series too. */}
+        <button className="card-details-open" onClick={onOpen} tabIndex={-1} aria-hidden="true">
+          <span>Ver temporadas</span>
+        </button>
         <button
           className={`favorite-button ${series.favorite ? 'is-favorite' : ''}`}
           onClick={onFavorite}

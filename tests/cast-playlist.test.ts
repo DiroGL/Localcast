@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { castMasterPlaylist } from '../apps/server/src/cast/playlist.js';
+import { castMasterPlaylist, castMediaPlaylist } from '../apps/server/src/cast/playlist.js';
 
 const stream = (height: number) =>
   `#EXT-X-STREAM-INF:BANDWIDTH=${height * 1000},RESOLUTION=${Math.round((height * 16) / 9)}x${height},CODECS="avc1.64002a,mp4a.40.2",AUDIO="group_audio",SUBTITLES="subs"\n${height}p/index.m3u8`;
@@ -55,4 +55,17 @@ test('video without audio stays valid and a playlist without variants is rejecte
   const silent = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\n360p/index.m3u8\n';
   assert.equal(castMasterPlaylist(silent, { maxHeight: 720, audio: null }), silent);
   assert.throws(() => castMasterPlaylist('#EXTM3U\n', { maxHeight: 720, audio: null }));
+});
+
+// Dated pieces kept a Chromecast stopping every few seconds; the dates only serve subtitles,
+// which it is not sent.
+test('a television gets the pieces without their dates', () => {
+  const piece = (index: number) => ['#EXTINF:2.002000,', `segment_00000${index}.ts`];
+  const date = '#EXT-X-PROGRAM-DATE-TIME:2000-01-01T00:00:18.000Z';
+  const head = ['#EXTM3U', '#EXT-X-MEDIA-SEQUENCE:8'];
+  const lines = (list: string[]) => [...list, ''].join('\n');
+  assert.equal(
+    castMediaPlaylist(lines([...head, date, ...piece(8), date, ...piece(9)])),
+    lines([...head, ...piece(8), ...piece(9)]),
+  );
 });

@@ -16,7 +16,7 @@ test('the broadcast pane finds a Chromecast, sends the emission, shows its state
   // A live broadcast and a television are simulated; no media or Cast traffic leaves the test.
   const withCast = (status: AppStatus): AppStatus => ({
     ...status,
-    cast,
+    casts: cast.device ? [cast] : [],
     stream: live
       ? { ...status.stream, phase: 'live', generation: 'g', variants: [] }
       : status.stream,
@@ -53,9 +53,9 @@ test('the broadcast pane finds a Chromecast, sends the emission, shows its state
     };
     await route.fulfill({ status: 202, json: { ok: true } });
   });
-  let stops = 0;
+  const stops: unknown[] = [];
   await page.route('**/api/cast/stop', async (route) => {
-    stops++;
+    stops.push(route.request().postDataJSON());
     cast = { ...cast, phase: 'idle', message: 'Sin envío al Chromecast.' };
     await route.fulfill({ json: { ok: true } });
   });
@@ -83,7 +83,7 @@ test('the broadcast pane finds a Chromecast, sends the emission, shows its state
   await panel.screenshot({ path: 'artifacts/cast-playing.png' });
 
   await panel.getByRole('button', { name: 'Detener envío' }).click();
-  await expect.poll(() => stops).toBe(1);
+  await expect.poll(() => stops).toEqual([{ address: '192.0.2.10' }]);
 
   // The last receiver is remembered, and an address can be typed when discovery finds nothing.
   await page.reload();
@@ -106,7 +106,7 @@ test('the real server protects the cast routes and refuses to send without an em
 }) => {
   expect((await request.post('/api/cast/start', { data: {} })).status()).toBe(403);
   const boot = await (await request.get('/api/bootstrap')).json();
-  expect(boot.status.cast.phase).toBe('idle');
+  expect(boot.status.casts).toEqual([]);
   const response = await request.post('/api/cast/start', {
     headers: { 'X-Localcast-Token': boot.token },
     data: { address: '127.0.0.9' },

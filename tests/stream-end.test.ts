@@ -58,6 +58,6 @@ import { holdAhead } from '../packages/streaming/src/progress.js';
 test('an encoder that outruns the broadcast is held a few seconds ahead of it', () => {
   assert.equal(holdAhead(7.9, false), false);
   assert.equal(holdAhead(8, false), true);
-  assert.equal(holdAhead(5.5, true), true, 'stays held until the margin is used');
-  assert.equal(holdAhead(5, true), false);
+  assert.equal(holdAhead(7.5, true), true, 'stays held until a second of margin is used');
+  assert.equal(holdAhead(7, true), false);
 });

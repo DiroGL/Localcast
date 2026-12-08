@@ -15,7 +15,14 @@ import { archiveId } from '../../../../packages/shared/src/catchup.js';
 import { programmeMatcher } from './programme-search.js';
 
 type Provider = { origin: string; username: string; password: string; id: string };
-type Metadata = { id: string; name: string; rating: string | null; plot: string; genre: string };
+type Metadata = {
+  id: string;
+  name: string;
+  rating: string | null;
+  plot: string;
+  genre: string;
+  cover?: string | null;
+};
 type Programme = {
   channel: string;
   title: string;
@@ -184,11 +191,39 @@ export class ProviderData {
       CREATE INDEX IF NOT EXISTS guide_time ON guide(start,end);
       CREATE TABLE IF NOT EXISTS coverage(channel TEXT PRIMARY KEY,updated INTEGER,error INTEGER);
       CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value TEXT);`);
+    // A cache written before posters were kept is asked for again.
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('meta') WHERE name='cover'").get())
+      this.db.exec(
+        "ALTER TABLE meta ADD COLUMN cover TEXT; DELETE FROM state WHERE key LIKE 'meta:%';",
+      );
+  }
+  /**
+   * The provider's list of films or series, ready to be looked up. Reading and comparing
+   * thousands of rows for every card held up the whole server while a page was drawn.
+   */
+  private indexes = new Map<
+    string,
+    { at: number; byId: Map<string, Metadata>; byName: Map<string, Metadata[]> }
+  >();
+  private index(cacheId: string, at: number, rows: Metadata[]) {
+    const byId = new Map<string, Metadata>();
+    const byName = new Map<string, Metadata[]>();
+    for (const row of rows) {
+      byId.set(row.id, row);
+      const key = titleKey(row.name);
+      const named = byName.get(key);
+      if (named) named.push(row);
+      else byName.set(key, [row]);
+    }
+    const index = { at, byId, byName };
+    this.indexes.set(cacheId, index);
+    return index;
   }
   setScope(scope: string, guideScope = scope) {
     if (this.scope === scope) return;
     this.scope = scope;
     this.sheets.clear();
+    this.indexes.clear();
     const previous = this.db.prepare("SELECT value FROM state WHERE key='scope'").get()?.value;
     const previousGuide = this.db
       .prepare("SELECT value FROM state WHERE key='guide-scope'")
@@ -636,9 +671,6 @@ export class ProviderData {
     const cacheId = createHash('sha256')
       .update(`${p.origin}:${p.username}:${p.password}:${kind}`)
       .digest('hex');
-    let rows = this.db
-      .prepare('SELECT id,name,rating,plot,genre FROM meta WHERE scope=? AND kind=? AND updated>?')
-      .all(cacheId, kind, this.clock() - 86400000) as unknown as Metadata[];
     const cachedAt = Number(
       this.db.prepare('SELECT value FROM state WHERE key=?').get(`meta:${cacheId}`)?.value || 0,
     );
@@ -653,7 +685,7 @@ export class ProviderData {
       if (!Array.isArray(data) || data.length > 100000)
         throw new Error('El proveedor no devolvió un catálogo de metadatos válido.');
       signal.throwIfAborted();
-      rows = data
+      const rows: Metadata[] = data
         .filter((x) => x && typeof x === 'object')
         .map((x) => ({
           id: String(x.series_id ?? x.stream_id ?? ''),
@@ -661,14 +693,27 @@ export class ProviderData {
           rating: providerRating(x),
           plot: clean(x.plot, 1000),
           genre: clean(x.genre, 200),
+          cover: picture(x.cover, p),
         }))
         .filter((x) => /^\d+$/.test(x.id));
       this.db.exec('BEGIN');
       try {
         this.db.prepare('DELETE FROM meta WHERE scope=? AND kind=?').run(cacheId, kind);
-        const put = this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?,?,?,?,?,?,?)');
+        const put = this.db.prepare(
+          'INSERT OR REPLACE INTO meta (scope,kind,id,name,rating,plot,genre,updated,cover) VALUES(?,?,?,?,?,?,?,?,?)',
+        );
         for (const r of rows)
-          put.run(cacheId, kind, r.id, r.name, r.rating, r.plot, r.genre, this.clock());
+          put.run(
+            cacheId,
+            kind,
+            r.id,
+            r.name,
+            r.rating,
+            r.plot,
+            r.genre,
+            this.clock(),
+            r.cover ?? null,
+          );
         this.db
           .prepare('INSERT OR REPLACE INTO state VALUES(?,?)')
           .run(`meta:${cacheId}`, String(this.clock()));
@@ -678,8 +723,20 @@ export class ProviderData {
         throw e;
       }
     }
-    if (kind === 'movies') return rows.find((x) => x.id === p.id) || null;
-    const matches = rows.filter((x) => titleKey(x.name) === titleKey(item.name));
+    const at = Number(
+      this.db.prepare('SELECT value FROM state WHERE key=?').get(`meta:${cacheId}`)?.value || 0,
+    );
+    let index = this.indexes.get(cacheId);
+    if (index?.at !== at)
+      index = this.index(
+        cacheId,
+        at,
+        this.db
+          .prepare('SELECT id,name,rating,plot,genre,cover FROM meta WHERE scope=? AND kind=?')
+          .all(cacheId, kind) as unknown as Metadata[],
+      );
+    if (kind === 'movies') return index.byId.get(p.id) || null;
+    const matches = index.byName.get(titleKey(item.name)) ?? [];
     if (matches.length > 1 && item.year) {
       const byYear = matches.filter(
         (x) => Number(/[\[(]((?:19|20)\d{2})[\])]/.exec(x.name)?.[1]) === item.year,

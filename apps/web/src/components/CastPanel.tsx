@@ -10,6 +10,24 @@ import { autoCast } from '../lib/auto-cast.js';
 
 const STORAGE = 'localcast.chromecast';
 
+type Target = CastDevice & { quality: number };
+
+const running = (state: CastState) => !['idle', 'error'].includes(state.phase);
+
+/** The televisions being sent to, which Emitir sends to again. */
+function targets(): Target[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(STORAGE) ?? '{}');
+    if (Array.isArray(value.targets)) return value.targets;
+    // Saved before several televisions were possible: only the last one was kept.
+    if (!value.address) return [];
+    const { address, name, kind, quality } = value;
+    return [{ address, name, kind, quality }];
+  } catch {
+    return [];
+  }
+}
+
 function remembered(): {
   address: string;
   name: string;
@@ -32,12 +50,12 @@ function remembered(): {
 }
 
 export function CastPanel({
-  cast,
+  casts,
   phase,
   post,
   onError,
 }: {
-  cast: CastState;
+  casts: CastState[];
   phase: StreamPhase;
   post: <T>(path: string, input?: unknown) => Promise<T>;
   onError: (message: string) => void;
@@ -54,12 +72,18 @@ export function CastPanel({
   const [devices, setDevices] = useState<CastDevice[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
-  const active = !['idle', 'error'].includes(cast.phase);
+  const sending = (value: string) =>
+    casts.some((item) => running(item) && item.device?.address === value);
+  // Shown: every television in use or failed, plus the last word of the one being chosen.
+  const shown = casts.filter(
+    (item) => item.device && (item.phase !== 'idle' || item.device.address === address.trim()),
+  );
   const [open, setOpen] = useState(false);
   // Folded to keep the broadcast pane compact; a session or a failure must stay visible.
+  const phases = casts.map((item) => item.phase).join();
   useEffect(() => {
-    if (cast.phase !== 'idle') setOpen(true);
-  }, [cast.phase]);
+    if (casts.some((item) => item.phase !== 'idle')) setOpen(true);
+  }, [phases]);
 
   const choose = (device: CastDevice) => {
     setAddress(device.address);
@@ -82,15 +106,15 @@ export function CastPanel({
       const result = await post<{ devices: CastDevice[] }>('/api/cast/discover');
       setDevices(result.devices);
       if (typed.current) return;
+      const free = result.devices.filter((item) => !sending(item.address));
       // Matching by name follows a television whose address changed after being moved.
       const same =
-        result.devices.find((item) => item.name === name) ??
-        result.devices.find((item) => item.address === address);
-      const device = same ?? result.devices[0];
+        free.find((item) => item.name === name) ?? free.find((item) => item.address === address);
+      const device = same ?? free[0];
       if (device) choose(device);
     }, setSearching);
   useEffect(() => {
-    if (open && !active && devices === null) void search();
+    if (open && devices === null) void search();
   }, [open]);
   const save = (change: object) => {
     try {
@@ -100,23 +124,39 @@ export function CastPanel({
       /* Remembering the receiver is optional. */
     }
   };
+  const deliver = async (target: Target) => {
+    await post('/api/cast/start', target);
+    // `kind` is written even when empty, so a Chromecast replaces a remembered Fire TV.
+    save({
+      ...target,
+      kind: target.kind,
+      targets: [...targets().filter((item) => item.address !== target.address), target],
+    });
+  };
   const send = () =>
+    run(
+      () =>
+        deliver({
+          address: address.trim(),
+          name: name || (kind ? 'Fire TV' : 'Chromecast'),
+          ...(kind ? { kind } : {}),
+          quality,
+        }),
+      setBusy,
+    );
+  const stop = (value: string) =>
     run(async () => {
-      const device = {
-        address: address.trim(),
-        name: name || (kind ? 'Fire TV' : 'Chromecast'),
-        ...(kind ? { kind } : {}),
-      };
-      await post('/api/cast/start', { ...device, quality });
-      // `kind` is written even when empty, so a Chromecast replaces a remembered Fire TV.
-      save({ ...device, kind, name, quality });
+      await post('/api/cast/stop', { address: value });
+      save({ targets: targets().filter((item) => item.address !== value) });
     }, setBusy);
   const armed = useRef(false);
   useEffect(() => {
     const next = autoCast(armed.current, phase);
     armed.current = next.armed;
-    // Only to a television that was already sent to once.
-    if (next.send && auto && !active && remembered().address) void send();
+    if (!next.send || !auto) return;
+    // Only to televisions that were already sent to. One that fails does not hold back the rest.
+    for (const target of targets())
+      if (!sending(target.address)) void run(() => deliver(target), setBusy);
   }, [phase]);
 
   return (
@@ -132,128 +172,119 @@ export function CastPanel({
         Chromecast / Fire TV
       </summary>
       <div className="cast-content">
-        {!active && (
-          <button className="text-button" onClick={() => void search()} disabled={searching}>
-            {searching ? <LoaderCircle className="spin" size={13} /> : <Search size={13} />}
-            {searching ? 'Buscando…' : 'Buscar aparatos'}
-          </button>
-        )}
-        {active ? (
-          <>
-            <p className="cast-device">{cast.device?.name}</p>
-            <p className="cast-message" aria-live="polite">
-              {cast.message}
+        {shown.map((item) => (
+          <div className="cast-session" key={item.device!.address}>
+            <p className="cast-device">{item.device!.name}</p>
+            <p
+              className={`cast-message ${item.phase === 'error' ? 'failed' : ''}`}
+              aria-live="polite"
+            >
+              {item.message}
             </p>
-            <button
-              className="secondary"
-              onClick={() => void run(() => post('/api/cast/stop'), setBusy)}
-              disabled={busy}
-            >
-              <Square size={13} />
-              Detener envío
-            </button>
-          </>
-        ) : (
-          <>
-            {devices && devices.length > 0 && (
-              <label>
-                <span>Aparatos encontrados</span>
-                <select
-                  value={devices.some((item) => item.address === address) ? address : ''}
-                  onChange={(event) => {
-                    const device = devices.find((item) => item.address === event.target.value);
-                    if (device) choose(device);
-                  }}
-                >
-                  <option value="" disabled>
-                    Elige un aparato
-                  </option>
-                  {devices.map((device) => (
-                    <option key={device.address} value={device.address}>
-                      {device.name} · {device.kind ? 'Fire TV' : 'Chromecast'} · {device.address}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {devices?.length === 0 && (
-              <p className="cast-message">
-                No se encontró ningún televisor. Enciéndelo, usa la misma red o escribe su
-                dirección.
-              </p>
-            )}
-            <label>
-              <span>Dirección IP del televisor</span>
-              <input
-                value={address}
-                inputMode="decimal"
-                placeholder="Ej. 192.168.1.50"
-                onChange={(event) => {
-                  setAddress(event.target.value);
-                  setName('');
-                  typed.current = true;
-                }}
-              />
-            </label>
-            <label>
-              <span>Tipo de aparato</span>
-              <select
-                value={kind ?? 'chromecast'}
-                onChange={(event) =>
-                  setKind(event.target.value === 'firetv' ? 'firetv' : undefined)
-                }
+            {running(item) && (
+              <button
+                className="secondary"
+                aria-label={`Detener envío a ${item.device!.name}`}
+                onClick={() => void stop(item.device!.address)}
+                disabled={busy}
               >
-                <option value="chromecast">Chromecast</option>
-                <option value="firetv">Fire TV</option>
-              </select>
-            </label>
-            {kind && (
-              <p className="cast-message">
-                En el Fire TV activa Opciones para desarrolladores → Depuración ADB. Con VLC
-                instalado la reproducción empieza sola.
-              </p>
+                <Square size={13} />
+                Detener envío
+              </button>
             )}
-            <label>
-              <span>Calidad en el televisor</span>
-              <select value={quality} onChange={(event) => setQuality(Number(event.target.value))}>
-                {CAST_QUALITIES.map((height) => (
-                  <option key={height} value={height}>
-                    {height}p{height === 720 ? ' · recomendada' : ''}
-                    {height === 1080 ? ' · no en Chromecast antiguos' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="cast-auto">
-              <input
-                type="checkbox"
-                checked={auto}
-                onChange={(event) => {
-                  setAuto(event.target.checked);
-                  save({ auto: event.target.checked });
-                }}
-              />
-              <span>Enviar solo al pulsar Emitir</span>
-            </label>
-            <button
-              className="secondary"
-              onClick={() => void send()}
-              disabled={!live || !address.trim() || busy}
+          </div>
+        ))}
+        <button className="text-button" onClick={() => void search()} disabled={searching}>
+          {searching ? <LoaderCircle className="spin" size={13} /> : <Search size={13} />}
+          {searching ? 'Buscando…' : 'Buscar aparatos'}
+        </button>
+        {devices && devices.length > 0 && (
+          <label>
+            <span>Aparatos encontrados</span>
+            <select
+              value={devices.some((item) => item.address === address) ? address : ''}
+              onChange={(event) => {
+                const device = devices.find((item) => item.address === event.target.value);
+                if (device) choose(device);
+              }}
             >
-              <TvMinimalPlay size={14} />
-              Enviar al televisor
-            </button>
-            {!live && <p className="cast-message">Inicia una emisión para poder enviarla.</p>}
-            {(cast.phase === 'error' || cast.device) && (
-              <p
-                className={`cast-message ${cast.phase === 'error' ? 'failed' : ''}`}
-                aria-live="polite"
-              >
-                {cast.message}
-              </p>
-            )}
-          </>
+              <option value="" disabled>
+                Elige un aparato
+              </option>
+              {devices.map((device) => (
+                <option key={device.address} value={device.address}>
+                  {device.name} · {device.kind ? 'Fire TV' : 'Chromecast'} · {device.address}
+                  {sending(device.address) ? ' · enviando' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
+        {devices?.length === 0 && (
+          <p className="cast-message">
+            No se encontró ningún televisor. Enciéndelo, usa la misma red o escribe su dirección.
+          </p>
+        )}
+        <label>
+          <span>Dirección IP del televisor</span>
+          <input
+            value={address}
+            inputMode="decimal"
+            placeholder="Ej. 192.168.1.50"
+            onChange={(event) => {
+              setAddress(event.target.value);
+              setName('');
+              typed.current = true;
+            }}
+          />
+        </label>
+        <label>
+          <span>Tipo de aparato</span>
+          <select
+            value={kind ?? 'chromecast'}
+            onChange={(event) => setKind(event.target.value === 'firetv' ? 'firetv' : undefined)}
+          >
+            <option value="chromecast">Chromecast</option>
+            <option value="firetv">Fire TV</option>
+          </select>
+        </label>
+        {kind && (
+          <p className="cast-message">
+            En el Fire TV activa Opciones para desarrolladores → Depuración ADB. Con VLC instalado
+            la reproducción empieza sola.
+          </p>
+        )}
+        <label>
+          <span>Calidad en el televisor</span>
+          <select value={quality} onChange={(event) => setQuality(Number(event.target.value))}>
+            {CAST_QUALITIES.map((height) => (
+              <option key={height} value={height}>
+                {height}p{height === 720 ? ' · recomendada' : ''}
+                {height === 1080 ? ' · no en Chromecast antiguos' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="cast-auto">
+          <input
+            type="checkbox"
+            checked={auto}
+            onChange={(event) => {
+              setAuto(event.target.checked);
+              save({ auto: event.target.checked });
+            }}
+          />
+          <span>Enviar solo al pulsar Emitir</span>
+        </label>
+        <button
+          className="secondary"
+          onClick={() => void send()}
+          disabled={!live || !address.trim() || sending(address.trim()) || busy}
+        >
+          <TvMinimalPlay size={14} />
+          Enviar al televisor
+        </button>
+        {!live && <p className="cast-message">Inicia una emisión para poder enviarla.</p>}
       </div>
     </details>
   );

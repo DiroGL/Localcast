@@ -5,6 +5,7 @@ import { adbShell } from './adb.js';
 
 const VLC = 'org.videolan.vlc';
 const SILK = 'com.amazon.cloud9';
+const ASLEEP = 'E807 · El Fire TV está apagado o en reposo. Enciéndelo y vuelve a pulsar Enviar.';
 const REJECTED =
   'E804 · El Fire TV no pudo abrir la emisión. Instala VLC en el Fire TV y reintenta.';
 
@@ -30,6 +31,9 @@ export class FireTvClient extends EventEmitter {
   }
 
   async launch() {
+    // Sending must not switch a television on: a screensaver counts as on, sleep does not.
+    if (/mWakefulness=(?:Asleep|Dozing)/.test(await this.shell('dumpsys power')))
+      throw new Error(ASLEEP);
     const installed = await this.shell(`pm list packages ${VLC}`);
     this.player = installed.split(/\r?\n/).includes(`package:${VLC}`) ? VLC : SILK;
     await this.shell('input keyevent KEYCODE_WAKEUP');

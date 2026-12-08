@@ -23,7 +23,9 @@ Límites: ADB no informa de la reproducción, así que «Reproduciendo» signifi
 
 ## Comportamiento
 
-- Un solo Chromecast a la vez. Enviar a otro sustituye el envío anterior.
+- Se puede enviar a varios televisores a la vez; cada uno se añade y se detiene por separado.
+- Si un Chromecast se para varias veces en un minuto, o lleva 15 s cargando, se le envía solo la calidad inmediatamente inferior (sin tocar la emisión). No vuelve a subir hasta que envíes de nuevo.
+- Un televisor que no responde no recibe nada y se avisa (E803/E805). Un Fire TV en reposo tampoco, y no se le enciende (E807). Un Chromecast no informa de si la pantalla está apagada: si sigue alimentado, recibe la emisión.
 - Al cambiar de contenido, reintentar o recuperar la señal (nueva `generation`), o al cambiar la pista de audio, se vuelve a cargar solo.
 - Si otra app usa el televisor o se detiene desde el móvil, Localcast termina el envío y no cierra la app ajena. No vuelve a enviar hasta que lo pidas.
 - Si se pierde la conexión se muestra E803; hay que pulsar de nuevo **Enviar al televisor**.
