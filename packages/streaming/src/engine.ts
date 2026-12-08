@@ -714,6 +714,18 @@ export class StreamEngine extends EventEmitter {
         encodedUntil: playback.encodedUntil,
       })
     ) {
+      // A source without a declared length leaves FFmpeg waiting after the last frame. The
+      // broadcast clock stays 2 s behind what is prepared, hence the wider position margin.
+      if (
+        playback.seekable &&
+        playback.duration &&
+        playback.duration - playback.encodedUntil <= 1 &&
+        playback.duration - playback.position <= 3
+      ) {
+        this.progressAt = performance.now();
+        this.emit('ended', { error: null });
+        return;
+      }
       console.warn(
         'E101',
         JSON.stringify({

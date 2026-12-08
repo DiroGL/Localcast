@@ -39,6 +39,23 @@ export function makeVariants(probe: Probe, maxHeight: number): Variant[] {
     }));
 }
 
+/** H.264 levels as [level, macroblocks a frame, macroblocks a second], lowest first. */
+const H264_LEVELS = [
+  [30, 1620, 40500],
+  [31, 3600, 108000],
+  [32, 5120, 216000],
+  [40, 8192, 245760],
+  [42, 8704, 522240],
+  [50, 22080, 589824],
+  [51, 36864, 983040],
+  [52, 36864, 2073600],
+];
+function h264Level(width: number, height: number, fps: number) {
+  const frame = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const fits = H264_LEVELS.find(([, size, rate]) => frame <= size && frame * fps <= rate);
+  return (fits ?? H264_LEVELS[H264_LEVELS.length - 1])[0];
+}
+
 export function buildHlsArgs(options: {
   channel?: PrivateChannel;
   demo?: boolean;
@@ -96,6 +113,9 @@ export function buildHlsArgs(options: {
         '-readrate_catchup',
         sourceQuality && (mode === 'vod' || (mode !== 'live' && probe.duration)) ? '1.25' : '1',
       );
+    // A live source arrives in real time, so FFmpeg's default 5 s analysis delays the first
+    // segment by that long. Keep ffprobe's size limit so both see the same tracks.
+    else args.push('-analyzeduration', '2000000', '-probesize', '5000000');
     let input = channel!.url;
     let seek = options.offset ?? 0;
     if (channel!.catchup) {
@@ -209,6 +229,9 @@ export function buildHlsArgs(options: {
         );
       if (encoder === 'h264_nvenc') args.push(`-preset:v:${i}`, 'p4', `-forced-idr:v:${i}`, '1');
       if (encoder === 'h264_qsv') args.push(`-preset:v:${i}`, 'veryfast');
+      // AMF otherwise labels every size level 4.2, which older receivers cannot play.
+      if (encoder === 'h264_amf')
+        args.push(`-level:v:${i}`, String(h264Level(variant.width, variant.height, fps)));
     });
   }
   const audios = probe.audioTracks?.length

@@ -100,3 +100,53 @@ test('local source quality preserves video without resolution, frame-rate or bit
   assert.equal(args[args.indexOf('-hls_playlist_type') + 1], 'event');
   assert.equal(args[args.indexOf('-hls_segment_type') + 1], 'fmp4');
 });
+
+test('AMF declares the H.264 level each variant needs instead of 4.2 for all of them', () => {
+  const levels = (fps: number) => {
+    const probe = { ...info, fps };
+    const variants = makeVariants(probe, 1080);
+    const args = buildHlsArgs({
+      channel,
+      probe,
+      settings,
+      variants,
+      encoder: 'h264_amf',
+      output: 'C:/output',
+    });
+    return variants.map((_, i) => args[args.indexOf(`-level:v:${i}`) + 1]);
+  };
+  assert.deepEqual(levels(25), ['40', '31', '30'], '1080p, 720p and 480p at 25 fps');
+  assert.deepEqual(levels(50), ['42', '32', '31'], '1080p, 720p and 480p at 50 fps');
+  const software = buildHlsArgs({
+    channel,
+    probe: info,
+    settings,
+    variants: makeVariants(info, 720),
+    encoder: 'libx264',
+    output: 'C:/output',
+  });
+  assert.equal(
+    software.some((arg) => arg.startsWith('-level')),
+    false,
+    'libx264 already works it out',
+  );
+});
+
+test('only unpaced live inputs shorten the analysis that delays the first segment', () => {
+  const build = (kind: PrivateChannel['kind'], sourceQuality = false) =>
+    buildHlsArgs({
+      channel: { ...channel, kind },
+      probe: { ...info, duration: kind === 'live' ? null : 120 },
+      settings,
+      variants: makeVariants(info, 720),
+      encoder: 'libx264',
+      output: 'C:/output',
+      sourceQuality,
+    });
+  const live = build('live');
+  assert.ok(live.indexOf('-analyzeduration') < live.indexOf('-i'), 'it is an input option');
+  assert.equal(live[live.indexOf('-analyzeduration') + 1], '2000000');
+  assert.equal(live[live.indexOf('-probesize') + 1], '5000000');
+  assert.equal(build('vod').includes('-analyzeduration'), false);
+  assert.equal(build('live', true).includes('-analyzeduration'), false);
+});
