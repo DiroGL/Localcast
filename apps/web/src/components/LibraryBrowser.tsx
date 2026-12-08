@@ -38,6 +38,15 @@ export interface LibraryLocation {
   seriesId?: string;
   season?: number;
 }
+// What was already on screen, so going back to it does not wait for the server. It is asked
+// for again all the same, and the keys carry the revision of the catalogue they came from.
+const KEPT = 60;
+const kept = new Map<string, LibraryPage | SeriesDetail>();
+function keep(key: string, value: LibraryPage | SeriesDetail) {
+  kept.delete(key);
+  kept.set(key, value);
+  if (kept.size > KEPT) kept.delete(kept.keys().next().value!);
+}
 function seasonLabel(number: number) {
   return number === -1 ? 'Sin temporada' : number === 0 ? 'Especiales' : `Temporada ${number}`;
 }
@@ -137,10 +146,15 @@ export function LibraryBrowser(props: Props) {
       setSeries(null);
       return;
     }
-    setSeries((current) => (current?.id === location.seriesId ? current : null));
+    const key = `${revision}:series:${location.seriesId}`;
+    const saved = kept.get(key) as SeriesDetail | undefined;
+    setSeries((current) => saved ?? (current?.id === location.seriesId ? current : null));
     const abort = new AbortController();
     get<SeriesDetail>(`/api/series/${location.seriesId}`, abort.signal)
-      .then(setSeries)
+      .then((result) => {
+        keep(key, result);
+        setSeries(result);
+      })
       .catch((error) => {
         if (error.name !== 'AbortError') setError(error.message);
       });
@@ -157,9 +171,12 @@ export function LibraryBrowser(props: Props) {
       sort,
       props.assistantResults,
     ]);
-    if (previousRequest.current !== requestKey) setData(null);
+    const changed = previousRequest.current !== requestKey;
     previousRequest.current = requestKey;
-    if (seasonsView || !pageSize) return;
+    if (seasonsView || !pageSize) {
+      if (changed) setData(null);
+      return;
+    }
     const abort = new AbortController();
     const params = new URLSearchParams({
       q: search,
@@ -172,6 +189,8 @@ export function LibraryBrowser(props: Props) {
     if (location.group) params.set('group', location.group);
     if (location.seriesId) params.set('series', location.seriesId);
     if (location.season !== undefined) params.set('season', String(location.season));
+    const path = episodesView ? '/api/catalog' : '/api/library';
+    const key = `${revision}:${path}?${params}`;
     if (props.assistantResults) {
       const items = props.assistantResults.reply.cards.map((c) =>
         'itemType' in c.item ? c.item : { ...c.item, itemType: 'channel' as const },
@@ -179,23 +198,25 @@ export function LibraryBrowser(props: Props) {
       setData({ items, total: items.length, page: 1, pages: 1, globalSearch: true });
       return () => abort.abort();
     }
-    const path = episodesView ? '/api/catalog' : '/api/library';
+    if (changed) setData((kept.get(key) as LibraryPage | undefined) ?? null);
     get<LibraryPage | CatalogPage>(`${path}?${params}`, abort.signal)
       .then((result) => {
         if (result.page > result.pages) {
           setPage(result.pages);
           return;
         }
-        if (episodesView)
-          setData({
-            ...result,
-            items: (result as CatalogPage).items.map((item) => ({
-              ...item,
-              itemType: 'channel' as const,
-            })),
-            globalSearch: false,
-          });
-        else setData(result as LibraryPage);
+        const shown: LibraryPage = episodesView
+          ? {
+              ...result,
+              items: (result as CatalogPage).items.map((item) => ({
+                ...item,
+                itemType: 'channel' as const,
+              })),
+              globalSearch: false,
+            }
+          : (result as LibraryPage);
+        keep(key, shown);
+        setData(shown);
       })
       .catch((error) => {
         if (error.name !== 'AbortError') setError(error.message);

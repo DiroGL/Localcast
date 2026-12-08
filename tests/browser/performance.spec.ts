@@ -41,3 +41,40 @@ test('idle catalog only loads nearby thumbnails and starts no playback or extern
   expect(status.local.phase).toBe('idle');
   expect(status.firewall.enabled).toBe(false);
 });
+
+test('a section seen before is shown at once, without waiting for the server again', async ({
+  page,
+}) => {
+  await mockCatalogImages(page);
+  const heading = page.locator('.results-heading h2');
+  const cards = page.locator('.catalog-grid .channel-card').first();
+  const seasons = page.locator('.season-card').first();
+  const section = (name: RegExp) =>
+    page.getByRole('navigation', { name: 'Navegación principal' }).getByRole('button', { name });
+  async function visit(timeout: number) {
+    await section(/^Películas/).click();
+    await expect(heading).toHaveText('Películas disponibles');
+    await expect(cards).toBeVisible({ timeout });
+    await section(/^Series/).click();
+    await expect(heading).toHaveText('Series disponibles');
+    await expect(page.locator('.collection-open').first()).toBeVisible({ timeout });
+    await page.locator('.collection-open').first().click();
+    await expect(seasons).toBeVisible({ timeout });
+    await seasons.click();
+    await expect(heading).toHaveText('Episodios');
+    await expect(cards).toBeVisible({ timeout });
+    await section(/^TV/).click();
+    await expect(heading).toHaveText('Canales disponibles');
+    await expect(cards).toBeVisible({ timeout });
+  }
+  await page.goto('/');
+  await expect(cards).toBeVisible({ timeout: 60000 });
+  await visit(60000);
+  // From here on the server answers late: only what the panel kept can be on screen in time.
+  await page.route(/\/api\/(library|catalog|series)\b/, async (route) => {
+    await new Promise((done) => setTimeout(done, 4000));
+    await route.continue().catch(() => {});
+  });
+  await visit(1500);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});

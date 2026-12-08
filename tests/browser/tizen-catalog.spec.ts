@@ -961,6 +961,37 @@ test('a series shows its seasons and episodes and goes on to the next one', asyn
   expect(tv.errors).toEqual([]);
 });
 
+test('a series opened before shows its seasons without asking the provider again', async ({
+  page,
+}) => {
+  const tv = await open(page, account);
+  await allChannels(page);
+  await tv.press('Back', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'Enter');
+  await expect(rowTitles(page)).toHaveText(['Comedia']);
+  await expect(cards(page).first()).toBeFocused();
+  // Keys mean something else while the loading screen still covers the section.
+  await expect(page.locator('#loading')).toHaveClass('off');
+  const asked = () =>
+    tv.requests.filter((url) => url.searchParams.get('action') === 'get_series_info').length;
+  await tv.press('Enter');
+  await expect(rowTitles(page)).toHaveText(['Temporada 1', 'Temporada 2']);
+  expect(asked()).toBe(1);
+  await tv.press('Back');
+  await expect(cards(page).first()).toBeFocused();
+  // The provider takes its time from here on: what was seen is not waited for again.
+  tv.state.delay = 60_000;
+  await tv.press('Enter');
+  await expect(rowTitles(page)).toHaveText(['Temporada 1', 'Temporada 2']);
+  expect(asked()).toBe(1);
+  // New episodes are still found: after a while it is asked for again.
+  tv.state.delay = 0;
+  await tv.press('Back');
+  await page.clock.fastForward('11:00');
+  await tv.press('Enter');
+  await expect.poll(asked).toBe(2);
+  expect(tv.errors).toEqual([]);
+});
+
 test('favourites are marked with the remote, kept on the television and played', async ({
   page,
 }) => {

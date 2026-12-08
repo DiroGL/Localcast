@@ -27,6 +27,9 @@
   var PREVIEW_REST = 900;
   // A title's page: how many others of its folder are offered, and how many names are listed.
   var SIMILAR = 20;
+  // How many opened series are remembered, and for how long.
+  var SERIES_KEPT = 20;
+  var SERIES_FRESH = 10 * 60 * 1000;
   var CAST_SHOWN = 6;
   // Cards that fit across and how tall a row is: films and series are shown as posters, and
   // channels as nearly square cards.
@@ -475,6 +478,9 @@
     var broken = {};
     // The page of a film or series that is open: the seasons of a series, and others like it.
     var detail = null;
+    // The latest series opened, so going back to one does not wait for the provider again.
+    var seen = {};
+    var seenOrder = [];
     // Which of its buttons has the cursor, and what each of them does.
     var actionAt = 0;
     var offers = [];
@@ -2124,7 +2130,19 @@
           check();
         }
       }
-      request(open, parameters, valid, done, failed);
+      var known = seen[open.series.sid];
+      if (known && Date.now() - known.at < SERIES_FRESH) {
+        done(known.data);
+        return;
+      }
+      function received(data) {
+        var sid = open.series.sid;
+        if (!seen[sid]) seenOrder.push(sid);
+        seen[sid] = { data: data, at: Date.now() };
+        if (seenOrder.length > SERIES_KEPT) delete seen[seenOrder.shift()];
+        done(data);
+      }
+      request(open, parameters, valid, received, failed);
       if (shown(open)) draw();
     }
 

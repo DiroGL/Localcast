@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react';
 import { get, type Bootstrap } from './api.js';
 const cache = new Map<string, { rating: string | null; expires: number }>();
+// Asked for once: bootstrap counts the whole catalogue, and the server answers nothing else
+// meanwhile.
+let token: Promise<string> | null = null;
+function adminToken() {
+  token ??= get<Bootstrap>('/api/bootstrap')
+    .then((boot) => boot.token)
+    .catch((error) => {
+      token = null;
+      throw error;
+    });
+  return token;
+}
 export function useProviderRatings(ids: string[], revision: number, disabled: boolean) {
   const signature = ids.join(',');
   const [ratings, setRatings] = useState<Record<string, string | null>>({});
@@ -17,13 +29,15 @@ export function useProviderRatings(ids: string[], revision: number, disabled: bo
     if (disabled || !missing.length) return () => abort.abort();
     const load = async () => {
       try {
-        const boot = await get<Bootstrap>('/api/bootstrap', abort.signal);
+        const secret = await adminToken();
         const res = await fetch('/api/assistant/ratings', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Localcast-Token': boot.token },
+          headers: { 'Content-Type': 'application/json', 'X-Localcast-Token': secret },
           body: JSON.stringify({ ids: missing.slice(0, 100) }),
           signal: abort.signal,
         });
+        // A restarted server has another token.
+        if (res.status === 403) token = null;
         if (!res.ok) throw new Error();
         const result = await res.json();
         if (abort.signal.aborted) return;
