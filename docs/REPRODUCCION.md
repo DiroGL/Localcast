@@ -75,4 +75,4 @@ La prueba de navegador comprueba también que los puntos sobrevivan a recargar, 
 
 `tests/browser/live-stability.spec.ts` bloquea durante ocho segundos los segmentos de una señal sintética para dos espectadores (React y visor TV). Comprueba que ambos esperan y continúan a velocidad 1 sin saltos superiores a medio segundo, observa otros diez segundos y verifica la resincronización manual. La versión anterior reprodujo adelantos de 3,07 y 3,88 s; la corregida pasó la prueba. También pasaron la incorporación tardía a una película y el visor LG con worker ES5 y pantalla completa CSS. Son pruebas emuladas; no demuestran el comportamiento físico de una TV ni que cualquier tirón del proveedor tenga esta causa.
 
-La segmentación de subtítulos utiliza las funciones de HLS descritas en la [documentación oficial de FFmpeg](https://ffmpeg.org/ffmpeg-formats.html#hls-2).
+Cada pista de texto se escribe en un único WebVTT que va creciendo, y Localcast corta de él un trozo por cada fragmento de vídeo, con la misma numeración y el mismo reloj. La segmentación propia de FFmpeg no sirve aquí: no publica una frase hasta que llega la siguiente.

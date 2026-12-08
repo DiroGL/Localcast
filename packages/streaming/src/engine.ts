@@ -24,6 +24,8 @@ import {
   publicPlaylist,
   addProgramDateTime,
   retimeWebVtt,
+  subtitlePlaylist,
+  sliceWebVtt,
 } from './playlists.js';
 
 export const idleState = (): StreamState => ({
@@ -67,6 +69,8 @@ export class StreamEngine extends EventEmitter {
   private checking = false;
   private reconnecting = false;
   private mediaOrigin = 0;
+  /** MPEG-TS time of the first broadcast frame, which the subtitle cues count from. */
+  private transportStart = 0;
   private playlistClocks = new Map<string, { start: number; shift: number; scale: number }>();
   constructor(
     readonly root: string,
@@ -182,16 +186,15 @@ export class StreamEngine extends EventEmitter {
     });
     this.syncHold();
   }
-  async playlist(name: string, _local = false) {
-    const path = resolve(this.hlsRoot, this.state.generation!, mediaStorageName(name));
-    let original: string;
-    try {
-      original = publicPlaylist(await readFile(path, 'utf8'));
-    } catch (error) {
-      if (name.startsWith('sub'))
-        original = '#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n';
-      else throw error;
+  async playlist(name: string, _local = false): Promise<string> {
+    if (/^sub\d+\/index\.m3u8$/.test(name)) {
+      const video = await this.playlist(`${this.state.variants[0]?.name}/index.m3u8`).catch(
+        () => '#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n',
+      );
+      return subtitlePlaylist(video);
     }
+    const path = resolve(this.hlsRoot, this.state.generation!, mediaStorageName(name));
+    const original = publicPlaylist(await readFile(path, 'utf8'));
     const playback = this.state.playback;
     if (name === 'master.m3u8') {
       const master = addSubtitleGroups(original, playback?.subtitleTracks ?? []);
@@ -205,8 +208,13 @@ export class StreamEngine extends EventEmitter {
         : master;
     }
     const clock = this.playlistClocks.get(name.split('/')[0]);
-    if (this.localOnly && clock !== undefined) return addProgramDateTime(original, clock.start);
-    return original;
+    if (this.localOnly)
+      return clock === undefined ? original : addProgramDateTime(original, clock.start);
+    // Players need a shared clock to keep a sliding subtitle list beside the video one.
+    if (!playback?.subtitleTracks.some((track) => track.supported && !track.bitmap))
+      return original;
+    const first = Number(/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(original)?.[1] ?? 0);
+    return addProgramDateTime(original, first * 2);
   }
   async localFragment(name: string) {
     const bytes = await readFile(
@@ -218,13 +226,52 @@ export class StreamEngine extends EventEmitter {
     else retimeMp4Fragment(bytes, clock.scale, clock.shift);
     return bytes;
   }
-  async localSubtitle(name: string) {
-    if (!this.localOnly) throw new Error('Los subtítulos locales no están disponibles.');
+  /** The cues that go with one video segment, cut from the file FFmpeg keeps writing. */
+  async subtitleSegment(name: string) {
+    const parts = /^(sub\d+)\/segment_(\d+)\.vtt$/.exec(name);
+    if (!parts) throw new Error('La pista no está preparada.');
     const text = await readFile(
-      resolve(this.hlsRoot, this.state.generation!, mediaStorageName(name)),
+      resolve(this.hlsRoot, this.state.generation!, parts[1], mediaStorageName('cues.vtt')),
       'utf8',
+    ).catch(() => '');
+    const sequence = Number(parts[2]);
+    if (!this.localOnly)
+      // Forced keyframes cut the broadcast every two seconds, even after it leaves the list.
+      return sliceWebVtt(
+        text,
+        sequence * 2,
+        sequence * 2 + 2,
+        `X-TIMESTAMP-MAP=MPEGTS:${this.transportStart},LOCAL:00:00:00.000\n`,
+      );
+    const video = this.state.variants[0]?.name;
+    const segment = playlistSegments(await this.playlist(`${video}/index.m3u8`)).find(
+      (item) => item.sequence === sequence,
     );
-    return retimeWebVtt(text, -this.mediaOrigin);
+    const clock = this.playlistClocks.get(video!);
+    if (!segment || !clock) throw new Error('La pista no está preparada.');
+    const start = clock.start + segment.start;
+    return sliceWebVtt(retimeWebVtt(text, -this.mediaOrigin), start, start + segment.duration);
+  }
+  private async readTransportStart(output: string, variant: string) {
+    const pts = await capture(
+      mediaPaths(this.root).ffprobe,
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v',
+        '-show_entries',
+        'packet=pts_time',
+        '-read_intervals',
+        '%+#1',
+        '-of',
+        'csv=p=0',
+        resolve(output, variant, mediaStorageName('segment_000000.ts')),
+      ],
+      { timeout: 5000 },
+    ).catch(() => '');
+    // FFmpeg's MPEG-TS muxer starts at 1.4 s, should the segment not be readable.
+    return Math.round((Number.parseFloat(pts) || 1.4) * 90000);
   }
   private async readPlaylistClock(output: string, track: string) {
     const folder = resolve(output, track);
@@ -561,6 +608,8 @@ export class StreamEngine extends EventEmitter {
           ...variants.map((v) => stat(resolve(output, v.name, mediaStorageName('index.m3u8')))),
         ]);
         if (ready.every((s) => s.size > 0)) {
+          if (!this.localOnly && info.subtitleTracks?.some((t) => t.supported && !t.bitmap))
+            this.transportStart = await this.readTransportStart(output, variants[0].name);
           if (this.localOnly) {
             const tracks = [
               ...variants.map((v) => v.name),
@@ -680,8 +729,8 @@ export class StreamEngine extends EventEmitter {
           const info = await stat(file).catch(() => null);
           if (!info) continue;
           const sequence = /^segment_(\d+)\./.exec(name)?.[1];
-          // Age alone cannot identify garbage: sparse subtitles can keep an
-          // unlisted fragment open for minutes, especially during a pause.
+          // Age alone cannot identify garbage: an unlisted file may still be open,
+          // such as the subtitle cues, untouched for minutes during a silence or pause.
           const retired =
             !retained.has(name) &&
             firstRetainedSequence !== undefined &&

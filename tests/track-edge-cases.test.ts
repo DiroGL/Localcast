@@ -75,7 +75,7 @@ test(
       const list = await engine.playlist('sub3/index.m3u8', true);
       const file = list.split(/\r?\n/).find((line) => line.endsWith('.vtt'));
       assert.ok(file);
-      const body = await engine.localSubtitle(`sub3/${file}`);
+      const body = await engine.subtitleSegment(`sub3/${file}`);
       const number = Number(/Subtítulos de prueba (\d+)/.exec(body)![1]);
       const cue = /([\d:.]+) --> ([\d:.]+)/.exec(body)!;
       const cueTime = cue[1].split(':').reduce((total, part) => total * 60 + Number(part), 0);

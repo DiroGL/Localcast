@@ -57,16 +57,12 @@ test(
       await engine.start(channel, settings, false, options);
       assert.equal(engine.state.playback!.audio, playback.audioTracks[1].index);
       assert.equal(engine.state.playback!.offset, 30);
-      const output = resolve(fixture.dir, 'hls', engine.state.generation!);
       const master = await engine.playlist('master.m3u8');
       assert.match(master, /TYPE=SUBTITLES/);
       assert.match(master, /SUBTITLES="subs"/);
       const subtitlePlaylist = await engine.playlist('sub3/index.m3u8', true);
       const segment = subtitlePlaylist.split(/\r?\n/).find((line) => line.endsWith('.vtt'))!;
-      assert.match(
-        await readFile(resolve(output, 'sub3', segment + '.tmp'), 'utf8'),
-        /Subtítulos de prueba/,
-      );
+      assert.match(await engine.subtitleSegment(`sub3/${segment}`), /Subtítulos de prueba/);
       assert.ok(fixture.requests() > previous);
       assert.equal(JSON.stringify(engine.state).includes(channel.url), false);
       const tail = engine.control({ seek: 1000, subtitle: null });

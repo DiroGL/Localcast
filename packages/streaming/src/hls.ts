@@ -291,27 +291,22 @@ export function buildHlsArgs(options: {
     `${output}/%v/segment_%06d.${sourceQuality ? 'm4s' : 'ts'}.tmp`,
     `${output}/%v/index.m3u8.tmp`,
   );
+  // One growing file per track. FFmpeg's segment muxer only publishes a cue once a later one
+  // arrives, so the engine cuts the pieces itself to match the video segments.
   for (const track of probe.subtitleTracks?.filter((track) => track.supported && !track.bitmap) ??
     []) {
     args.push(
-      ...(sourceQuality ? ['-avoid_negative_ts', 'disabled'] : []),
+      '-avoid_negative_ts',
+      'disabled',
       '-map',
       `0:${track.index}`,
       '-c:s',
       'webvtt',
+      '-flush_packets',
+      '1',
       '-f',
-      'segment',
-      '-segment_time',
-      '2',
-      '-segment_list_size',
-      sourceQuality ? '0' : '6',
-      '-segment_list',
-      `${output}/sub${track.index}/index.m3u8.tmp`,
-      '-segment_list_type',
-      'm3u8',
-      '-segment_format',
       'webvtt',
-      `${output}/sub${track.index}/segment_%06d.vtt.tmp`,
+      `${output}/sub${track.index}/cues.vtt.tmp`,
     );
   }
   return args;

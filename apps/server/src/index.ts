@@ -274,6 +274,13 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
           'Cache-Control': 'no-store',
         });
         res.end(text);
+      } else if (name.endsWith('.vtt')) {
+        const text = await engine.subtitleSegment(name);
+        res.writeHead(200, {
+          'Content-Type': 'text/vtt; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(text);
       } else await sendFile(res, HLS, url.pathname.slice('/live/'.length), false, true);
     } else if (url.pathname.startsWith('/api/'))
       json(res, { error: 'Administración no disponible en esta interfaz.' }, 404);
@@ -705,7 +712,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           });
           res.end(data);
         } else if (path.endsWith('.vtt')) {
-          const text = await localEngine.localSubtitle(path.split('/').slice(3).join('/'));
+          const text = await localEngine.subtitleSegment(path.split('/').slice(3).join('/'));
           res.writeHead(200, {
             'Content-Type': 'text/vtt; charset=utf-8',
             'Cache-Control': 'no-store',

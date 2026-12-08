@@ -62,6 +62,30 @@ export function retimeWebVtt(text: string, shift: number) {
     })
     .join('\n\n');
 }
+
+/** A subtitle list with the same pieces, numbering and durations as the video it goes with. */
+export function subtitlePlaylist(video: string) {
+  return video
+    .replace(/^#EXT-X-MAP:.*\r?\n/m, '')
+    .replace(/^(segment_\d+)\.(?:ts|m4s)$/gm, '$1.vtt');
+}
+
+/** The cues shown between two moments of a WebVTT file that FFmpeg may still be writing. */
+export function sliceWebVtt(text: string, from: number, to: number, header = '') {
+  const timing = /^([\d:.]+) --> ([\d:.]+)/m;
+  const seconds = (value: string) =>
+    value.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  const cues = text
+    .replace(/\r/g, '')
+    .split(/\n{2,}/)
+    .filter((block) => {
+      const match = timing.exec(block);
+      return match && seconds(match[1]) < to && seconds(match[2]) > from;
+    })
+    .map((block) => `${block.trimEnd()}\n`);
+  return `WEBVTT\n${header}\n${cues.join('\n')}`;
+}
+
 export function addSubtitleGroups(master: string, tracks: MediaTrack[]) {
   const text = tracks.filter((track) => track.supported && !track.bitmap);
   if (!text.length) return master;
