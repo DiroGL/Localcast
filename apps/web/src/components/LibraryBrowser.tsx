@@ -649,6 +649,7 @@ export function LibraryBrowser(props: Props) {
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       channel={item}
                       poster={item.poster ?? artwork(item.id)}
+                      artworkSettled={Boolean(item.logo || item.poster) || artwork.settled(item.id)}
                       providerRating={providerRatings[item.id]}
                       onGuide={
                         item.category === 'tv' && !item.catchup && guideChannels.includes(item.id)

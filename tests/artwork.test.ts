@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Artwork, type ArtworkItem } from '../apps/server/src/assistant/artwork.js';
 
 const IMAGE = 'https://m.media-amazon.com/images/M/MV5BOWUyMGI3NTctYzIwMy00OWU3@._V1_.jpg';
@@ -169,6 +170,101 @@ test('channel logos come from a database downloaded once and searched locally', 
   const downloads = urls.length;
   await store.resolve([tv('8', 'Cuatro HD')], never);
   assert.equal(urls.length, downloads, 'the database is not downloaded again');
+  store.close();
+});
+
+test('channel names with the tags of a list still find their logo, without confusing channels', async () => {
+  const store = await artwork(async (url) => {
+    if (String(url).endsWith('channels.json'))
+      return Response.json([
+        { id: 'Baby.uk', name: 'BabyTV', alt_names: [], country: 'UK' },
+        { id: 'Phoenix.hk', name: 'Phoenix Hong Kong Channel', alt_names: [], country: 'HK' },
+        { id: 'Flix.us', name: 'FLIX', alt_names: [], country: 'US' },
+        { id: 'AndFlix.in', name: '&flix', alt_names: [], country: 'IN' },
+        { id: 'Sport.a', name: 'Sport Plus Channel', alt_names: [], country: 'AA' },
+        { id: 'Sport.b', name: 'Sport Plus Network', alt_names: [], country: 'BB' },
+        { id: 'Antena.es', name: 'Antena 3', alt_names: [], country: 'ES' },
+      ]);
+    const logo = (channel: string, name: string) => ({
+      channel,
+      feed: null,
+      in_use: true,
+      format: 'PNG',
+      url: `https://logos.example/${name}.png`,
+    });
+    return Response.json([
+      logo('Baby.uk', 'baby'),
+      logo('Phoenix.hk', 'phoenix'),
+      logo('Flix.us', 'flix'),
+      logo('AndFlix.in', 'andflix'),
+      logo('Sport.a', 'sporta'),
+      logo('Sport.b', 'sportb'),
+      logo('Antena.es', 'antena'),
+    ]);
+  });
+  const tv = (id: string, name: string): ArtworkItem => ({ id, name, category: 'tv' });
+  const result = await store.resolve(
+    [
+      tv('1', '(CAN) BabyTV (S)'),
+      tv('2', 'BabyTV [D] HD'),
+      tv('3', '(CAN) Phoenix Hong Kong'),
+      tv('4', '&FLIX (D)'),
+      tv('5', 'FLIX'),
+      tv('6', 'Sport Plus'),
+      tv('7', 'Antena 3 TV'),
+      tv('8', 'Hong'),
+    ],
+    never,
+  );
+  assert.equal(result['1'], 'https://logos.example/baby.png');
+  assert.equal(result['2'], 'https://logos.example/baby.png');
+  // "Channel" is a word a list leaves out: only one candidate, so it is the one.
+  assert.equal(result['3'], 'https://logos.example/phoenix.png');
+  // "&FLIX" and "FLIX" are two channels.
+  assert.equal(result['4'], 'https://logos.example/andflix.png');
+  assert.equal(result['5'], 'https://logos.example/flix.png');
+  // Two candidates of other countries: none is chosen.
+  assert.equal(result['6'], undefined);
+  assert.equal(result['7'], 'https://logos.example/antena.png');
+  // Too short to complete with a generic word.
+  assert.equal(result['8'], undefined);
+  store.close();
+});
+
+test('a channel database built with an older way of naming is built again, and old refusals are forgotten', async () => {
+  await mkdir('runtime', { recursive: true });
+  const path = resolve(await mkdtemp(resolve('runtime', 'test-artwork-')), 'artwork.db');
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE art(key TEXT PRIMARY KEY, url TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE tvlogo(name TEXT NOT NULL, country TEXT NOT NULL, url TEXT NOT NULL);
+    CREATE TABLE state(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+  old.prepare("INSERT INTO state VALUES('tv',?)").run(String(Date.now()));
+  old.prepare("INSERT INTO art VALUES('tv:phoenix hong kong:','',?)").run(Date.now());
+  old.close();
+  let downloads = 0;
+  const store = new Artwork(path, {
+    request: async (url) => {
+      downloads++;
+      if (String(url).endsWith('channels.json'))
+        return Response.json([
+          { id: 'P.hk', name: 'Phoenix Hong Kong Channel', alt_names: [], country: 'HK' },
+        ]);
+      return Response.json([
+        {
+          channel: 'P.hk',
+          feed: null,
+          in_use: true,
+          format: 'PNG',
+          url: 'https://logos.example/p.png',
+        },
+      ]);
+    },
+  });
+  const item: ArtworkItem = { id: '1', name: 'Phoenix Hong Kong', category: 'tv' };
+  assert.deepEqual(Object.keys(store.cached([item])), [], 'the old refusal is not kept');
+  const result = await store.resolve([item], never);
+  assert.equal(result['1'], 'https://logos.example/p.png');
+  assert.equal(downloads, 2);
   store.close();
 });
 

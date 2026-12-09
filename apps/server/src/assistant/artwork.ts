@@ -41,6 +41,22 @@ const KINDS: Record<'movies' | 'series', string[]> = {
 const identity = (name: string) => titleIdentity(name.replace(/^[A-Za-z]{2,3}\s*[:|]\s*/, ''));
 const countryOf = (name: string) => /^([A-Za-z]{2,3})\s*[:|]/.exec(name)?.[1].toUpperCase() ?? '';
 
+/**
+ * A channel name as a list writes it, reduced to what names the channel: "(CAN) BabyTV (S)"
+ * and "BabyTV" are the same channel. A lone "&" is kept as "and", so "&FLIX" is not "FLIX".
+ */
+const tvIdentity = (name: string) =>
+  identity(
+    name
+      .replace(/^\s*\(\s*[A-Za-z]{2,3}\s*\)\s*/, '')
+      .replace(/\s*[([]\s*[A-Za-z]\s*[)\]]/g, ' ')
+      .replace(/&/g, ' and '),
+  );
+/** Words a database adds or a list leaves out: "Phoenix Hong Kong" is "Phoenix Hong Kong Channel". */
+const GENERIC = ['channel', 'tv', 'television', 'network', 'canal', 'tele'];
+/** Bump it when the way names are reduced changes: the saved database is then built again. */
+const TV_FORMAT = '2';
+
 /** IMDb serves the same poster at any width; 400 px is what a card needs, not 1000+. */
 function sized(url: unknown) {
   if (typeof url !== 'string' || url.length > 400) return null;
@@ -76,6 +92,12 @@ export class Artwork {
         CREATE TABLE IF NOT EXISTS tvlogo(name TEXT NOT NULL, country TEXT NOT NULL, url TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS tvlogo_name ON tvlogo(name);
         CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+      // Channels refused under an older way of reducing names are looked at again.
+      const format = this.database
+        .prepare("SELECT value FROM state WHERE key='tvfmt'")
+        .get() as any;
+      if (format?.value !== TV_FORMAT)
+        this.database.exec("DELETE FROM art WHERE key LIKE 'tv:%' AND url=''");
     }
     return this.database;
   }
@@ -89,7 +111,7 @@ export class Artwork {
     return item.year || explicitTitleYear(item.name) || 0;
   }
   private key(item: ArtworkItem) {
-    const name = identity(item.name);
+    const name = item.category === 'tv' ? tvIdentity(item.name) : identity(item.name);
     if (!name) return '';
     // "FR | Doble" and "IT | Doble" are two channels: the country in the name is part of the key.
     return item.category === 'tv'
@@ -216,9 +238,24 @@ export class Artwork {
   }
   private async channelLogo(item: ArtworkItem, signal: AbortSignal): Promise<string> {
     await this.loadChannels(signal);
-    const rows = this.db
-      .prepare('SELECT DISTINCT country, url FROM tvlogo WHERE name=?')
-      .all(identity(item.name)) as { country: string; url: string }[];
+    const wanted = tvIdentity(item.name);
+    if (!wanted) return '';
+    const find = this.db.prepare('SELECT DISTINCT country, url FROM tvlogo WHERE name=?');
+    let rows = find.all(wanted) as { country: string; url: string }[];
+    if (!rows.length && wanted.length >= 8) {
+      // Only a generic word apart, and only when it leaves a single candidate: a logo that
+      // belongs to another channel is worse than none.
+      const words = wanted.split(' ');
+      const last = words[words.length - 1];
+      const variants = GENERIC.includes(last)
+        ? [words.slice(0, -1).join(' ')]
+        : GENERIC.map((word) => `${wanted} ${word}`);
+      const seen = new Set<string>();
+      rows = variants
+        .filter((name) => name.length >= 4)
+        .flatMap((name) => find.all(name) as { country: string; url: string }[])
+        .filter((row) => !seen.has(row.country + row.url) && seen.add(row.country + row.url));
+    }
     if (!rows.length) return '';
     if (rows.length === 1) return rows[0].url;
     for (const country of [countryOf(item.name), (this.options.country ?? 'ES').toUpperCase()]) {
@@ -230,9 +267,10 @@ export class Artwork {
   }
   /** The channel database is downloaded once a week, then searched locally. */
   private async loadChannels(signal: AbortSignal) {
-    const loadedAt = Number(
-      (this.db.prepare("SELECT value FROM state WHERE key='tv'").get() as any)?.value || 0,
-    );
+    const state = (key: string) =>
+      (this.db.prepare('SELECT value FROM state WHERE key=?').get(key) as any)?.value;
+    // A database built with an older way of reducing names does not match the new one.
+    const loadedAt = state('tvfmt') === TV_FORMAT ? Number(state('tv') || 0) : 0;
     if (loadedAt > this.now() - TV_DATABASE_FOR) return;
     if (this.now() < this.tvDownUntil) {
       if (loadedAt) return;
@@ -286,7 +324,7 @@ export class Artwork {
         const names = new Set(
           [channel.name, ...(Array.isArray(channel.alt_names) ? channel.alt_names : [])]
             .filter((value): value is string => typeof value === 'string')
-            .map((value) => identity(cleanContentTitle(value)))
+            .map((value) => tvIdentity(cleanContentTitle(value)))
             .filter(Boolean),
         );
         for (const name of names) put.run(name, String(channel.country ?? ''), logo.url);
@@ -307,6 +345,7 @@ export class Artwork {
       this.db.exec('DROP TABLE tvlogo; ALTER TABLE tvlogo_next RENAME TO tvlogo;');
       this.db.exec('CREATE INDEX IF NOT EXISTS tvlogo_name ON tvlogo(name)');
       this.db.prepare("INSERT OR REPLACE INTO state VALUES('tv',?)").run(String(this.now()));
+      this.db.prepare("INSERT OR REPLACE INTO state VALUES('tvfmt',?)").run(TV_FORMAT);
       // A channel that was refused for lack of a database may be found now.
       this.db.exec("DELETE FROM art WHERE key LIKE 'tv:%' AND url=''");
       this.db.exec('COMMIT');

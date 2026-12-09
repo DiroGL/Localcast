@@ -17,7 +17,7 @@ const card = (id: string, name: string, category: string, extra: object = {}) =>
 const POSTER = 'https://m.media-amazon.com/images/M/found.jpg';
 const LOGO = 'https://logos.example/la1.png';
 
-async function simulate(page: Page, items: object[], answer: Record<string, string>) {
+async function simulate(page: Page, items: object[], answer: Record<string, string>, delay = 0) {
   const asked: string[][] = [];
   await mockCatalogImages(page);
   await page.route('**/api/library?*', (route) =>
@@ -29,6 +29,7 @@ async function simulate(page: Page, items: object[], answer: Record<string, stri
   await page.route('**/api/assistant/artwork', async (route) => {
     const { ids } = route.request().postDataJSON() as { ids: string[] };
     asked.push(ids);
+    if (delay) await new Promise((done) => setTimeout(done, delay));
     await route.fulfill({
       json: {
         posters: Object.fromEntries(ids.filter((id) => answer[id]).map((id) => [id, answer[id]])),
@@ -69,7 +70,7 @@ test('a film that came without picture shows the one found on the Internet, once
   ).toHaveAttribute('src', 'https://img.invalid/a.jpg');
 });
 
-test('channels without logo get theirs, and one nobody knows keeps its icon without being asked again', async ({
+test('channels without logo get theirs, and one nobody knows shows its initials without being asked again', async ({
   page,
 }) => {
   const asked = await simulate(
@@ -82,9 +83,47 @@ test('channels without logo get theirs, and one nobody knows keeps its icon with
   await expect(la1.locator('.catalog-image img')).toHaveAttribute('src', LOGO, { timeout: 5000 });
   const rare = page.locator('.channel-card', { hasText: 'Canal desconocido' });
   await expect(rare.locator('.catalog-image img')).toHaveCount(0);
-  await expect(rare.locator('.catalog-image svg')).toBeVisible();
+  await expect(rare.locator('.catalog-image .monogram-text')).toHaveText('CD');
+  await expect(rare.locator('.catalog-image svg')).toHaveCount(0);
   await page.waitForTimeout(1500);
   expect(asked).toHaveLength(1);
+});
+
+test('while a logo is still being looked for the card keeps its icon, so it changes once, not twice', async ({
+  page,
+}) => {
+  await simulate(
+    page,
+    [card('la1', 'ES: LA 1 HD', 'tv'), card('rara', 'Canal desconocido', 'tv')],
+    {
+      la1: LOGO,
+    },
+    2500,
+  );
+  await section(page, /^TV/);
+  const la1 = page.locator('.channel-card', { hasText: 'LA 1' });
+  const rare = page.locator('.channel-card', { hasText: 'Canal desconocido' });
+  await expect(la1).toBeVisible();
+  await page.waitForTimeout(1200);
+  // Asked, not answered yet: neither card shows initials, and none is replaced afterwards.
+  await expect(page.locator('.monogram-text')).toHaveCount(0);
+  await expect(la1.locator('.catalog-image svg')).toBeVisible();
+  await expect(la1.locator('.catalog-image img')).toHaveAttribute('src', LOGO, { timeout: 5000 });
+  await expect(la1.locator('.monogram-text')).toHaveCount(0);
+  await expect(rare.locator('.monogram-text')).toHaveText('CD');
+});
+
+test('a logo that does not load falls back to the initials', async ({ page }) => {
+  await simulate(
+    page,
+    [card('rota', 'Canal Roto', 'tv', { logo: 'https://rota.invalid/x.png' })],
+    {},
+  );
+  await page.route('https://rota.invalid/**', (route) => route.abort());
+  await section(page, /^TV/);
+  await expect(
+    page.locator('.channel-card', { hasText: 'Canal Roto' }).locator('.monogram-text'),
+  ).toHaveText('CR', { timeout: 5000 });
 });
 
 test('the film sheet also shows the picture that was found', async ({ page }) => {

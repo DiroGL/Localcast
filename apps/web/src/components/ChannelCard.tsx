@@ -21,6 +21,7 @@ export function ChannelCard({
   providerRating,
   channel,
   poster,
+  artworkSettled,
   selected,
   live,
   disabled,
@@ -36,6 +37,8 @@ export function ChannelCard({
   channel: Channel;
   /** A picture found on the Internet, for when the list brings none. */
   poster?: string | null;
+  /** False while that picture is still being looked for. */
+  artworkSettled?: boolean;
   selected: boolean;
   live: boolean;
   disabled: boolean;
@@ -56,6 +59,7 @@ export function ChannelCard({
           url={channel.logo || poster}
           name={channel.name}
           category={channel.category}
+          settled={artworkSettled}
         />
         {onDetails && (
           <button

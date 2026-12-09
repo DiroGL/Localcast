@@ -41,9 +41,10 @@ La búsqueda de imágenes que faltan ([BIBLIOTECA.md](BIBLIOTECA.md)) no está e
 | Descargar e indexar la base de logos de TV (una vez por semana, 14 MB)   | 0,5 s en total; el servidor se detiene como máximo 131 ms                              |
 | Buscar un canal con la base ya descargada                                | 2 ms, sin red                                                                          |
 | Todo lo ya consultado, otra vez                                          | 0,6 ms, sin red                                                                        |
+| 60 canales que no están en la base (7 lecturas indexadas cada uno)       | 4 ms en total (0,07 ms por canal), en segundo plano y sin red                          |
 | Cartel de IMDb a 400 px frente al original                               | 33 KB frente a 115 KB                                                                  |
 
-Las consultas no se repiten (se guardan, también las fallidas), se limitan a 3 simultáneas, esperan 600 ms tras dibujar la página para no consultar cada página que se pasa de largo y solo afectan a las tarjetas sin imagen. Si no hay nada que buscar, no se abre ni se crea la base `artwork.db`.
+Las consultas no se repiten (se guardan, también las fallidas), se limitan a 3 simultáneas, esperan 600 ms tras dibujar la página para no consultar cada página que se pasa de largo y solo afectan a las tarjetas sin imagen. Si no hay nada que buscar, no se abre ni se crea la base `artwork.db`. Las iniciales de un canal sin logo se calculan al dibujar la tarjeta con su nombre, sin red ni imagen, y la tarjeta no cambia dos veces: mantiene su icono mientras se busca y cambia una sola vez al terminar.
 
 El tamaño de imágenes se adapta siguiendo el [formato de URLs de TMDB](https://github.com/TmdbAPI/TMDB/blob/master/docs/documentation/image_basics.mdx). Otros proveedores mantienen las URLs del archivo y su tamaño depende de ellos.
 

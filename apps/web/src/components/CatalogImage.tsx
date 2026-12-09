@@ -1,4 +1,5 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, type CSSProperties } from 'react';
+import { monogram } from '../lib/monogram.js';
 import { CATEGORY_ICONS } from '../lib/catalog-icons.js';
 import type { Category } from '../../../../packages/shared/src/index.js';
 import { thumbnailUrl } from '../lib/images.js';
@@ -7,10 +8,14 @@ export function CatalogImage({
   url,
   name,
   category = 'tv',
+  settled = true,
 }: {
   url?: string | null;
   name: string;
   category?: Category;
+  /** False while a picture is still being looked for: the card keeps its neutral icon, so it
+   * does not change twice. */
+  settled?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -37,9 +42,19 @@ export function CatalogImage({
     observer.observe(element.current);
     return () => observer.disconnect();
   }, [source]);
+  // A channel with no logo, or whose logo does not load, shows its initials.
+  const initials = category === 'tv' && settled && (!source || failed) ? monogram(name) : null;
   return (
-    <span ref={element} className={`catalog-image ${category}`}>
-      {source && visible && !failed ? (
+    <span
+      ref={element}
+      className={`catalog-image ${category}${initials ? ' monogram' : ''}`}
+      style={initials ? ({ '--hue': initials.hue } as CSSProperties) : undefined}
+    >
+      {initials ? (
+        <span className="monogram-text" aria-hidden="true">
+          {initials.text}
+        </span>
+      ) : source && visible && !failed ? (
         <img
           src={source}
           alt={`Imagen de ${name}`}

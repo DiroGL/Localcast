@@ -45,7 +45,11 @@ export function useArtwork(items: LibraryItem[], revision: number, disabled: boo
         if (asked.size > 4096) asked.delete(asked.keys().next().value!);
         redraw((value) => value + 1);
       } catch {
-        /* The cards keep their placeholder; the next page asks again. */
+        if (abort.signal.aborted) return;
+        // Without an answer the cards settle for their own placeholder; they are asked again
+        // later.
+        for (const id of ids) asked.set(revision + ':' + id, Date.now());
+        redraw((value) => value + 1);
       }
     }, 600);
     return () => {
@@ -53,5 +57,11 @@ export function useArtwork(items: LibraryItem[], revision: number, disabled: boo
       abort.abort();
     };
   }, [signature, revision, disabled]);
-  return (id: string) => found.get(revision + ':' + id);
+  const artwork = (id: string) => found.get(revision + ':' + id);
+  /** True once the lookup for this card is over, with or without a result. */
+  artwork.settled = (id: string) => {
+    const key = revision + ':' + id;
+    return found.has(key) || asked.has(key);
+  };
+  return artwork;
 }

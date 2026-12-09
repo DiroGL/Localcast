@@ -1072,6 +1072,17 @@ input {
   background: #e2eae2;
   border-radius: 7px;
 }
+/* A channel with no logo: its initials, on a colour that is always the same for that channel. */
+.catalog-image.monogram {
+  background: linear-gradient(145deg, hsl(var(--hue) 32% 30%), hsl(var(--hue) 30% 17%));
+  color: hsl(var(--hue) 55% 84%);
+}
+.catalog-image .monogram-text {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
 .catalog-image.series,
 .catalog-image.movies {
   width: 56px;
