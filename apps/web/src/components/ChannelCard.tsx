@@ -20,6 +20,7 @@ export function ChannelCard({
   detail,
   providerRating,
   channel,
+  poster,
   selected,
   live,
   disabled,
@@ -33,6 +34,8 @@ export function ChannelCard({
   detail?: string;
   providerRating?: string | null;
   channel: Channel;
+  /** A picture found on the Internet, for when the list brings none. */
+  poster?: string | null;
   selected: boolean;
   live: boolean;
   disabled: boolean;
@@ -49,7 +52,11 @@ export function ChannelCard({
   return (
     <article className={`channel-card ${selected ? 'playing' : ''}`}>
       <div className="card-top">
-        <CatalogImage url={channel.logo} name={channel.name} category={channel.category} />
+        <CatalogImage
+          url={channel.logo || poster}
+          name={channel.name}
+          category={channel.category}
+        />
         {onDetails && (
           <button
             className="card-details-open"

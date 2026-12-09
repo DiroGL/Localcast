@@ -650,6 +650,8 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           result = await assistant.ratings(input, cancellation.signal);
         else if (path === '/api/assistant/details')
           result = await assistant.details(input, cancellation.signal);
+        else if (path === '/api/assistant/artwork')
+          result = await assistant.artwork(input, cancellation.signal);
         else if (path === '/api/assistant/providers/connect')
           result = await assistant.connectProvider(input, cancellation.signal);
         else if (path === '/api/assistant/providers/disconnect')
@@ -775,17 +777,23 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         // The final picture of each series goes with its card, so it is not swapped later,
         // also while the list is being refreshed: what is saved does not depend on it.
         const posters = assistant.cachedPosters(library.items);
+        // Cards that came without a picture get the one already found on the Internet; what is
+        // still missing is asked for by the page once its cards are shown.
+        const found = assistant.cachedArtwork(
+          library.items.filter((item) => !(item.itemType === 'series' && posters[item.id])),
+        );
         json(res, {
           ...library,
-          items: library.items.map((item) =>
-            item.itemType === 'series' && posters[item.id]
-              ? { ...item, poster: posters[item.id] }
-              : item,
-          ),
+          items: library.items.map((item) => {
+            const poster = (item.itemType === 'series' && posters[item.id]) || found[item.id];
+            return poster ? { ...item, poster } : item;
+          }),
         });
       } else if (/^\/api\/series\/[a-f0-9]{24}$/.test(path)) {
         const found = catalog.series(path.split('/')[3], settings.hideAdult);
-        const poster = found ? assistant.cachedPosters([found])[found.id] : '';
+        const poster = found
+          ? assistant.cachedPosters([found])[found.id] || assistant.cachedArtwork([found])[found.id]
+          : '';
         const detail = found && poster ? { ...found, poster } : found;
         json(res, detail ?? { error: 'Serie no encontrada.' }, detail ? 200 : 404);
       } else if (path === '/api/catalog') {

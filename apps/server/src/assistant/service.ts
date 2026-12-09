@@ -29,11 +29,22 @@ import {
   type CloudProvider,
 } from '../../../../packages/shared/src/assistant-providers.js';
 import { ProviderData } from './provider.js';
+import { Artwork, type ArtworkItem } from './artwork.js';
 import {
   cleanContentTitle,
   explicitTitleYear,
 } from '../../../../packages/shared/src/content-title.js';
 import { identifyContent, preferExactTitle } from './content-resolution.js';
+
+type ArtworkSource = {
+  id: string;
+  name: string;
+  category?: string;
+  group?: string;
+  year?: number | null;
+  logo?: string | null;
+  poster?: string | null;
+};
 
 export class AssistantService {
   private mode: AssistantMode = 'basic';
@@ -49,6 +60,7 @@ export class AssistantService {
   private epoch = 0;
   readonly credentials: CredentialStore;
   readonly provider: ProviderData;
+  private artworkLookup: Artwork;
   private preferences: string;
   constructor(
     private catalog: Catalog,
@@ -58,8 +70,16 @@ export class AssistantService {
     credentials?: CredentialStore,
     provider?: ProviderData,
     private compatible = new CompatibleAssistant(),
+    artwork?: Artwork,
   ) {
     this.preferences = resolve(directory, 'assistant.json');
+    // Pictures looked up on the Internet are off in tests, and LOCALCAST_ARTWORK=0 turns them off.
+    this.artworkLookup =
+      artwork ||
+      new Artwork(resolve(directory, 'artwork.db'), {
+        enabled: process.env.LOCALCAST_TEST !== '1' && process.env.LOCALCAST_ARTWORK !== '0',
+        country: process.env.LOCALCAST_ARTWORK_COUNTRY,
+      });
     this.credentials = credentials || new CredentialStore(directory);
     for (const id of Object.keys(CLOUD_PROVIDERS) as CloudProvider[])
       this.stores.set(
@@ -661,6 +681,57 @@ export class AssistantService {
     }
     return posters;
   }
+  private artworkItems(items: ArtworkSource[]) {
+    return items.flatMap((item): ArtworkItem[] => {
+      // Only what has no picture, and nothing adult is ever sent to the Internet.
+      if (
+        !['tv', 'movies', 'series'].includes(String(item.category)) ||
+        item.logo ||
+        adultLabel(item.name + ' ' + (item.group ?? ''))
+      )
+        return [];
+      return [
+        {
+          id: item.id,
+          name: item.name,
+          group: item.group,
+          year: item.year,
+          category: item.category as ArtworkItem['category'],
+        },
+      ];
+    });
+  }
+  /** Pictures already found on the Internet for cards that came without one. */
+  cachedArtwork(items: ArtworkSource[]) {
+    try {
+      return this.artworkLookup.cached(this.artworkItems(items.filter((item) => !item.poster)));
+    } catch {
+      return Object.create(null) as Record<string, string>;
+    }
+  }
+  /**
+   * Looks up, away from the page, the pictures of cards that have none. The page asks once its
+   * cards are shown, so it never waits for this.
+   */
+  async artwork(value: Record<string, unknown>, signal: AbortSignal) {
+    if (
+      !Array.isArray(value.ids) ||
+      value.ids.length > 24 ||
+      value.ids.some((id) => typeof id !== 'string' || id.length > 160)
+    )
+      throw new Error('Consulta de imágenes no válida.');
+    this.sync();
+    const found = (value.ids as string[]).flatMap((id) => {
+      const raw = this.catalog.series(id, this.hideAdult()) || this.catalog.get(id);
+      return raw ? [raw] : [];
+    });
+    const items = this.artworkItems(found.filter((raw) => !raw.logo));
+    const posters = await this.artworkLookup.resolve(
+      items,
+      AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+    );
+    return { posters };
+  }
   async ratings(value: Record<string, unknown>, signal: AbortSignal) {
     if (
       !Array.isArray(value.ids) ||
@@ -786,5 +857,6 @@ export class AssistantService {
     this.invalidate();
     while (this.active.size || this.mutation) await new Promise((r) => setTimeout(r, 20));
     this.provider.close();
+    this.artworkLookup.close();
   }
 }

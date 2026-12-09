@@ -30,6 +30,21 @@ La sincronización automática tolera pequeñas diferencias y no inicia otro sal
 
 Para diagnosticar un bloqueo se envía cada cinco segundos un informe pequeño al propio servidor con el modo de reproducción, tiempo, búfer, fotogramas y saltos. Se mantiene solo en memoria, con un máximo de dieciséis entradas, y el panel de diagnóstico por loopback muestra las recibidas en los últimos dos minutos. No contiene enlaces originales, no se envía a Internet y no inicia conexiones cuando no hay reproducción compartida.
 
+### Imágenes buscadas en Internet
+
+La búsqueda de imágenes que faltan ([BIBLIOTECA.md](BIBLIOTECA.md)) no está en el camino de la página. Medido con el servidor real y la red real:
+
+| Qué                                                                      | Coste                                                                                  |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Leer lo ya guardado al servir una página de 60 tarjetas (`/api/library`) | 0,6 ms. Con 4 tarjetas de prueba y todo guardado, la petición completa tardó unos 6 ms |
+| Buscar 2 películas en IMDb (en segundo plano, tras dibujar la página)    | 93 ms en total, en paralelo                                                            |
+| Descargar e indexar la base de logos de TV (una vez por semana, 14 MB)   | 0,5 s en total; el servidor se detiene como máximo 131 ms                              |
+| Buscar un canal con la base ya descargada                                | 2 ms, sin red                                                                          |
+| Todo lo ya consultado, otra vez                                          | 0,6 ms, sin red                                                                        |
+| Cartel de IMDb a 400 px frente al original                               | 33 KB frente a 115 KB                                                                  |
+
+Las consultas no se repiten (se guardan, también las fallidas), se limitan a 3 simultáneas, esperan 600 ms tras dibujar la página para no consultar cada página que se pasa de largo y solo afectan a las tarjetas sin imagen. Si no hay nada que buscar, no se abre ni se crea la base `artwork.db`.
+
 El tamaño de imágenes se adapta siguiendo el [formato de URLs de TMDB](https://github.com/TmdbAPI/TMDB/blob/master/docs/documentation/image_basics.mdx). Otros proveedores mantienen las URLs del archivo y su tamaño depende de ellos.
 
 ## Comprobación del 30 de octubre de 2026

@@ -43,6 +43,13 @@ Las tarjetas utilizan el diseño **Cine**: carátula grande, degradado oscuro y 
 
 Las tarjetas utilizan la URL HTTP o HTTPS indicada en `tvg-logo`; en TMDB se pide una copia de 500 píxeles de ancho (780 en series, cuyas imágenes son fotogramas horizontales que la tarjeta recorta). Los SVG mantienen su formato. Las imágenes se cargan solo al aparecer o quedar muy cerca de la parte visible del panel. Si la entrada no tiene imagen o el servidor de imágenes falla, se muestra un icono de su categoría. La disponibilidad depende de las direcciones incluidas en el archivo.
 
+**Imágenes buscadas en Internet.** Si una película, serie o canal llega sin imagen, Localcast la busca fuera y la guarda para no repetir la consulta:
+
+- **Películas y series:** se consulta el servicio público de sugerencias de IMDb con el título normalizado (minúsculas, sin acentos, sin etiquetas de calidad ni año) y se usa el primer resultado del tipo correcto. El año no se envía: se usa en el propio ordenador para filtrar la respuesta, que debe coincidir con una diferencia de un año como máximo, de modo que una película no recibe el cartel de un remake. Del ordenador sale solo ese título (y, como en cualquier web, la dirección IP); nunca el proveedor, la cuenta ni las direcciones de vídeo. Los títulos con etiqueta de contenido adulto no se consultan. El cartel se pide a 400 píxeles de ancho.
+- **Canales:** se usa la base pública de logos de [iptv-org](https://github.com/iptv-org/api). Se descarga una vez por semana (unos 14 MB) y se consulta en el propio ordenador, de modo que ningún nombre de canal sale de él. Un prefijo de país como `ES:` o `FR |` decide entre canales homónimos; sin prefijo se prefiere España (`LOCALCAST_ARTWORK_COUNTRY` lo cambia) y, si varios canales de otros países comparten nombre, no se adivina.
+- **Cuándo:** la lista se dibuja primero y, cuando las tarjetas ya están en pantalla, el panel pide en segundo plano las que faltan (hasta 24 por petición y 3 consultas a la vez). El resultado, también «no encontrada», se guarda en `data/artwork.db`: los aciertos 90 días y los fallos 3 días. Si IMDb no responde, se pausa 5 minutos sin guardar nada. La imagen de una tarjeta que ya tiene la suya nunca se sustituye.
+- **Desactivar:** `LOCALCAST_ARTWORK=0` apaga la búsqueda; las tarjetas sin imagen muestran entonces el icono de su categoría. En las pruebas automáticas está apagada.
+
 Estas peticiones descargan imágenes del proveedor desde el navegador del administrador. Los enlaces de vídeo solo se reciben al pulsar **Ver yo** o **Emitir**. El panel sigue limitado a este ordenador y la emisión conserva la configuración de LAN y VPN.
 
 ## Vistos y pendientes

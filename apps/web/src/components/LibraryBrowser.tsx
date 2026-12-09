@@ -29,6 +29,7 @@ import { CatalogImage } from './CatalogImage.js';
 import { TvGuideBrowser } from './TvGuideBrowser.js';
 import { preloadTvGuide, checkTvGuideUpdates, useTvGuideSnapshot } from '../lib/tv-guide-cache.js';
 import { providerPoster, useProviderRatings } from '../lib/provider-ratings.js';
+import { useArtwork } from '../lib/artwork.js';
 import { ChannelCard } from './ChannelCard.js';
 import { useCatalogLayout } from '../lib/use-catalog-layout.js';
 import { TitleBackdrop, TitleDialog, TitleSheet } from './TitleSheet.js';
@@ -252,6 +253,8 @@ export function LibraryBrowser(props: Props) {
     revision,
     props.importing,
   );
+  // Pictures from the Internet for the cards whose list brings none, asked for in the background.
+  const artwork = useArtwork(data?.items || [], revision, props.importing);
   const sheetSeries = (seasonsView || episodesView) && series?.id === location.seriesId && series;
   const seriesSheet = useTitleDetails(
     sheetSeries ? sheetSeries.id : null,
@@ -261,10 +264,14 @@ export function LibraryBrowser(props: Props) {
   const [film, setFilm] = useState<{ channel: Channel; playable: boolean } | null>(null);
   useEffect(() => setFilm(null), [location.category, location.group, location.seriesId, favorites]);
   // The star of the open sheet follows the catalogue.
-  const shownFilm =
+  const openFilm =
     film &&
     ((data?.items.find((item) => item.id === film.channel.id) as Channel | undefined) ??
       film.channel);
+  const shownFilm = openFilm && {
+    ...openFilm,
+    poster: openFilm.poster ?? artwork(openFilm.id),
+  };
   const title = global
     ? props.assistantResults
       ? 'Resultados del asistente'
@@ -619,7 +626,7 @@ export function LibraryBrowser(props: Props) {
                     <SeriesCollection
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       series={item}
-                      poster={item.poster ?? providerPoster(item.id, revision)}
+                      poster={item.poster ?? providerPoster(item.id, revision) ?? artwork(item.id)}
                       providerRating={providerRatings[item.id]}
                       onPrepare={() => {
                         if (!props.importing) prefetchTitleDetails(item.id, revision);
@@ -641,6 +648,7 @@ export function LibraryBrowser(props: Props) {
                       }
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       channel={item}
+                      poster={item.poster ?? artwork(item.id)}
                       providerRating={providerRatings[item.id]}
                       onGuide={
                         item.category === 'tv' && !item.catchup && guideChannels.includes(item.id)

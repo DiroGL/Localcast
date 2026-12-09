@@ -243,13 +243,19 @@ export function TitleDialog({
         aria-modal="true"
         aria-labelledby="title-dialog-name"
       >
-        <TitleBackdrop details={details} logo={channel.logo ?? null} loading={loading} />
+        <TitleBackdrop
+          details={details}
+          logo={channel.logo ?? null}
+          poster={channel.poster}
+          loading={loading}
+        />
         <button className="title-close" onClick={onClose} aria-label="Cerrar ficha">
           <X size={18} />
         </button>
         <TitleSheet
           heading={<h2 id="title-dialog-name">{channel.name}</h2>}
           logo={channel.logo ?? null}
+          poster={channel.poster}
           year={channel.year}
           rating={rating}
           facts={[folderLabel(channel.group)]}

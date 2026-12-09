@@ -18,6 +18,8 @@ export interface Channel {
   kind: SourceMode;
   category?: Category;
   logo?: string | null;
+  /** A picture found on the Internet for a title whose list brings none. */
+  poster?: string | null;
   seriesId?: string | null;
   seriesName?: string | null;
   season?: number | null;
