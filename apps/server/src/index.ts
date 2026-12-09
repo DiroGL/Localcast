@@ -53,6 +53,7 @@ import { PanelLifecycle } from './panel-lifecycle.js';
 import { PlaylistStore, MAX_PLAYLIST_BYTES } from './playlist-store.js';
 import { CatchupService } from './catchup.js';
 import { AssistantService } from './assistant/service.js';
+import { Updater, runningVersion } from './updater.js';
 import { CastGroup, CastService, castBaseUrl } from './cast/service.js';
 import { CastClient } from './cast/client.js';
 import { castAccess } from './cast/http.js';
@@ -86,6 +87,18 @@ const firewall = new FirewallBridge(session, TEST_MODE, (signal) =>
 let settings = loadSettings();
 const assistant = new AssistantService(catalog, DATA, () => settings.hideAdult);
 const assistantReady = assistant.initialize();
+// Only an installed build looks for updates, and only once, when it starts.
+const updater = new Updater({
+  current: runningVersion(ROOT),
+  enabled:
+    !TEST_MODE && Boolean(process.env.LOCALCAST_BUILD_ID) && process.env.LOCALCAST_UPDATE !== '0',
+  folder: resolve(RUNTIME, 'updates'),
+  busy: () =>
+    ![engine.state.phase, localEngine.state.phase].every((phase) =>
+      ['idle', 'error'].includes(phase),
+    ) || casts.states.some((cast) => !['idle', 'error'].includes(cast.phase)),
+  shutdown: () => void shutdown(),
+});
 let media: MediaInfo = {
   available: false,
   ffmpeg: false,
@@ -729,6 +742,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       } else if (path === '/api/bootstrap')
         json(res, {
           token,
+          version: updater.state().current,
           status: status(),
           settings,
           networks: networks(),
@@ -737,6 +751,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           playlists: await listPlaylists(),
         });
       else if (path === '/api/status') json(res, status());
+      else if (path === '/api/update') json(res, updater.state());
       else if (path === '/api/playlists/source')
         json(res, { url: await playlistStore.source(url.searchParams.get('filename') ?? '') });
       else if (path === '/api/uninstall/status')
@@ -755,9 +770,23 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         json(res, await catchup.channels(settings.hideAdult));
       } else if (path === '/api/catchup/guide')
         json(res, await catchup.guide(url.searchParams.get('channel') ?? '', settings.hideAdult));
-      else if (path === '/api/library') json(res, catalog.library(catalogQuery));
-      else if (/^\/api\/series\/[a-f0-9]{24}$/.test(path)) {
-        const detail = catalog.series(path.split('/')[3], settings.hideAdult);
+      else if (path === '/api/library') {
+        const library = catalog.library(catalogQuery);
+        // The final picture of each series goes with its card, so it is not swapped later,
+        // also while the list is being refreshed: what is saved does not depend on it.
+        const posters = assistant.cachedPosters(library.items);
+        json(res, {
+          ...library,
+          items: library.items.map((item) =>
+            item.itemType === 'series' && posters[item.id]
+              ? { ...item, poster: posters[item.id] }
+              : item,
+          ),
+        });
+      } else if (/^\/api\/series\/[a-f0-9]{24}$/.test(path)) {
+        const found = catalog.series(path.split('/')[3], settings.hideAdult);
+        const poster = found ? assistant.cachedPosters([found])[found.id] : '';
+        const detail = found && poster ? { ...found, poster } : found;
         json(res, detail ?? { error: 'Serie no encontrada.' }, detail ? 200 : 404);
       } else if (path === '/api/catalog') {
         json(res, catalog.page(catalogQuery));
@@ -915,6 +944,13 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
     } else if (path === '/api/stop') {
       await coordinator.stop();
       json(res, status());
+    } else if (path === '/api/update/download') {
+      // The panel follows the progress by asking for /api/update.
+      void updater.download().catch(() => {});
+      json(res, updater.state(), 202);
+    } else if (path === '/api/update/install') {
+      await updater.install();
+      json(res, updater.state());
     } else if (path === '/api/shutdown') {
       json(res, { ok: true });
       setTimeout(() => void shutdown(), 100);
@@ -975,6 +1011,8 @@ console.log(
     ? 'Modo de prueba: espectadores solo en loopback; firewall sin cambios.'
     : 'Panel local preparado. No se recibe ninguna fuente hasta que selecciones emitir.',
 );
+// A while after start-up, so that the catalogue is not kept waiting for it.
+setTimeout(() => void updater.check(), 8000).unref();
 const guideMaintenance = setInterval(() => void maintainGuide(), 60000);
 guideMaintenance.unref();
 const heartbeat = setInterval(() => {

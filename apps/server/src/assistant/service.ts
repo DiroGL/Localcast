@@ -642,6 +642,25 @@ export class AssistantService {
       }
     );
   }
+  /**
+   * The provider's own poster of each series, from what is already saved. Nothing is asked of
+   * the provider, so a page of the catalogue comes with the picture it will end up showing.
+   */
+  cachedPosters(items: { id: string; itemType?: string }[]) {
+    const posters: Record<string, string> = Object.create(null);
+    try {
+      this.sync();
+      for (const item of items) {
+        if (item.itemType !== 'series') continue;
+        const series = this.catalog.series(item.id, this.hideAdult());
+        const cover = series && this.provider.cachedMetadata(series, this.hideAdult())?.cover;
+        if (cover) posters[item.id] = cover;
+      }
+    } catch {
+      /* The pictures of the catalogue are an extra: whatever fails, the page still comes. */
+    }
+    return posters;
+  }
   async ratings(value: Record<string, unknown>, signal: AbortSignal) {
     if (
       !Array.isArray(value.ids) ||

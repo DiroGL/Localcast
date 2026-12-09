@@ -5,34 +5,64 @@ import { sizedImage } from '../lib/images.js';
 import { useTitleDetails } from '../lib/title-details.js';
 import { folderLabel } from '../lib/text.js';
 
-// The first of these pictures that loads. Without any, nothing is drawn and no room is kept.
-function Picture({ sources, className }: { sources: string[]; className?: string }) {
+// The first of these pictures that loads. Without any, nothing is drawn and no room is kept,
+// unless the final picture is still on its way: then its room is kept and nothing else is
+// shown meanwhile, so that no stand-in is ever swapped for the real one. It fades in.
+function Picture({
+  sources,
+  className,
+  pending = false,
+}: {
+  sources: string[];
+  className?: string;
+  pending?: boolean;
+}) {
   const [failed, setFailed] = useState<string[]>([]);
+  const [ready, setReady] = useState<string | null>(null);
   const source = sources.find((value) => !failed.includes(value));
-  return source ? (
+  if (!source)
+    return pending && className ? (
+      <span className={`${className} title-picture-pending`} aria-hidden="true" />
+    ) : null;
+  return (
     <img
-      className={className}
+      key={source}
+      className={`${className ?? ''} title-picture ${ready === source ? 'ready' : ''}`}
       src={source}
       alt=""
       decoding="async"
       referrerPolicy="no-referrer"
+      // A picture already in the browser's cache is complete before any load event is heard.
+      ref={(image) => {
+        if (image?.complete && image.naturalWidth) setReady(source);
+      }}
+      onLoad={() => setReady(source)}
       onError={() => setFailed((values) => [...values, source])}
     />
-  ) : null;
+  );
 }
 
-/** The title's own wide picture behind its sheet, or else its poster, out of focus. */
+/**
+ * The title's own wide picture behind its sheet, or else its poster, out of focus. Nothing is
+ * drawn until the provider has answered, so the picture shown is the final one.
+ */
 export function TitleBackdrop({
   details,
   logo,
+  poster,
+  loading = false,
 }: {
   details: TitleDetails | null;
   logo: string | null;
+  poster?: string | null;
+  loading?: boolean;
 }) {
+  if (loading) return null;
   const wide = details?.backdrop;
   const sources = [
     wide && sizedImage(wide, 'w1280'),
     details?.poster && sizedImage(details.poster, 'w500'),
+    poster && sizedImage(poster, 'w500'),
     logo && sizedImage(logo, 'w500'),
   ].filter((value): value is string => Boolean(value));
   if (!sources.length) return null;
@@ -53,6 +83,7 @@ function lasting(minutes: number) {
 export function TitleSheet({
   heading,
   logo,
+  poster,
   year,
   rating,
   facts = [],
@@ -62,6 +93,7 @@ export function TitleSheet({
 }: {
   heading: ReactNode;
   logo: string | null;
+  poster?: string | null;
   year?: number | null;
   rating?: string | null;
   facts?: string[];
@@ -82,7 +114,9 @@ export function TitleSheet({
     observer.observe(element);
     return () => observer.disconnect();
   }, [details?.plot, whole]);
-  const posters = [details?.poster, logo]
+  // The catalogue's own picture is only a stand-in: it is used once the provider has
+  // answered without one, never before, so the poster does not change as the sheet fills.
+  const posters = [details?.poster, poster, loading ? null : logo]
     .filter((value): value is string => Boolean(value))
     .map((value) => sizedImage(value, 'w780'));
   const stars = details?.rating || rating;
@@ -96,7 +130,7 @@ export function TitleSheet({
   const plot = details?.plot ?? '';
   return (
     <div className={`title-sheet ${compact ? 'compact' : ''}`}>
-      <Picture sources={posters} className="title-poster" />
+      <Picture sources={posters} className="title-poster" pending={loading} />
       <div className="title-text">
         {heading}
         {data.length > 0 && (
@@ -209,7 +243,7 @@ export function TitleDialog({
         aria-modal="true"
         aria-labelledby="title-dialog-name"
       >
-        <TitleBackdrop details={details} logo={channel.logo ?? null} />
+        <TitleBackdrop details={details} logo={channel.logo ?? null} loading={loading} />
         <button className="title-close" onClick={onClose} aria-label="Cerrar ficha">
           <X size={18} />
         </button>

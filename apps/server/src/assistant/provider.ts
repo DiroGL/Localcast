@@ -224,13 +224,18 @@ export class ProviderData {
     this.scope = scope;
     this.sheets.clear();
     this.indexes.clear();
-    const previous = this.db.prepare("SELECT value FROM state WHERE key='scope'").get()?.value;
     const previousGuide = this.db
       .prepare("SELECT value FROM state WHERE key='guide-scope'")
       .get()?.value;
-    if (previous !== scope)
-      this.db.exec("DELETE FROM meta; DELETE FROM state WHERE key LIKE 'meta:%';");
-    if (previousGuide !== guideScope) this.db.exec('DELETE FROM guide; DELETE FROM coverage;');
+    // Every start-up reimports the list, which gives the catalogue a new revision. What the
+    // provider said about its films and series does not depend on that: it is kept apart by
+    // account and renewed every 24 hours, so it only goes when the list itself is another one.
+    // Wiping it on each import made the next page download the provider's whole list again
+    // and hold the pictures back until it arrived.
+    if (previousGuide !== guideScope)
+      this.db.exec(
+        "DELETE FROM meta; DELETE FROM state WHERE key LIKE 'meta:%'; DELETE FROM guide; DELETE FROM coverage;",
+      );
     this.db.prepare("INSERT OR REPLACE INTO state VALUES('scope',?)").run(scope);
     this.db.prepare("INSERT OR REPLACE INTO state VALUES('guide-scope',?)").run(guideScope);
   }
@@ -723,9 +728,32 @@ export class ProviderData {
         throw e;
       }
     }
+    return this.lookup(cacheId, kind, p, item);
+  }
+  /**
+   * What is already saved of a title, whatever its age, without asking the provider. A card
+   * can then be drawn with its final picture instead of changing it when the answer arrives.
+   */
+  cachedMetadata(item: LibraryItem, hideAdult: boolean): Metadata | null {
+    if (item.category === 'tv') return null;
+    const p = this.account(item, hideAdult);
+    if (!p) return null;
+    const kind = item.category === 'series' ? 'series' : 'movies';
+    const cacheId = createHash('sha256')
+      .update(`${p.origin}:${p.username}:${p.password}:${kind}`)
+      .digest('hex');
+    return this.lookup(cacheId, kind, p, item);
+  }
+  private lookup(
+    cacheId: string,
+    kind: 'series' | 'movies',
+    p: { id: string },
+    item: LibraryItem,
+  ): Metadata | null {
     const at = Number(
       this.db.prepare('SELECT value FROM state WHERE key=?').get(`meta:${cacheId}`)?.value || 0,
     );
+    if (!at) return null;
     let index = this.indexes.get(cacheId);
     if (index?.at !== at)
       index = this.index(

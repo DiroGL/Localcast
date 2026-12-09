@@ -7,6 +7,10 @@ export const providerPoster = (id: string, revision: number) => posters.get(revi
 // Asked for once: bootstrap counts the whole catalogue, and the server answers nothing else
 // meanwhile.
 let token: Promise<string> | null = null;
+/** The panel already has it from its own start-up: no second bootstrap is needed to ask. */
+export function setAdminToken(value: string) {
+  token = Promise.resolve(value);
+}
 function adminToken() {
   token ??= get<Bootstrap>('/api/bootstrap')
     .then((boot) => boot.token)

@@ -55,6 +55,27 @@
   border-radius: 12px;
   box-shadow: 0 14px 40px #000a;
 }
+/* Pictures come in once loaded, and the poster keeps its room while it is still on its way. */
+.title-picture {
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.title-picture.ready {
+  opacity: 1;
+}
+.title-poster.title-picture-pending {
+  display: block;
+  height: 300px;
+  background: #ffffff0d;
+}
+.title-sheet.compact .title-poster.title-picture-pending {
+  height: 138px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .title-picture {
+    transition: none;
+  }
+}
 .title-text {
   min-width: 0;
   flex: 1;

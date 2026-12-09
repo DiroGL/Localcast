@@ -32,7 +32,7 @@ import { providerPoster, useProviderRatings } from '../lib/provider-ratings.js';
 import { ChannelCard } from './ChannelCard.js';
 import { useCatalogLayout } from '../lib/use-catalog-layout.js';
 import { TitleBackdrop, TitleDialog, TitleSheet } from './TitleSheet.js';
-import { useTitleDetails } from '../lib/title-details.js';
+import { prefetchTitleDetails, useTitleDetails } from '../lib/title-details.js';
 
 export interface LibraryLocation {
   category: Category;
@@ -92,12 +92,19 @@ export function LibraryBrowser(props: Props) {
   const guideSnapshot = useTvGuideSnapshot();
   const guideChannels =
     guideSnapshot.data?.channels.filter((c) => c.programmes > 0).map((c) => c.id) || [];
+  // The whole guide is some 17 MB that the server prepares in one go, holding every other
+  // request meanwhile. Only where it is used, and once the catalogue is already on screen.
+  const guideWanted = (location.category === 'tv' || favorites) && !props.importing;
+  const catalogueShown = data !== null;
   useEffect(() => {
-    if (props.importing) return;
-    void preloadTvGuide(revision);
+    if (!guideWanted || !catalogueShown) return;
+    const first = setTimeout(() => void preloadTvGuide(revision), 400);
     const timer = setInterval(() => void checkTvGuideUpdates(revision), 60000);
-    return () => clearInterval(timer);
-  }, [revision, props.importing]);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [revision, guideWanted, catalogueShown]);
   useEffect(() => {
     setGuideSelection(null);
   }, [location.category, favorites]);
@@ -322,11 +329,17 @@ export function LibraryBrowser(props: Props) {
       <div className={`page-heading library-hero ${sheetSeries ? 'title-hero' : ''}`}>
         {sheetSeries ? (
           <>
-            <TitleBackdrop details={seriesSheet.details} logo={sheetSeries.logo} />
+            <TitleBackdrop
+              details={seriesSheet.details}
+              logo={sheetSeries.logo}
+              poster={sheetSeries.poster}
+              loading={seriesSheet.loading}
+            />
             <TitleSheet
               key={sheetSeries.id}
               heading={<h1>{title}</h1>}
               logo={sheetSeries.logo}
+              poster={sheetSeries.poster}
               year={sheetSeries.year}
               facts={[
                 episodesView
@@ -606,8 +619,11 @@ export function LibraryBrowser(props: Props) {
                     <SeriesCollection
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       series={item}
-                      poster={providerPoster(item.id, revision)}
+                      poster={item.poster ?? providerPoster(item.id, revision)}
                       providerRating={providerRatings[item.id]}
+                      onPrepare={() => {
+                        if (!props.importing) prefetchTitleDetails(item.id, revision);
+                      }}
                       onFavorite={() => props.onFavorite(item)}
                       onOpen={() =>
                         onNavigate({
@@ -698,16 +714,22 @@ function SeriesCollection({
   poster,
   providerRating,
   onOpen,
+  onPrepare,
   onFavorite,
 }: {
   series: SeriesCard;
   poster?: string;
   providerRating?: string | null;
   onOpen: () => void;
+  onPrepare: () => void;
   onFavorite: () => void;
 }) {
   return (
-    <article className="channel-card collection-card">
+    <article
+      className="channel-card collection-card"
+      onPointerEnter={onPrepare}
+      onFocus={onPrepare}
+    >
       <div className="card-top">
         <CatalogImage url={poster ?? series.logo} name={series.name} category="series" />
         <span className="collection-badge">SERIE</span>

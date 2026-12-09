@@ -73,6 +73,8 @@ export interface SeriesCard {
   group: string;
   category: 'series';
   logo: string | null;
+  /** The provider's own poster, when the server already has it: the picture it ends up with. */
+  poster?: string | null;
   year: number | null;
   episodeCount: number;
   seasonCount: number;
@@ -104,6 +106,29 @@ export interface TitleDetails {
   rating: string | null;
   poster: string | null;
   backdrop: string | null;
+}
+/** Where an update of the installed Localcast stands. It is only looked for once, on start-up. */
+export type UpdatePhase =
+  | 'disabled'
+  | 'checking'
+  | 'current'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'installing'
+  | 'error';
+export interface UpdateState {
+  phase: UpdatePhase;
+  /** The version running now. */
+  current: string;
+  /** The newest published version, when it is newer than the one running. */
+  latest: string | null;
+  notes: string;
+  /** Percentage of the download, 0 to 100. */
+  progress: number;
+  error: string;
+  /** The start-up check has finished, whatever it found. */
+  checked: boolean;
 }
 export interface NetworkOption {
   name: string;

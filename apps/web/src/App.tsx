@@ -48,6 +48,8 @@ import type {
   Channel,
 } from '../../../packages/shared/src/index.js';
 import { get, type Bootstrap } from './lib/api.js';
+import { setAdminToken } from './lib/provider-ratings.js';
+import { UpdateNotice } from './components/UpdateNotice.js';
 import { number, normalize, displayGroup } from './lib/text.js';
 import { Brand } from './components/Brand.js';
 import { CatalogNavigation } from './components/CatalogNavigation.js';
@@ -125,6 +127,7 @@ export function App() {
     get<Bootstrap>('/api/bootstrap')
       .then((result) => {
         token = result.token;
+        setAdminToken(result.token);
         setBoot(result);
         setStatus(result.status);
         setStats(result.stats);
@@ -496,7 +499,7 @@ export function App() {
               <Cast size={16} />
               <span>Ver yo: solo aquí. Emitir: compartir en tus redes.</span>
               <span>Al cerrar el último panel, Localcast se apaga en 12 s.</span>
-              <span className="footer-version">LOCALCAST / 1.0</span>
+              <span className="footer-version">LOCALCAST / {boot?.version ?? ''}</span>
             </footer>
           </section>
           <div className="right-column">
@@ -678,6 +681,7 @@ export function App() {
           </div>
         </div>
       </main>
+      {boot && <UpdateNotice token={boot.token} />}
       {toast && (
         <div className={`toast ${toast.error ? 'error' : ''}`} role="status">
           {toast.error ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}

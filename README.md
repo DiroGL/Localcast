@@ -2,6 +2,8 @@
 
 Para generar un único ejecutable que puedas compartir, abre **Crear-EXE.cmd**. El resultado es **release/Localcast.exe**: extrae sus componentes, abre el navegador y conserva los datos entre versiones. Consulta [cómo generar y actualizar el ejecutable](docs/EMPAQUETADO.md).
 
+Al iniciarse, la copia instalada comprueba si hay una Release más nueva en GitHub y, si la hay, lo avisa en el panel y la descarga cuando tú lo pidas. Consulta [Actualizaciones desde GitHub](docs/ACTUALIZACIONES.md).
+
 Al ejecutarlo se crea una copia instalada para tu usuario, con accesos **Localcast** y **Desinstalar Localcast** en el menú Inicio y una entrada en **Aplicaciones instaladas** de Windows. El desinstalador pide confirmación antes de borrar listas y ajustes, limpia únicamente los archivos y reglas propios e intenta retirar los datos de Localcast del navegador predeterminado.
 
 Emisor de vídeo para Windows, para tu LAN y redes VPN como Hamachi. Admite perfiles Público, Privado y Dominio. Lee tu M3U y permite elegir qué ven todos los dispositivos, con calidad automática o manual. Puedes **Ver yo** en un reproductor privado o **Emitir** para los espectadores. La emisión por sí sola no muestra vídeo ni reproduce sonido en el ordenador servidor.

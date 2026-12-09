@@ -66,7 +66,7 @@ El archivo original que se descargó o copió para instalar puede permanecer en 
 
 1. Guarda los cambios y, si quieres cambiar la versión visible, actualiza `version` en `package.json` y su lockfile.
 2. Ejecuta **Crear-EXE.cmd** de nuevo.
-3. Comparte el nuevo **release/Localcast.exe**.
+3. Comparte el nuevo **release/Localcast.exe**, o publícalo como Release de GitHub para que las copias instaladas lo ofrezcan al iniciarse: consulta [Actualizaciones desde GitHub](ACTUALIZACIONES.md).
 
 El identificador de compilación depende del contenido, del lanzador y de las herramientas incluidas: un cambio de código genera una compilación nueva aunque no se cambie el número de versión. La nueva compilación reutiliza la carpeta de datos y conserva las versiones extraídas anteriores; nunca borra el catálogo al actualizar.
 
