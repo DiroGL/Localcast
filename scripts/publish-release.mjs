@@ -82,7 +82,8 @@ if (built !== version)
 
 console.log(`\nRelease ${tag} sobre el commit ${commit.slice(0, 7)} (${branches.join(', ')})`);
 console.log(`Archivo: release/Localcast.exe${dirty ? ' (con cambios sin confirmar)' : ''}`);
-if (flag('--dry-run')) {
+// npm takes "--dry-run" for itself and does not pass it on, so its own setting counts too.
+if (flag('--dry-run') || process.env.npm_config_dry_run === 'true') {
   console.log('\n--dry-run: no se ha publicado nada.');
   process.exit(0);
 }

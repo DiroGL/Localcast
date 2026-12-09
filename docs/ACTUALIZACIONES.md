@@ -27,7 +27,7 @@ Sin conexión, sin Releases publicadas o con la versión al día, no se muestra 
 3. Ejecuta:
 
 ```powershell
-npm run release -- --dry-run
+node scripts/publish-release.mjs --dry-run
 npm run release -- --notes "Qué cambia en esta versión"
 ```
 
