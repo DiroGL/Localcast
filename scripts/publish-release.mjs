@@ -66,7 +66,10 @@ if (dirty && !flag('--allow-dirty'))
 // 3. The executable, built the usual way.
 if (!flag('--skip-build')) {
   console.log('Creando el ejecutable con Crear-EXE.cmd...');
-  const build = run('cmd.exe', ['/c', 'Crear-EXE.cmd', '--no-pause'], { stdio: 'inherit' });
+  // By absolute path: cmd.exe does not look in the current folder on every Windows setup.
+  const build = run('cmd.exe', ['/c', resolve(root, 'Crear-EXE.cmd'), '--no-pause'], {
+    stdio: 'inherit',
+  });
   if (build.status !== 0) fail('Crear-EXE.cmd no terminó bien.');
 }
 const exe = resolve(root, 'release', 'Localcast.exe');
