@@ -65,6 +65,7 @@ export function SettingsPage({
   const [file, setFile] = useState(boot.stats.source ?? boot.playlists[0] ?? '');
   const [saving, setSaving] = useState(false);
   const [savingAdult, setSavingAdult] = useState(false);
+  const [savingBuffer, setSavingBuffer] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [link, setLink] = useState('');
@@ -184,6 +185,21 @@ export function SettingsPage({
       setSavingAdult(false);
     }
   };
+  const changeBuffer = async (bufferMode: Settings['bufferMode']) => {
+    setSavingBuffer(true);
+    const previous = values.bufferMode;
+    setValues((current) => ({ ...current, bufferMode }));
+    try {
+      const saved = await post<Settings>('/api/settings', { bufferMode });
+      setValues((current) => ({ ...current, bufferMode: saved.bufferMode }));
+      onSaved(saved);
+    } catch (e) {
+      setValues((current) => ({ ...current, bufferMode: previous }));
+      onError((e as Error).message);
+    } finally {
+      setSavingBuffer(false);
+    }
+  };
   const reimport = async () => {
     setUpdating(true);
     try {
@@ -250,6 +266,40 @@ export function SettingsPage({
         <p className="field-note" id="adult-content-note">
           Oculta los títulos y las carpetas marcados como +18, XXX o adultos, también en búsquedas y
           favoritos. Se guarda automáticamente. Desactívalo para volver a mostrarlos.
+        </p>
+      </section>
+      <section className="settings-section">
+        <div className="section-title">
+          <Signal size={19} />
+          <div>
+            <h2>Margen de reproducción</h2>
+            <p>Cuánto colchón guardan los reproductores frente a una conexión irregular.</p>
+          </div>
+        </div>
+        <label>
+          Margen
+          <select
+            value={values.bufferMode}
+            disabled={savingBuffer || saving}
+            onChange={(e) => void changeBuffer(e.target.value as Settings['bufferMode'])}
+            aria-describedby="buffer-mode-note"
+          >
+            <option value="auto">Automático · sube solo si el dispositivo se corta</option>
+            <option value="short">Corto · menos retraso</option>
+            <option value="balanced">Normal · algo de colchón</option>
+            <option value="long">Largo · para conexiones inestables</option>
+            <option value="max">Máximo · 60 s en películas y series</option>
+          </select>
+          {savingBuffer && <LoaderCircle size={16} className="spin" />}
+        </label>
+        <p className="field-note" id="buffer-mode-note">
+          Un margen mayor aguanta cortes de la conexión o del proveedor, pero la imagen llega con
+          más retraso y cada dispositivo descarga algo más. En Automático cada dispositivo empieza
+          con el margen corto y sube un nivel solo si se corta; con varios dispositivos a la vez no
+          pasa del nivel normal. Máximo solo se elige a mano: carga hasta 60 s en películas y series
+          (menos en Ver yo con archivos muy pesados). En los canales en directo, en Chromecast, en
+          Fire TV con VLC, en la app de Samsung y en televisores antiguos funciona como Largo. Se
+          guarda automáticamente; una emisión en marcha usa el cambio al iniciar la siguiente.
         </p>
       </section>
       <section className="settings-section">
@@ -472,7 +522,7 @@ export function SettingsPage({
           <button
             className="primary"
             onClick={() => void save()}
-            disabled={saving || savingAdult || active}
+            disabled={saving || savingAdult || savingBuffer || active}
           >
             {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}Guardar
             ajustes

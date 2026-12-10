@@ -132,6 +132,29 @@ export class Artwork {
     }
     return found;
   }
+  /**
+   * What a page can say at once about each card, without waiting for the network: its picture,
+   * or an empty text when it was already looked for and there is none. What is left out has
+   * not been looked for yet. Channels are searched in the database already downloaded, so a
+   * page of TV comes complete the first time it is seen.
+   */
+  known(items: ArtworkItem[]) {
+    const known: Record<string, string> = this.cached(items);
+    if (!this.enabled || !items.length) return known;
+    const read = this.db.prepare('SELECT url, at FROM art WHERE key=?');
+    const loadedAt = this.channelsLoadedAt();
+    for (const item of items) {
+      const key = this.key(item);
+      if (!key || known[item.id]) continue;
+      const row = read.get(key) as { url: string; at: number } | undefined;
+      if (row && !row.url && row.at > this.now() - MISSING_FOR) known[item.id] = '';
+      else if (item.category === 'tv' && loadedAt) known[item.id] = this.findChannel(item);
+    }
+    // An old database still answers; its weekly renewal happens behind the page.
+    if (loadedAt && loadedAt <= this.now() - TV_DATABASE_FOR)
+      void this.loadChannels(new AbortController().signal).catch(() => {});
+    return known;
+  }
   /** Looks up, in the background of the page, the titles that are neither saved nor refused. */
   async resolve(items: ArtworkItem[], signal: AbortSignal) {
     const found = this.cached(items);
@@ -238,6 +261,9 @@ export class Artwork {
   }
   private async channelLogo(item: ArtworkItem, signal: AbortSignal): Promise<string> {
     await this.loadChannels(signal);
+    return this.findChannel(item);
+  }
+  private findChannel(item: ArtworkItem): string {
     const wanted = tvIdentity(item.name);
     if (!wanted) return '';
     const find = this.db.prepare('SELECT DISTINCT country, url FROM tvlogo WHERE name=?');
@@ -265,12 +291,16 @@ export class Artwork {
     // Several channels of other countries share this name: none can be told apart.
     return '';
   }
-  /** The channel database is downloaded once a week, then searched locally. */
-  private async loadChannels(signal: AbortSignal) {
+  /** When the saved channel database was downloaded, or 0 when there is none to search. */
+  private channelsLoadedAt() {
     const state = (key: string) =>
       (this.db.prepare('SELECT value FROM state WHERE key=?').get(key) as any)?.value;
     // A database built with an older way of reducing names does not match the new one.
-    const loadedAt = state('tvfmt') === TV_FORMAT ? Number(state('tv') || 0) : 0;
+    return state('tvfmt') === TV_FORMAT ? Number(state('tv') || 0) : 0;
+  }
+  /** The channel database is downloaded once a week, then searched locally. */
+  private async loadChannels(signal: AbortSignal) {
+    const loadedAt = this.channelsLoadedAt();
     if (loadedAt > this.now() - TV_DATABASE_FOR) return;
     if (this.now() < this.tvDownUntil) {
       if (loadedAt) return;

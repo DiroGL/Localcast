@@ -30,6 +30,7 @@ import { TvGuideBrowser } from './TvGuideBrowser.js';
 import { preloadTvGuide, checkTvGuideUpdates, useTvGuideSnapshot } from '../lib/tv-guide-cache.js';
 import { providerPoster, useProviderRatings } from '../lib/provider-ratings.js';
 import { useArtwork } from '../lib/artwork.js';
+import { keepPicture, thumbnailUrl } from '../lib/images.js';
 import { ChannelCard } from './ChannelCard.js';
 import { useCatalogLayout } from '../lib/use-catalog-layout.js';
 import { TitleBackdrop, TitleDialog, TitleSheet } from './TitleSheet.js';
@@ -272,6 +273,14 @@ export function LibraryBrowser(props: Props) {
     ...openFilm,
     poster: openFilm.poster ?? artwork(openFilm.id),
   };
+  // The sheet of a series shows the very picture of the card that opened it.
+  const seriesPicture = sheetSeries
+    ? keepPicture(revision + ':' + sheetSeries.id, sheetSeries.poster, sheetSeries.logo)
+    : undefined;
+  const seriesImage =
+    sheetSeries && seriesPicture
+      ? thumbnailUrl(seriesPicture, seriesPicture === sheetSeries.logo ? 'series' : 'movies')
+      : null;
   const title = global
     ? props.assistantResults
       ? 'Resultados del asistente'
@@ -338,15 +347,13 @@ export function LibraryBrowser(props: Props) {
           <>
             <TitleBackdrop
               details={seriesSheet.details}
-              logo={sheetSeries.logo}
-              poster={sheetSeries.poster}
+              picture={seriesImage}
               loading={seriesSheet.loading}
             />
             <TitleSheet
               key={sheetSeries.id}
               heading={<h1>{title}</h1>}
-              logo={sheetSeries.logo}
-              poster={sheetSeries.poster}
+              picture={seriesImage}
               year={sheetSeries.year}
               facts={[
                 episodesView
@@ -626,7 +633,16 @@ export function LibraryBrowser(props: Props) {
                     <SeriesCollection
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       series={item}
-                      poster={item.poster ?? providerPoster(item.id, revision) ?? artwork(item.id)}
+                      picture={keepPicture(
+                        revision + ':' + item.id,
+                        item.poster,
+                        item.logo,
+                        providerPoster(item.id, revision),
+                        artwork(item.id),
+                      )}
+                      settled={
+                        Boolean(item.noPicture) || props.importing || artwork.settled(item.id)
+                      }
                       providerRating={providerRatings[item.id]}
                       onPrepare={() => {
                         if (!props.importing) prefetchTitleDetails(item.id, revision);
@@ -649,7 +665,16 @@ export function LibraryBrowser(props: Props) {
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       channel={item}
                       poster={item.poster ?? artwork(item.id)}
-                      artworkSettled={Boolean(item.logo || item.poster) || artwork.settled(item.id)}
+                      artworkSettled={
+                        Boolean(item.logo || item.poster || item.noPicture) ||
+                        props.importing ||
+                        artwork.settled(item.id)
+                      }
+                      onPrepare={
+                        item.category === 'movies' && !item.catchup && !props.importing
+                          ? () => prefetchTitleDetails(item.id, revision)
+                          : undefined
+                      }
                       providerRating={providerRatings[item.id]}
                       onGuide={
                         item.category === 'tv' && !item.catchup && guideChannels.includes(item.id)
@@ -720,14 +745,17 @@ export function LibraryBrowser(props: Props) {
 }
 function SeriesCollection({
   series,
-  poster,
+  picture,
+  settled,
   providerRating,
   onOpen,
   onPrepare,
   onFavorite,
 }: {
   series: SeriesCard;
-  poster?: string;
+  picture?: string;
+  /** False while its picture is still being looked for. */
+  settled: boolean;
   providerRating?: string | null;
   onOpen: () => void;
   onPrepare: () => void;
@@ -740,7 +768,13 @@ function SeriesCollection({
       onFocus={onPrepare}
     >
       <div className="card-top">
-        <CatalogImage url={poster ?? series.logo} name={series.name} category="series" />
+        <CatalogImage
+          url={picture}
+          name={series.name}
+          category="series"
+          upright={picture !== series.logo}
+          settled={settled}
+        />
         <span className="collection-badge">SERIE</span>
         {/* The picture is most of the card, so it opens the series too. */}
         <button className="card-details-open" onClick={onOpen} tabIndex={-1} aria-hidden="true">

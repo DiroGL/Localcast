@@ -1,7 +1,12 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { describeError } from '../../../../packages/shared/src/errors.js';
-import { localVodBufferSeconds } from '../../../../packages/shared/src/playback-buffer.js';
+import {
+  hlsBuffering,
+  nextBufferLevel,
+  type Stall,
+} from '../../../../packages/shared/src/playback-buffer.js';
+import { planFor, saveBufferLevel, savedBufferLevel, trackStalls } from '../lib/buffer-level.js';
 import {
   AlertCircle,
   Play,
@@ -17,7 +22,9 @@ import {
 import type { StreamState, PlaybackControl } from '../../../../packages/shared/src/index.js';
 import { PHASE_LABELS } from '../../../../packages/shared/src/index.js';
 import { timeLabel } from './PlaybackControls.js';
+import { BufferMeter } from './BufferMeter.js';
 import { isLocalFormatError } from '../lib/local-compatibility.js';
+import { placeCues } from '../lib/subtitles.js';
 
 export function MediaPlayer({
   stream,
@@ -49,6 +56,21 @@ export function MediaPlayer({
   const loadedGeneration = useRef<string | null>(null);
   const recovered = useRef(false);
   const compatibilityAttempt = useRef<string | null>(null);
+  // This device's own margin against a bad connection: which of the server's levels it uses.
+  const bufferState = useRef<{ level: number; changedAt: number } | null>(null);
+  const stalls = useRef<Stall[]>([]);
+  const buffer = () => (bufferState.current ??= savedBufferLevel());
+  const bufferConfig = () => {
+    const current = latest.current.stream;
+    return hlsBuffering(planFor(current?.buffer, buffer().level), {
+      local,
+      seekable: Boolean(current?.playback?.seekable),
+      bitrate: current?.variants[0]?.bitrate,
+    });
+  };
+  const applyBuffer = (hls: Hls) => {
+    Object.assign(hls.config, bufferConfig());
+  };
   const [switchingCompatible, setSwitchingCompatible] = useState(false);
   const [levels, setLevels] = useState<{ height: number; index: number }[]>([]);
   const [quality, setQuality] = useState(-1),
@@ -193,11 +215,8 @@ export function MediaPlayer({
     };
   }, [stream?.generation, stream?.phase, stream?.playback?.paused]);
   const report = (force = false) => {
-    for (const track of Array.from(video.current?.textTracks ?? [])) {
-      for (const cue of Array.from(track.activeCues ?? [])) {
-        if (cue instanceof VTTCue && (cue.line === 'auto' || Number(cue.line) < 0)) cue.line = -4;
-      }
-    }
+    // A browser playing HLS by itself gives no notice of new cues: place them as time passes.
+    if (!player.current && video.current) placeCues(video.current.textTracks);
     const element = video.current,
       state = latest.current.stream;
     if (
@@ -317,6 +336,36 @@ export function MediaPlayer({
       }
     };
     element.addEventListener('error', nativeError);
+    // A stall on this device moves it up one level, never past what the server allows.
+    const stopTracking = trackStalls(element, (stall) => {
+      const hls = player.current,
+        current = latest.current.stream;
+      if (!hls || current?.phase !== 'live') return;
+      stalls.current = [...stalls.current, stall].slice(-8);
+      const state = buffer(),
+        now = Date.now(),
+        level = nextBufferLevel({
+          level: state.level,
+          levels: current.buffer?.levels.length ?? 1,
+          stalls: stalls.current,
+          now,
+          changedAt: state.changedAt,
+        });
+      if (level === state.level) return;
+      stalls.current = [];
+      bufferState.current = { level, changedAt: now };
+      saveBufferLevel(level, now);
+      applyBuffer(hls);
+      // A live channel only gains margin by sitting further behind the broadcast.
+      const target = hls.liveSyncPosition;
+      if (
+        !local &&
+        !current.playback?.seekable &&
+        target != null &&
+        element.currentTime > target + 1
+      )
+        element.currentTime = target;
+    });
     const play = () => {
       const current = latest.current;
       if (
@@ -350,12 +399,12 @@ export function MediaPlayer({
         setLevels(hls.levels.map((level, index) => ({ height: level.height, index })));
         play();
       });
-      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, applyTracks);
-      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, applyTracks);
-      hls.on(Hls.Events.CUES_PARSED, (_, data) => {
-        for (const cue of data.cues)
-          if (cue instanceof VTTCue && (cue.line === 'auto' || Number(cue.line) < 0)) cue.line = -4;
-      });
+      // hls.js sets its own default track right after announcing the tracks, so the chosen
+      // ones are applied once it has finished.
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => queueMicrotask(applyTracks));
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => queueMicrotask(applyTracks));
+      // The cues of a piece have just been added and none has been drawn yet.
+      hls.on(Hls.Events.SUBTITLE_FRAG_PROCESSED, () => placeCues(element.textTracks));
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) =>
         setHeight(hls.levels[data.level]?.height ?? 0),
       );
@@ -407,6 +456,7 @@ export function MediaPlayer({
       player.current?.destroy();
       player.current = null;
       loadedGeneration.current = null;
+      stopTracking();
       element.removeEventListener('error', nativeError);
       element.removeEventListener('loadedmetadata', play);
       element.textTracks.removeEventListener('addtrack', applyTracks);
@@ -453,10 +503,21 @@ export function MediaPlayer({
     loadedGeneration.current = stream.generation;
     const source = `/${local ? 'local' : 'live'}/${stream.generation}/master.m3u8`;
     if (hls) {
-      const reserve =
-        local && stream.playback?.seekable ? localVodBufferSeconds(stream.variants[0]?.bitrate) : 4;
-      hls.config.maxBufferLength = reserve;
-      hls.config.maxMaxBufferLength = reserve;
+      // A device that has been quiet for a while goes back a level before the next broadcast.
+      const now = Date.now(),
+        state = buffer(),
+        level = nextBufferLevel({
+          level: state.level,
+          levels: stream.buffer?.levels.length ?? 1,
+          stalls: stalls.current,
+          now,
+          changedAt: state.changedAt,
+        });
+      if (level !== state.level) {
+        bufferState.current = { level, changedAt: now };
+        saveBufferLevel(level, now);
+      }
+      applyBuffer(hls);
       hls.config.startPosition = local
         ? Math.max(0, (stream.playback?.position ?? 0) - (stream.playback?.offset ?? 0))
         : -1;
@@ -800,6 +861,13 @@ export function MediaPlayer({
                   EN DIRECTO
                 </button>
               )}
+              <BufferMeter
+                video={video}
+                target={() =>
+                  player.current?.config.maxBufferLength ?? bufferConfig().maxBufferLength
+                }
+                active={chromeVisible}
+              />
               <span className="player-spacer" />
               <div className="player-volume">
                 <button

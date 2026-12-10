@@ -1,7 +1,7 @@
 import type { Encoder, PrivateChannel, Settings, Variant } from '../../shared/src/index.js';
 import { inputArgs, type Probe } from './media.js';
 import { archiveDate } from '../../shared/src/catchup.js';
-import { localVodBufferSeconds } from '../../shared/src/playback-buffer.js';
+import { localVodBufferSeconds, serverPlan } from '../../shared/src/playback-buffer.js';
 
 export function sourceVariant(probe: Probe): Variant {
   if (![probe.width, probe.height].every((n) => Number.isFinite(n) && n >= 2))
@@ -73,6 +73,7 @@ export function buildHlsArgs(options: {
   enginePaced?: boolean;
 }): string[] {
   const { channel, demo, probe, settings, variants, encoder, output, sourceQuality } = options;
+  const plan = serverPlan(settings.bufferMode);
   const args = [
     '-hide_banner',
     '-loglevel',
@@ -84,6 +85,7 @@ export function buildHlsArgs(options: {
     '-progress',
     'pipe:1',
   ];
+  let film = false;
   if (demo)
     args.push(
       '-re',
@@ -104,20 +106,21 @@ export function buildHlsArgs(options: {
       : settings.sourceMode === 'auto'
         ? channel!.kind
         : settings.sourceMode;
+    film = mode === 'vod' || (mode !== 'live' && Boolean(probe.duration));
     // Local VOD may replenish a lost reserve slightly faster than playback.
     // The engine bounds it against the played position, including after a pause.
-    if (sourceQuality || mode === 'vod' || (mode !== 'live' && probe.duration)) {
+    if (sourceQuality || film) {
       // -re also paces subtitle lines: reading one that lies ahead stops the video until its
       // moment, and the pieces then come out in bursts that a television cannot follow.
       if (!options.enginePaced)
         args.push(
           '-re',
           '-readrate_initial_burst',
-          mode === 'vod' || (mode !== 'live' && probe.duration)
-            ? String(sourceQuality ? localVodBufferSeconds(probe.bitrate) : 3)
+          film
+            ? String(sourceQuality ? localVodBufferSeconds(probe.bitrate, plan) : plan.burst)
             : '0',
           '-readrate_catchup',
-          sourceQuality && (mode === 'vod' || (mode !== 'live' && probe.duration)) ? '1.25' : '1',
+          sourceQuality && film ? '1.25' : '1',
         );
     }
     // A live source arrives in real time, so FFmpeg's default 5 s analysis delays the first
@@ -150,9 +153,9 @@ export function buildHlsArgs(options: {
       '-reconnect_on_http_error',
       '5xx,408',
       '-reconnect_max_retries',
-      '3',
+      String(plan.reconnects),
       '-reconnect_delay_total_max',
-      '8',
+      String(plan.reconnectTotal),
       '-reconnect_delay_max',
       '2',
       '-i',
@@ -284,8 +287,9 @@ export function buildHlsArgs(options: {
     '2',
     '-hls_list_size',
     // Pieces do not come out evenly (the engine holds the encoder back on subtitled titles). 60 s
-    // gives a television that hesitates something to fall back on instead of losing its place.
-    sourceQuality ? '0' : '30',
+    // gives a television that hesitates something to fall back on instead of losing its place. A
+    // film also keeps what is prepared ahead plus 30 s behind the shared position.
+    sourceQuality ? '0' : String(film ? Math.max(30, Math.ceil(plan.burst / 2) + 15) : 30),
     '-hls_delete_threshold',
     '4',
     '-hls_flags',

@@ -15,7 +15,11 @@ import { mediaPaths, probe, type Probe } from './media.js';
 import { makeVariants, sourceVariant, buildHlsArgs } from './hls.js';
 import { capture, redact } from './process.js';
 import { holdAhead, playbackStalled } from './progress.js';
-import { localVodBufferSeconds } from '../../shared/src/playback-buffer.js';
+import {
+  localVodBufferSeconds,
+  serverPlan,
+  OWN_PLAYER_REACH,
+} from '../../shared/src/playback-buffer.js';
 import { mp4DecodeTime, mp4Timescale, removeMp4Edits, retimeMp4Fragment } from './mp4.js';
 import {
   addSubtitleGroups,
@@ -26,6 +30,7 @@ import {
   retimeWebVtt,
   subtitlePlaylist,
   sliceWebVtt,
+  withoutTail,
 } from './playlists.js';
 
 export const idleState = (): StreamState => ({
@@ -59,6 +64,7 @@ export class StreamEngine extends EventEmitter {
   private progressAt = 0;
   private endTimer: NodeJS.Timeout | null = null;
   private sourceInfo: Probe | null = null;
+  private plan = serverPlan('auto');
   private held = false;
   private reserveHeld = false;
   /** Set when the broadcast must be clocked by video frames and held back by the engine. */
@@ -200,12 +206,19 @@ export class StreamEngine extends EventEmitter {
       const master = addSubtitleGroups(original, playback?.subtitleTracks ?? []);
       // EVENT playlists remain "live" until encoding ends. Give every rendition
       // the requested VOD start, so delayed audio never starts at the live edge.
-      return this.localOnly && playback?.seekable
-        ? master.replace(
-            '#EXTM3U',
-            `#EXTM3U\n#EXT-X-START:TIME-OFFSET=${Math.max(0, playback.position - playback.offset)},PRECISE=NO`,
-          )
-        : master;
+      // A shared film prepared far ahead needs it too, or a device would join up
+      // to a minute past everyone else.
+      if (!playback?.seekable || !(this.localOnly || this.farAhead())) return master;
+      let from = 0;
+      if (!this.localOnly) {
+        // The list slides: count from its first piece, each two seconds long.
+        const video = await this.playlist(`${this.state.variants[0]?.name}/index.m3u8`);
+        from = (playlistSegments(video)[0]?.sequence ?? 0) * 2;
+      }
+      return master.replace(
+        '#EXTM3U',
+        `#EXTM3U\n#EXT-X-START:TIME-OFFSET=${Math.max(0, playback.position - playback.offset - from)},PRECISE=NO`,
+      );
     }
     const clock = this.playlistClocks.get(name.split('/')[0]);
     if (this.localOnly)
@@ -215,6 +228,19 @@ export class StreamEngine extends EventEmitter {
       return original;
     const first = Number(/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(original)?.[1] ?? 0);
     return addProgramDateTime(original, first * 2);
+  }
+  private farAhead() {
+    return !this.localOnly && this.plan.burst > OWN_PLAYER_REACH;
+  }
+  /**
+   * A video or audio list for a player that starts at its end by itself instead of following the
+   * shared position: it ends a few seconds past that position, however much is prepared.
+   */
+  async ownPaceList(name: string) {
+    const list = await this.playlist(name);
+    const playback = this.state.playback;
+    if (!playback?.seekable || !this.farAhead()) return list;
+    return withoutTail(list, playback.encodedUntil - playback.position - OWN_PLAYER_REACH);
   }
   async localFragment(name: string) {
     const bytes = await readFile(
@@ -398,6 +424,7 @@ export class StreamEngine extends EventEmitter {
     options: PlaybackOptions = {},
   ): Promise<void> {
     this.reconnecting = Boolean(options.reconnecting);
+    this.plan = serverPlan(settings.bufferMode);
     const controller = new AbortController();
     this.abort = controller;
     const signal = controller.signal;
@@ -786,6 +813,7 @@ export class StreamEngine extends EventEmitter {
         seekable: playback.seekable,
         position: playback.position,
         encodedUntil: playback.encodedUntil,
+        after: this.plan.stallSeconds * 1000,
       })
     ) {
       // A source without a declared length leaves FFmpeg waiting after the last frame. The
@@ -822,7 +850,7 @@ export class StreamEngine extends EventEmitter {
   private syncHold() {
     const playback = this.state.playback;
     if (this.localOnly && playback?.seekable) {
-      const target = localVodBufferSeconds(this.sourceInfo?.bitrate);
+      const target = localVodBufferSeconds(this.sourceInfo?.bitrate, this.plan);
       const ahead = playback.encodedUntil - playback.position;
       // Sparse input streams can make FFmpeg publish a large batch and enter
       // its own long readrate sleep. Suspending that sleep would extend it and
@@ -837,7 +865,11 @@ export class StreamEngine extends EventEmitter {
       // changing the player's rate, its position, or the provider connection.
       this.reserveHeld = this.reserveHeld ? ahead > Math.max(1, target - 3) : ahead >= target + 2;
     } else if (this.frameRate && playback)
-      this.reserveHeld = holdAhead(playback.encodedUntil - playback.position, this.reserveHeld);
+      this.reserveHeld = holdAhead(
+        playback.encodedUntil - playback.position,
+        this.reserveHeld,
+        Math.max(8, this.plan.burst),
+      );
     else this.reserveHeld = false;
     this.hold(Boolean(playback?.paused) || this.reserveHeld);
   }

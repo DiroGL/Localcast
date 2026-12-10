@@ -29,6 +29,8 @@ export class LegacyHls {
     readonly adminOrigin: string,
     readonly state: () => StreamState,
     readonly storageRoot = root,
+    /** Pieces (2 s each) a television with a basic player is given in its list. */
+    readonly pieces: () => number = () => 6,
   ) {
     if (
       !resolve(outputRoot).startsWith(resolve(storageRoot) + sep) ||
@@ -113,7 +115,7 @@ export class LegacyHls {
           '-hls_time',
           '2',
           '-hls_list_size',
-          '6',
+          String(Math.max(6, Math.round(this.pieces()))),
           '-hls_delete_threshold',
           '4',
           '-hls_flags',

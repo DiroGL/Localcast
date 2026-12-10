@@ -17,6 +17,10 @@
   var notice = document.getElementById('browser-error');
   var retry = document.getElementById('retry');
   var info = document.getElementById('player-info');
+  var bufferMeter = document.getElementById('buffer-meter');
+  var bufferFill = document.getElementById('buffer-fill');
+  var bufferText = document.getElementById('buffer-text');
+  var bufferShown = '';
   var state = null,
     generation = null,
     hls = null,
@@ -58,6 +62,92 @@
   var progressedAt = Date.now(),
     previousVideoTime = -1;
   var lastSeekAt = 0;
+  // This device's margin against a bad connection. The server sends the profiles it allows; the
+  // device starts at the first and rises one level when it stalls (same rules as the React player,
+  // checked against them in tests/viewer-buffer.test.ts).
+  var SHORT_PLAN = { ahead: 4, edgePieces: 2, startPieces: 1, retries: 6, retryDelay: 8000 };
+  var bufferLevel = 0,
+    bufferChangedAt = Date.now(),
+    bufferStalls = [],
+    stallSince = 0,
+    networkRetries = 0;
+  try {
+    var savedBuffer = JSON.parse(window.localStorage.getItem('localcast.bufferLevel') || 'null');
+    if (savedBuffer && isFinite(savedBuffer.level) && isFinite(savedBuffer.changedAt)) {
+      bufferLevel = Math.max(0, Math.floor(savedBuffer.level));
+      bufferChangedAt = Number(savedBuffer.changedAt);
+    }
+  } catch (e) {
+    /* No storage: the level lasts until the page is closed. */
+  }
+  function bufferPlan() {
+    var levels = state && state.buffer && state.buffer.levels;
+    if (!levels || !levels.length) return SHORT_PLAN;
+    return levels[Math.min(bufferLevel, levels.length - 1)];
+  }
+  function shouldEscalate(stalls, now) {
+    var recent = 0,
+      slow = false;
+    for (var i = 0; i < stalls.length; i++) {
+      if (now - stalls[i].at > 60000) continue;
+      recent++;
+      if (stalls[i].seconds >= 3) slow = true;
+    }
+    return recent >= 2 || slow;
+  }
+  function nextBufferLevel(stalls, now) {
+    var levels = state && state.buffer && state.buffer.levels ? state.buffer.levels.length : 1;
+    var top = Math.max(0, levels - 1);
+    var level = Math.min(Math.max(0, Math.floor(bufferLevel) || 0), top);
+    if (shouldEscalate(stalls, now)) return Math.min(top, level + 1);
+    var last = 0;
+    for (var i = 0; i < stalls.length; i++) last = Math.max(last, stalls[i].at);
+    return level > 0 && now - Math.max(last, bufferChangedAt) >= 600000 ? level - 1 : level;
+  }
+  function setBufferLevel(level, now) {
+    bufferLevel = level;
+    bufferChangedAt = now;
+    bufferStalls = [];
+    try {
+      window.localStorage.setItem(
+        'localcast.bufferLevel',
+        JSON.stringify({ level: level, changedAt: now })
+      );
+    } catch (e) {
+      /* Kept only while the page is open. */
+    }
+  }
+  // Seconds of video already loaded after the position being played.
+  function bufferedAhead(ranges, time) {
+    for (var i = 0; i < ranges.length; i++)
+      if (ranges.start(i) <= time + 0.5 && ranges.end(i) > time) return ranges.end(i) - time;
+    return 0;
+  }
+  // A film can be loaded further ahead than a live channel.
+  function aheadGoal(plan) {
+    var film = state && state.playback && state.playback.seekable;
+    return (film && plan.filmAhead) || plan.ahead;
+  }
+  function applyBuffer() {
+    if (!hls) return;
+    var plan = bufferPlan();
+    hls.config.maxBufferLength = aheadGoal(plan);
+    hls.config.maxMaxBufferLength = hls.config.maxBufferLength;
+    hls.config.liveSyncDurationCount = plan.edgePieces;
+    hls.config.initialLiveManifestSize = plan.startPieces;
+    hls.config.fragLoadPolicy = {
+      default: {
+        maxTimeToFirstByteMs: 10000,
+        maxLoadTimeMs: 120000,
+        timeoutRetry: { maxNumRetry: 4, retryDelayMs: 0, maxRetryDelayMs: 0 },
+        errorRetry: {
+          maxNumRetry: plan.retries,
+          retryDelayMs: 1000,
+          maxRetryDelayMs: plan.retryDelay,
+        },
+      },
+    };
+  }
   var diagnosticId = (Math.random().toString(36).slice(2) + '000000000000').slice(0, 12);
   var diagnosticAt = 0,
     seeks = 0,
@@ -90,6 +180,7 @@
     surface.className = 'player-surface ' + (show ? 'controls-visible' : 'controls-hidden');
     chrome.setAttribute('aria-hidden', show ? 'false' : 'true');
     details.setAttribute('aria-hidden', show ? 'false' : 'true');
+    if (show) drawBuffer();
   }
   function wake(delay) {
     controls(true);
@@ -147,6 +238,21 @@
     } catch (e) {
       needsPlay = true;
       showOverlay('Dale al play.', 'Pulsa para iniciar la reproducción.', true);
+    }
+  }
+  // Every loaded cue gets its line before it is shown, as in the web player. Two clear lines stay
+  // under the text; a cue the file put somewhere else stays there.
+  function placeCues() {
+    var tracks = video.textTracks;
+    for (var i = 0; tracks && i < tracks.length; i++) {
+      var cues = tracks[i].cues;
+      for (var j = 0; cues && j < cues.length; j++) {
+        var cue = cues[j];
+        if (typeof cue.text !== 'string' || (cue.line !== 'auto' && !(Number(cue.line) < 0)))
+          continue;
+        var line = -(cue.text.trim().split('\n').length + 2);
+        if (cue.line !== line) cue.line = line;
+      }
     }
   }
   function applyTracks() {
@@ -334,6 +440,14 @@
           maxBufferLength: 4,
           maxMaxBufferLength: 4,
         });
+        // A device that has been quiet for a while goes back a level before the next broadcast.
+        var relaxed = nextBufferLevel(bufferStalls, Date.now());
+        if (relaxed !== bufferLevel) setBufferLevel(relaxed, Date.now());
+        networkRetries = 0;
+        applyBuffer();
+        hls.on(Hls.Events.FRAG_LOADED, function () {
+          networkRetries = 0;
+        });
         hls.on(Hls.Events.MANIFEST_PARSED, function () {
           if (!hls) return;
           quality.options.length = 1;
@@ -346,14 +460,14 @@
           applyTracks();
           attemptPlay();
         });
-        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, applyTracks);
-        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, applyTracks);
-        hls.on(Hls.Events.CUES_PARSED, function (event, data) {
-          for (var i = 0; i < data.cues.length; i++) {
-            var cue = data.cues[i];
-            if (cue.line === 'auto' || Number(cue.line) < 0) cue.line = -4;
-          }
-        });
+        // hls.js sets its own default track right after announcing the tracks.
+        var applyTracksSoon = function () {
+          setTimeout(applyTracks, 0);
+        };
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, applyTracksSoon);
+        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, applyTracksSoon);
+        // The cues of a piece have just been added and none has been drawn yet.
+        hls.on(Hls.Events.SUBTITLE_FRAG_PROCESSED, placeCues);
         hls.on(Hls.Events.LEVEL_SWITCHED, function (event, data) {
           if (hls && hls.levels[data.level])
             text(info, 'Emisión sincronizada · ' + hls.levels[data.level].height + 'p');
@@ -370,6 +484,16 @@
         var recovered = false;
         hls.on(Hls.Events.ERROR, function (event, data) {
           if (!data.fatal || !hls) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 3) {
+            // The connection or the provider was lost for longer than a piece's own retries:
+            // try again a few times, a little later each, before asking the person to.
+            networkRetries++;
+            var loader = hls;
+            setTimeout(function () {
+              if (hls === loader && live() && !disposed) loader.startLoad();
+            }, 2000 * networkRetries);
+            return;
+          }
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
             recovered = true;
             hls.recoverMediaError();
@@ -475,6 +599,26 @@
         false
       );
   }
+  // The bar says how much is loaded ahead. Only while it is on screen, and the page is only
+  // written to when the figure changes.
+  function drawBuffer() {
+    if (chrome.hidden || chrome.getAttribute('aria-hidden') === 'true') return;
+    var seconds = 0;
+    try {
+      seconds = Math.floor(bufferedAhead(video.buffered, video.currentTime));
+    } catch (e) {
+      /* An old player may not say what it holds. */
+    }
+    var target = aheadGoal(bufferPlan());
+    var next = seconds + '/' + target;
+    if (next === bufferShown) return;
+    bufferShown = next;
+    bufferText.textContent = 'Búfer ' + seconds + ' s';
+    bufferFill.style.width = Math.min(100, Math.round((seconds / target) * 100)) + '%';
+    bufferMeter.setAttribute('aria-valuemax', String(target));
+    bufferMeter.setAttribute('aria-valuenow', String(Math.min(seconds, target)));
+    bufferMeter.setAttribute('aria-valuetext', seconds + ' segundos cargados');
+  }
   video.addEventListener('loadedmetadata', function () {
     if (nativeMode) {
       applyTracks();
@@ -482,6 +626,21 @@
     }
   });
   video.addEventListener('playing', function () {
+    if (stallSince && hls) {
+      // Playback resumed after waiting for data: a stall of this device.
+      var now = Date.now();
+      bufferStalls.push({ at: stallSince, seconds: (now - stallSince) / 1000 });
+      if (bufferStalls.length > 8) bufferStalls.shift();
+      var level = nextBufferLevel(bufferStalls, now);
+      if (level !== bufferLevel) {
+        setBufferLevel(level, now);
+        applyBuffer();
+        // A live channel only gains margin by sitting further behind the broadcast.
+        var target = hls.liveSyncPosition;
+        if (target != null && video.currentTime > target + 1) video.currentTime = target;
+      }
+    }
+    stallSince = 0;
     needsPlay = false;
     fatal = false;
     notice.hidden = true;
@@ -495,6 +654,8 @@
     wake();
   });
   video.addEventListener('timeupdate', function () {
+    // A television playing HLS by itself gives no notice of new cues.
+    if (!hls) placeCues();
     if (Math.abs(video.currentTime - previousVideoTime) > 0.05) {
       progressedAt = Date.now();
       previousVideoTime = video.currentTime;
@@ -502,9 +663,13 @@
   });
   video.addEventListener('seeking', function () {
     seeks++;
+    stallSince = 0;
   });
   video.addEventListener('waiting', function () {
     waiting++;
+    // Starting up and seeking are not stalls; only a playing picture that ran out of data is.
+    if (!stallSince && !video.seeking && !video.paused && video.currentTime >= 1)
+      stallSince = Date.now();
   });
   function reportPlayback() {
     if (!live() || !generation || Date.now() - diagnosticAt < 5000) return;
@@ -544,6 +709,7 @@
     }
   }
   video.addEventListener('pause', function () {
+    stallSince = 0;
     if (!switching && live() && !paused() && !needsPlay && !fatal) attemptPlay();
   });
   video.addEventListener('ratechange', function () {
@@ -738,6 +904,7 @@
     }
     sync(false);
     reportPlayback();
+    drawBuffer();
     if (Date.now() >= nextPoll) {
       nextPoll = Date.now() + 2000;
       poll();

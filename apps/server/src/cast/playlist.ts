@@ -43,6 +43,8 @@ export function castMasterPlaylist(
   );
   return lines
     .flatMap((line, index) => {
+      // A starting point counted from a whole list would be wrong in the shortened one it gets.
+      if (line.startsWith('#EXT-X-START:')) return [];
       if (dropped.has(index) || line.startsWith('#EXT-X-MEDIA:TYPE=SUBTITLES')) return [];
       if (isAudio(line)) return line === track ? [line.replace('DEFAULT=NO', 'DEFAULT=YES')] : [];
       return [line.replace(/,SUBTITLES="[^"]*"/, '')];

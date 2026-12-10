@@ -268,6 +268,47 @@ test('a channel database built with an older way of naming is built again, and o
   store.close();
 });
 
+test('a page already knows which channels have a logo and which have none, without asking again', async () => {
+  let downloads = 0;
+  const store = await artwork(async (url) => {
+    downloads++;
+    if (String(url).endsWith('channels.json'))
+      return Response.json([
+        { id: 'Cuatro.es', name: 'Cuatro', alt_names: [], country: 'ES' },
+        { id: 'La1.es', name: 'La 1', alt_names: [], country: 'ES' },
+      ]);
+    return Response.json(
+      ['Cuatro.es', 'La1.es'].map((channel) => ({
+        channel,
+        feed: null,
+        in_use: true,
+        format: 'PNG',
+        url: `https://logos.example/${channel}.png`,
+      })),
+    );
+  });
+  const tv = (id: string, name: string): ArtworkItem => ({ id, name, category: 'tv' });
+  // Before the channel database exists nothing is settled: the page asks for it later.
+  assert.deepEqual({ ...store.known([tv('1', 'Cuatro HD')]) }, {});
+  await store.resolve([tv('1', 'Cuatro HD')], never);
+  // Channels never asked for are answered from the saved database, found or not.
+  assert.deepEqual(
+    { ...store.known([tv('2', 'ES: LA 1 FHD'), tv('3', 'Canal que no existe')]) },
+    { '2': 'https://logos.example/La1.es.png', '3': '' },
+  );
+  assert.equal(downloads, 2);
+  store.close();
+});
+
+test('a title that was already looked for and has no poster is known to have none', async () => {
+  const store = await artwork(async () => Response.json({ d: [] }));
+  const item = film('Una que nadie conoce (2020)', 2020);
+  assert.deepEqual({ ...store.known([item]) }, {});
+  await store.resolve([item], never);
+  assert.deepEqual({ ...store.known([item]) }, { [item.id]: '' });
+  store.close();
+});
+
 test('looking up what is saved costs the page next to nothing', async () => {
   const store = await artwork(async () =>
     Response.json({ d: [{ l: 'Cualquiera', y: 2020, qid: 'movie', i: { imageUrl: IMAGE } }] }),

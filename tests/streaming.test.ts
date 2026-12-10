@@ -62,6 +62,24 @@ test('one source feeds all aligned HLS outputs with bounded fragment retention',
   assert.ok(args.includes('delete_segments+independent_segments+temp_file'));
   assert.equal(args.filter((a) => a === 'expr:gte(t,n_forced*2)').length, 3);
 });
+test('the 60 s profile prepares a minute of a film and keeps pieces behind it', () => {
+  const run = (kind: PrivateChannel['kind'], duration: number | null) => {
+    const args = buildHlsArgs({
+      channel: { ...channel, kind },
+      probe: { ...info, duration },
+      settings: { ...settings, bufferMode: 'max' },
+      variants: makeVariants(info, 720),
+      encoder: 'libx264',
+      output: 'C:/output',
+    });
+    const value = (name: string) =>
+      args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+    return { burst: value('-readrate_initial_burst'), pieces: value('-hls_list_size') };
+  };
+  // 90 s of pieces: the minute ahead plus the 30 s a device may still be behind.
+  assert.deepEqual(run('vod', 7200), { burst: '60', pieces: '45' });
+  assert.deepEqual(run('live', null), { burst: undefined, pieces: '30' }, 'live TV is unchanged');
+});
 test('sources without audio produce valid video-only maps and diagnostics redact private URLs', () => {
   const noAudio = { ...info, audio: false, duration: null };
   const args = buildHlsArgs({

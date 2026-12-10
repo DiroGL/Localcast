@@ -51,6 +51,18 @@
               >
                 ● EN DIRECTO
               </button>
+              <span
+                id="buffer-meter"
+                class="player-buffer"
+                role="meter"
+                aria-label="Búfer cargado"
+                aria-valuemin="0"
+                aria-valuemax="4"
+                aria-valuenow="0"
+              >
+                <span class="player-buffer-track"><span id="buffer-fill"></span></span>
+                <span id="buffer-text">Búfer 0 s</span>
+              </span>
               <div class="player-volume">
                 <button id="mute-button" aria-label="Silenciar">♫</button
                 ><input

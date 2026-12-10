@@ -29,7 +29,7 @@ test('idle catalog only loads nearby thumbnails and starts no playback or extern
   expect(tmdb.length).toBeGreaterThan(0);
   expect(
     tmdb.every(
-      (req) => new URL(req.url).pathname.startsWith('/t/p/w500/') || req.url.endsWith('.svg'),
+      (req) => new URL(req.url).pathname.startsWith('/t/p/w342/') || req.url.endsWith('.svg'),
     ),
   ).toBe(true);
   const settled = external.length;

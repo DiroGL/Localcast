@@ -89,7 +89,94 @@ test('channels without logo get theirs, and one nobody knows shows its initials 
   expect(asked).toHaveLength(1);
 });
 
-test('while a logo is still being looked for the card keeps its icon, so it changes once, not twice', async ({
+test('a page asks only for the pictures near the screen, at the size of a card', async ({
+  page,
+}) => {
+  const items = Array.from({ length: 60 }, (_, index) =>
+    card('cine-' + index, 'Película ' + index, 'movies', {
+      logo: `https://image.tmdb.org/t/p/original/p${index}.jpg`,
+    }),
+  );
+  const requested: string[] = [];
+  page.on('request', (request) => {
+    if (request.resourceType() === 'image' && request.url().includes('image.tmdb.org'))
+      requested.push(new URL(request.url()).pathname);
+  });
+  await simulate(page, items, {});
+  await section(page, /^Películas/);
+  await expect(page.locator('.catalog-image img.ready').first()).toBeVisible();
+  await page.waitForTimeout(800);
+  expect(requested.every((path) => path.startsWith('/t/p/w342/'))).toBe(true);
+  expect(requested.length).toBeGreaterThan(0);
+  expect(requested.length).toBeLessThan(items.length);
+  // Scrolling to the end brings the rest, and none is asked for twice.
+  const near = requested.length;
+  await page.locator('.catalog-grid .channel-card').last().scrollIntoViewIfNeeded();
+  await expect.poll(() => requested.length).toBeGreaterThan(near);
+  expect(new Set(requested).size).toBe(requested.length);
+});
+
+test('a card never draws its icon under a picture that is still loading', async ({ page }) => {
+  await simulate(page, [card('lenta', 'Imagen lenta', 'movies', { logo: LOGO })], {});
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(LOGO, async (route) => {
+    await held;
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"/>',
+    });
+  });
+  await section(page, /^Películas/);
+  const slow = page.locator('.channel-card', { hasText: 'Imagen lenta' });
+  await expect(slow.locator('.catalog-image img')).toHaveAttribute('src', LOGO);
+  await expect(slow.locator('.catalog-image svg')).toHaveCount(0);
+  await expect(slow.locator('.catalog-image img')).toHaveCSS('opacity', '0');
+  release();
+  await expect(slow.locator('.catalog-image img')).toHaveCSS('opacity', '1');
+});
+
+test('what the page already knows has no picture is drawn at once and not asked for', async ({
+  page,
+}) => {
+  const asked = await simulate(
+    page,
+    [card('rara', 'Canal desconocido', 'tv', { noPicture: true })],
+    {},
+  );
+  await section(page, /^TV/);
+  await expect(page.locator('.monogram-text')).toHaveText('CD', { timeout: 1000 });
+  await page.waitForTimeout(800);
+  expect(asked).toEqual([]);
+});
+
+test('a series card keeps the picture it showed when the provider offers another', async ({
+  page,
+}) => {
+  const series = {
+    itemType: 'series',
+    id: 'una-serie',
+    name: 'Una serie',
+    group: 'Series',
+    category: 'series',
+    logo: LOGO,
+    year: 2020,
+    favorite: false,
+    episodeCount: 1,
+    seasonCount: 1,
+  };
+  await simulate(page, [series], {});
+  await page.unroute('**/api/assistant/ratings');
+  await page.route('**/api/assistant/ratings', (route) =>
+    route.fulfill({ json: { ratings: { 'una-serie': '8' }, posters: { 'una-serie': POSTER } } }),
+  );
+  await section(page, /^Series/);
+  const shown = page.locator('.collection-card', { hasText: 'Una serie' });
+  await expect(shown).toContainText('★ 8');
+  await expect(shown.locator('.catalog-image img')).toHaveAttribute('src', LOGO);
+});
+
+test('while a logo is still being looked for the card stays empty, so it changes once, not twice', async ({
   page,
 }) => {
   await simulate(
@@ -105,9 +192,9 @@ test('while a logo is still being looked for the card keeps its icon, so it chan
   const rare = page.locator('.channel-card', { hasText: 'Canal desconocido' });
   await expect(la1).toBeVisible();
   await page.waitForTimeout(1200);
-  // Asked, not answered yet: neither card shows initials, and none is replaced afterwards.
+  // Asked, not answered yet: neither card shows an icon or initials that would be replaced.
   await expect(page.locator('.monogram-text')).toHaveCount(0);
-  await expect(la1.locator('.catalog-image svg')).toBeVisible();
+  await expect(page.locator('.catalog-grid .catalog-image svg')).toHaveCount(0);
   await expect(la1.locator('.catalog-image img')).toHaveAttribute('src', LOGO, { timeout: 5000 });
   await expect(la1.locator('.monogram-text')).toHaveCount(0);
   await expect(rare.locator('.monogram-text')).toHaveText('CD');

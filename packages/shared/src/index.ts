@@ -1,5 +1,7 @@
 export type StreamPhase =
   'idle' | 'probing' | 'preparing' | 'live' | 'reconnecting' | 'stopping' | 'error';
+import type { BufferMode, BufferSetting } from './playback-buffer.js';
+export type { BufferMode, BufferPlan, BufferSetting } from './playback-buffer.js';
 export type SourceMode = 'auto' | 'live' | 'vod';
 export type Encoder = 'auto' | 'libx264' | 'h264_nvenc' | 'h264_qsv' | 'h264_amf';
 export type Category = 'tv' | 'series' | 'movies';
@@ -20,6 +22,8 @@ export interface Channel {
   logo?: string | null;
   /** A picture found on the Internet for a title whose list brings none. */
   poster?: string | null;
+  /** True when one was already looked for and there is none to be had. */
+  noPicture?: boolean;
   seriesId?: string | null;
   seriesName?: string | null;
   season?: number | null;
@@ -77,6 +81,8 @@ export interface SeriesCard {
   logo: string | null;
   /** The provider's own poster, when the server already has it: the picture it ends up with. */
   poster?: string | null;
+  /** True when one was already looked for and there is none to be had. */
+  noPicture?: boolean;
   year: number | null;
   episodeCount: number;
   seasonCount: number;
@@ -146,6 +152,8 @@ export interface Settings {
   maxHeight: number;
   sourceMode: SourceMode;
   preset: 'balanced' | 'quality';
+  /** How much margin the players keep against a bad connection. */
+  bufferMode: BufferMode;
 }
 export interface Variant {
   name: string;
@@ -163,6 +171,8 @@ export interface StreamState {
   encoder: string | null;
   speed: number | null;
   playback: PlaybackState | null;
+  /** The margins the players use for this broadcast; absent in an older server. */
+  buffer?: BufferSetting;
 }
 export interface MediaTrack {
   index: number;

@@ -23,12 +23,15 @@ Emisor de vídeo para Windows, para tu LAN y redes VPN como Hamachi. Admite perf
 - TV, películas, series y temporadas se abren sin esperas.
 - Ficha de películas y series con sinopsis, reparto, carátula e imágenes del proveedor.
 - La tarjeta de una serie muestra la misma carátula que su ficha y se abre pulsando en cualquier punto de ella.
+- Las carátulas cargan antes y cada tarjeta y ficha muestra una sola imagen, la definitiva, sin cambiar una por otra.
 
 **Reproducción y panel**
 
-- Los subtítulos siguen el reloj del vídeo y se muestran completos.
+- Los subtítulos siguen el reloj del vídeo, se muestran completos y aparecen directamente en su sitio, en blanco con sombra y sin caja negra.
 - Los directos arrancan antes, y un título que termina ya no se confunde con un corte.
+- La barra del reproductor muestra **Búfer N s**: lo que ya hay cargado por delante.
 - Un panel abierto avisa si Localcast se ha cerrado y se recupera al reiniciarlo.
+- **Margen de reproducción** en Ajustes (Automático, Corto, Normal, Largo o Máximo): colchón de seguridad contra una conexión mala. En Automático cada dispositivo empieza como antes y sube de nivel solo si se corta; con muchos dispositivos no pasa del nivel Normal. **Máximo** carga hasta 60 s en películas y series y solo se elige a mano. Sigue sin haber precarga prolongada y nada se llena durante una pausa. Consulta [el margen de reproducción y sus mediciones](docs/BUFFER.md).
 
 ## Primer uso
 
@@ -101,7 +104,7 @@ FFmpeg se ejecuta dentro de un trabajo de Windows supervisado por un pequeño ej
 
 El **Asistente**, debajo de **Tu emisión**, busca títulos, cuenta contenidos y consulta series/favoritos sin configuración. Su engranaje permite activar la IA local de Chrome si es compatible o conectar una clave propia de Gemini. La guía se guarda localmente y se actualiza en segundo plano cuando supera una hora o al pulsar Actualizar; abrir la guía solo lee la copia local. Las valoraciones se consultan solo al pedirlas; las búsquedas de notas en Google también requieren una petición explícita y Gemini conectado. Consulta [configuración, ejemplos y límites](docs/ASISTENTE.md).
 
-Para continuar el trabajo con otro agente, empieza por [el contexto resumido del proyecto](docs/CONTEXTO_AGENTE.md).
+Para continuar el trabajo con otro agente, empieza por [el contexto resumido del proyecto](docs/CONTEXTO_AGENTE.md). Todos los documentos están ordenados por tema en [el índice de la documentación](docs/README.md).
 
 Consulta [la biblioteca y su búsqueda global](docs/BIBLIOTECA.md), [la estructura](docs/ESTRUCTURA.md), [el plan](PLAN_IMPLEMENTACION.md) y [la validación](docs/VALIDACION.md).
 

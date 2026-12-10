@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { StreamEngine } from '../packages/streaming/src/engine.js';
-import { localVodBufferSeconds } from '../packages/shared/src/playback-buffer.js';
+import { localVodBufferSeconds, serverPlan } from '../packages/shared/src/playback-buffer.js';
 import { mediaFixture } from './helpers/media-fixture.js';
 
 test(
@@ -34,7 +34,7 @@ test(
         },
       );
       const generation = engine.state.generation!;
-      const target = localVodBufferSeconds(engine.state.variants[0].bitrate);
+      const target = localVodBufferSeconds(engine.state.variants[0].bitrate, serverPlan(undefined));
       let previous = performance.now();
       let position = 0;
       let maxAhead = 0;

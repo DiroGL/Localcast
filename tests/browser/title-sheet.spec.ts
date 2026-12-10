@@ -80,13 +80,29 @@ test('the seasons of a series appear first and its synopsis and pictures arrive 
   await page.getByRole('button', { name: `Abrir serie ${series.name}` }).click();
   await expect(page.locator('.season-card')).toBeVisible();
   await expect(page.getByRole('status', { name: 'Buscando la sinopsis' })).toBeVisible();
-  answer();
   const hero = page.locator('.title-hero');
+  // The picture of the card is there before the provider answers, and it is not replaced.
+  await expect(hero.locator('.title-poster')).toHaveAttribute('src', series.logo);
+  answer();
   await expect(hero.getByRole('heading', { name: series.name })).toBeVisible();
   await expect(hero.locator('.title-plot')).toHaveText(details.plot);
-  await expect(hero.locator('.title-poster')).toHaveAttribute('src', details.poster);
+  await expect(hero.locator('.title-poster')).toHaveAttribute('src', series.logo);
   await expect(hero.locator('.title-backdrop img')).toHaveAttribute('src', details.backdrop);
   await expect(hero).toContainText('Lucía Herrán');
+});
+
+test('resting on a film asks for its sheet before it is opened', async ({ page }) => {
+  const answer = await simulate(page);
+  answer();
+  await section(page, /^Películas/);
+  const asked = page.waitForRequest('**/api/assistant/details');
+  await page.locator('.channel-card', { hasText: 'Con ficha' }).hover();
+  await asked;
+  await page.getByRole('button', { name: 'Ver ficha de Con ficha' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Con ficha' });
+  // Already answered: nothing is left to wait for when the sheet opens.
+  await expect(dialog.locator('.title-plot')).toHaveText(details.plot, { timeout: 500 });
+  await expect(dialog.getByRole('status', { name: 'Buscando la sinopsis' })).toHaveCount(0);
 });
 
 test('a series also opens from its picture, which is most of the card', async ({ page }) => {

@@ -25,6 +25,27 @@ export function playlistSegments(text: string): PlaylistSegment[] {
   return segments;
 }
 
+/**
+ * The list without as many of its last whole pieces as fit in `seconds`, always keeping one. A
+ * shortened list has not ended: the rest appears as the broadcast reaches it.
+ */
+export function withoutTail(text: string, seconds: number) {
+  const segments = playlistSegments(text);
+  let drop = 0;
+  let dropped = 0;
+  while (drop < segments.length - 1) {
+    const next = segments[segments.length - 1 - drop].duration;
+    if (dropped + next > seconds) break;
+    dropped += next;
+    drop++;
+  }
+  if (!drop) return text;
+  const last = segments[segments.length - 1 - drop].uri;
+  const lines = text.split('\n');
+  const kept = lines.slice(0, lines.findIndex((line) => line.trimEnd() === last) + 1);
+  return `${kept.join('\n')}\n`;
+}
+
 export function addProgramDateTime(text: string, start: number) {
   let position = start;
   return text

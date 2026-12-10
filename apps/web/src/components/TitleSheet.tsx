@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Cast, MonitorPlay, Star, X } from 'lucide-react';
 import type { Channel, TitleDetails } from '../../../../packages/shared/src/index.js';
-import { sizedImage } from '../lib/images.js';
+import { sizedImage, thumbnailUrl } from '../lib/images.js';
 import { useTitleDetails } from '../lib/title-details.js';
 import { folderLabel } from '../lib/text.js';
 
@@ -48,22 +48,20 @@ function Picture({
  */
 export function TitleBackdrop({
   details,
-  logo,
-  poster,
+  picture,
   loading = false,
 }: {
   details: TitleDetails | null;
-  logo: string | null;
-  poster?: string | null;
+  /** The picture of the card, ready to be shown. */
+  picture?: string | null;
   loading?: boolean;
 }) {
   if (loading) return null;
   const wide = details?.backdrop;
   const sources = [
     wide && sizedImage(wide, 'w1280'),
+    picture,
     details?.poster && sizedImage(details.poster, 'w500'),
-    poster && sizedImage(poster, 'w500'),
-    logo && sizedImage(logo, 'w500'),
   ].filter((value): value is string => Boolean(value));
   if (!sources.length) return null;
   return (
@@ -82,8 +80,7 @@ function lasting(minutes: number) {
 /** Poster, data and synopsis. Only what is known is shown. */
 export function TitleSheet({
   heading,
-  logo,
-  poster,
+  picture,
   year,
   rating,
   facts = [],
@@ -92,8 +89,8 @@ export function TitleSheet({
   compact = false,
 }: {
   heading: ReactNode;
-  logo: string | null;
-  poster?: string | null;
+  /** The picture of the card, ready to be shown. */
+  picture?: string | null;
   year?: number | null;
   rating?: string | null;
   facts?: string[];
@@ -114,11 +111,12 @@ export function TitleSheet({
     observer.observe(element);
     return () => observer.disconnect();
   }, [details?.plot, whole]);
-  // The catalogue's own picture is only a stand-in: it is used once the provider has
-  // answered without one, never before, so the poster does not change as the sheet fills.
-  const posters = [details?.poster, poster, loading ? null : logo]
-    .filter((value): value is string => Boolean(value))
-    .map((value) => sizedImage(value, 'w780'));
+  // The picture of the card that was opened is already loaded, so it is there at once and it
+  // stays: the provider's own never replaces it as the sheet fills. Only a title without one
+  // waits for the provider's.
+  const posters = [picture, details?.poster && sizedImage(details.poster, 'w500')].filter(
+    (value): value is string => Boolean(value),
+  );
   const stars = details?.rating || rating;
   const data = [
     details?.year || (year ? String(year) : ''),
@@ -197,6 +195,9 @@ export function TitleDialog({
   onClose: () => void;
 }) {
   const { details, loading } = useTitleDetails(channel.id, revision, importing);
+  // The same address the card asked for, so it is drawn straight from the browser's cache.
+  const shown = channel.logo || channel.poster;
+  const picture = shown ? thumbnailUrl(shown, 'movies') : null;
   const dialog = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -243,19 +244,13 @@ export function TitleDialog({
         aria-modal="true"
         aria-labelledby="title-dialog-name"
       >
-        <TitleBackdrop
-          details={details}
-          logo={channel.logo ?? null}
-          poster={channel.poster}
-          loading={loading}
-        />
+        <TitleBackdrop details={details} picture={picture} loading={loading} />
         <button className="title-close" onClick={onClose} aria-label="Cerrar ficha">
           <X size={18} />
         </button>
         <TitleSheet
           heading={<h2 id="title-dialog-name">{channel.name}</h2>}
-          logo={channel.logo ?? null}
-          poster={channel.poster}
+          picture={picture}
           year={channel.year}
           rating={rating}
           facts={[folderLabel(channel.group)]}

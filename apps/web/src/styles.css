@@ -2560,6 +2560,32 @@ input {
   color: #fff;
   white-space: nowrap;
 }
+.player-buffer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  white-space: nowrap;
+}
+.player-buffer-track {
+  width: 64px;
+  height: 4px;
+  border-radius: 2px;
+  background: #ffffff47;
+  overflow: hidden;
+}
+.player-buffer-track i {
+  display: block;
+  height: 100%;
+  background: #b5ebc7;
+}
+@media (max-width: 600px) {
+  .player-buffer-track {
+    display: none;
+  }
+}
 .player-seek {
   display: flex;
   gap: 8px;
@@ -2589,7 +2615,12 @@ input {
   border-radius: 50%;
 }
 .managed-player video::cue {
-  background: #000a;
+  color: #fff;
+  background: transparent;
+  text-shadow:
+    0 0 3px #000,
+    0 0 5px #000,
+    1px 1px 2px #000;
 }
 .managed-player:fullscreen {
   background: #000;

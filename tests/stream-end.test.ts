@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { StreamEngine } from '../packages/streaming/src/engine.js';
+import { serverPlan } from '../packages/shared/src/playback-buffer.js';
 
 // Some sources omit their length, so FFmpeg keeps waiting after the last frame.
 test('a title whose source never closes ends normally instead of reporting a stall', async () => {
@@ -34,7 +35,8 @@ test('a title whose source never closes ends normally instead of reporting a sta
       progressAt: number;
       checkOutput(path: string): Promise<void>;
     };
-    internal.progressAt = performance.now() - 26000;
+    // One second more silence than the engine allows before it gives the source up.
+    internal.progressAt = performance.now() - (serverPlan(undefined).stallSeconds + 1) * 1000;
     await internal.checkOutput(folder);
     return ended;
   };
@@ -60,4 +62,11 @@ test('an encoder that outruns the broadcast is held a few seconds ahead of it', 
   assert.equal(holdAhead(8, false), true);
   assert.equal(holdAhead(7.5, true), true, 'stays held until a second of margin is used');
   assert.equal(holdAhead(7, true), false);
+});
+
+test('a longer reserve moves the point where the encoder is held', () => {
+  assert.equal(holdAhead(30, false, 60), false);
+  assert.equal(holdAhead(60, false, 60), true);
+  assert.equal(holdAhead(59.5, true, 60), true);
+  assert.equal(holdAhead(59, true, 60), false);
 });

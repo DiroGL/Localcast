@@ -21,7 +21,13 @@ import type {
   NetworkOption,
   ViewerLink,
   PlaybackControl,
+  StreamState,
 } from '../../../packages/shared/src/index.js';
+import {
+  BUFFER_MODES,
+  bufferSetting,
+  serverPlan,
+} from '../../../packages/shared/src/playback-buffer.js';
 import {
   selectedNetworks,
   peerInNetwork,
@@ -79,6 +85,7 @@ const legacyHls = new LegacyHls(
   `http://127.0.0.1:${ADMIN_PORT}`,
   () => engine.state,
   RUNTIME,
+  () => serverPlan(settings.bufferMode).legacyPieces,
 );
 engine.on('before-stop', () => legacyHls.stop());
 const firewall = new FirewallBridge(session, TEST_MODE, (signal) =>
@@ -124,13 +131,18 @@ let viewerUrl: string | null = null;
 let viewerUrls: ViewerLink[] = [];
 let browserCleanup: { id: string; done: boolean } | null = null;
 
+/** The margins every player uses, from the one setting; the cap depends on how many are watching. */
+function withBuffer(state: StreamState, devices = viewerEvents.size): StreamState {
+  return { ...state, buffer: bufferSetting(settings.bufferMode, devices) };
+}
 function publicStatus() {
-  return { stream: engine.state, viewers: viewerEvents.size };
+  return { stream: withBuffer(engine.state), viewers: viewerEvents.size };
 }
 function status(): AppStatus {
   return {
-    stream: engine.state,
-    local: localEngine.state,
+    stream: withBuffer(engine.state),
+    // Ver yo plays on this computer's own panel: one device, whoever else is watching a broadcast.
+    local: withBuffer(localEngine.state, 1),
     firewall: firewall.state,
     viewers: viewerEvents.size,
     viewerUrl,
@@ -282,7 +294,7 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
                 audio: engine.state.playback?.audio ?? null,
               })
             : access === 'cast'
-              ? castMediaPlaylist(await engine.playlist(name))
+              ? castMediaPlaylist(await engine.ownPaceList(name))
               : await engine.playlist(name);
         res.writeHead(200, {
           'Content-Type': 'application/vnd.apple.mpegurl',
@@ -579,7 +591,9 @@ function validateSettings(value: Record<string, unknown>): Settings {
     maxHeight: Number(value.maxHeight),
     sourceMode: value.sourceMode as Settings['sourceMode'],
     preset: value.preset as Settings['preset'],
+    bufferMode: value.bufferMode as Settings['bufferMode'],
   };
+  if (!BUFFER_MODES.includes(current.bufferMode)) throw new Error('Margen de búfer no válido.');
   if (typeof current.hideAdult !== 'boolean') throw new Error('Opción de contenido +18 no válida.');
   if (typeof current.managementLan !== 'boolean')
     throw new Error('Opción de gestión LAN no válida.');
@@ -702,7 +716,8 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           return;
         }
         if (path.endsWith('.m3u8')) {
-          const playlist = await engine.playlist(path.split('/').slice(3).join('/'));
+          // Read by the output for basic televisions, whose players keep their own pace.
+          const playlist = await engine.ownPaceList(path.split('/').slice(3).join('/'));
           res.writeHead(200, {
             'Content-Type': 'application/vnd.apple.mpegurl',
             'Cache-Control': 'no-store',
@@ -786,7 +801,9 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           ...library,
           items: library.items.map((item) => {
             const poster = (item.itemType === 'series' && posters[item.id]) || found[item.id];
-            return poster ? { ...item, poster } : item;
+            if (poster) return { ...item, poster };
+            // Looked for already: the card draws its own at once and nothing is asked again.
+            return found[item.id] === '' ? { ...item, noPicture: true } : item;
           }),
         });
       } else if (/^\/api\/series\/[a-f0-9]{24}$/.test(path)) {

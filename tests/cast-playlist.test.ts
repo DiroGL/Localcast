@@ -57,6 +57,13 @@ test('video without audio stays valid and a playlist without variants is rejecte
   assert.throws(() => castMasterPlaylist('#EXTM3U\n', { maxHeight: 720, audio: null }));
 });
 
+// The starting point is for players that follow the shared clock; a television is given a list
+// that ends near that point and starts by itself.
+test('a television is not told where to start', () => {
+  const started = master.replace('#EXTM3U', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=42,PRECISE=NO');
+  assert.doesNotMatch(castMasterPlaylist(started, { maxHeight: 720, audio: null }), /X-START/);
+});
+
 // Dated pieces kept a Chromecast stopping every few seconds; the dates only serve subtitles,
 // which it is not sent.
 test('a television gets the pieces without their dates', () => {

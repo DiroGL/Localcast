@@ -159,9 +159,32 @@ h1 {
   padding: 9px;
 }
 .player-live {
-  margin-right: auto;
   font-size: 11px;
   letter-spacing: 1px;
+}
+.player-buffer {
+  display: flex;
+  align-items: center;
+  margin-right: auto;
+  margin-left: 10px;
+  font-size: 11px;
+  color: #fff;
+  white-space: nowrap;
+}
+.player-buffer-track {
+  display: block;
+  width: 70px;
+  height: 4px;
+  margin-right: 8px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.28);
+  overflow: hidden;
+}
+.player-buffer-track span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: #b5ebc7;
 }
 .player-volume {
   margin-left: 14px;
@@ -287,7 +310,23 @@ body.tv-fullscreen {
   .player-volume input {
     width: 55px;
   }
+  .player-buffer-track {
+    width: 32px;
+    margin-right: 5px;
+  }
+  .player-buffer {
+    margin-left: 2px;
+    font-size: 10px;
+  }
   .player-chrome {
     padding: 18px 5px 5px;
   }
+}
+.video-container video::cue {
+  color: #fff;
+  background: transparent;
+  text-shadow:
+    0 0 3px #000,
+    0 0 5px #000,
+    1px 1px 2px #000;
 }

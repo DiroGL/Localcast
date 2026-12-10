@@ -701,10 +701,13 @@ export class AssistantService {
       ];
     });
   }
-  /** Pictures already found on the Internet for cards that came without one. */
+  /**
+   * What is already known of the cards that came without a picture: the one found on the
+   * Internet, or an empty text when there is none to be had.
+   */
   cachedArtwork(items: ArtworkSource[]) {
     try {
-      return this.artworkLookup.cached(this.artworkItems(items.filter((item) => !item.poster)));
+      return this.artworkLookup.known(this.artworkItems(items.filter((item) => !item.poster)));
     } catch {
       return Object.create(null) as Record<string, string>;
     }

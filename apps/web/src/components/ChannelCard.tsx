@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Info,
 } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import type { Channel } from '../../../../packages/shared/src/index.js';
 import { displayGroup } from '../lib/text.js';
 import { CatalogImage } from './CatalogImage.js';
@@ -17,6 +18,7 @@ import { timeLabel } from './PlaybackControls.js';
 export function ChannelCard({
   onGuide,
   onDetails,
+  onPrepare,
   detail,
   providerRating,
   channel,
@@ -32,6 +34,8 @@ export function ChannelCard({
 }: {
   onGuide?: () => void;
   onDetails?: () => void;
+  /** Called when the pointer rests on the card, to have its sheet ready before it is opened. */
+  onPrepare?: () => void;
   detail?: string;
   providerRating?: string | null;
   channel: Channel;
@@ -48,12 +52,22 @@ export function ChannelCard({
   onFavorite: () => void;
 }) {
   const progress = usePlaybackProgress(channel.id);
+  // A pointer crossing the grid asks for nothing: only one that stops on a card.
+  const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(resting.current), []);
   const trackable = canSaveProgress(channel);
   const savedModes = (['local', 'stream'] as PlaybackMode[]).filter(
     (mode) => progress[mode].seconds > 0 || progress[mode].watched,
   );
   return (
-    <article className={`channel-card ${selected ? 'playing' : ''}`}>
+    <article
+      className={`channel-card ${selected ? 'playing' : ''}`}
+      onPointerEnter={() => {
+        if (onPrepare) resting.current = setTimeout(onPrepare, 150);
+      }}
+      onPointerLeave={() => clearTimeout(resting.current)}
+      onFocus={onPrepare}
+    >
       <div className="card-top">
         <CatalogImage
           url={channel.logo || poster}

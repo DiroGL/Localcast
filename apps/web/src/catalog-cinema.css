@@ -51,6 +51,19 @@
   border-radius: 0;
   background: transparent;
 }
+/* A picture comes in whole, once loaded: never half drawn and never over its stand-in. */
+.catalog-image img {
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.catalog-image img.ready {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .catalog-image img {
+    transition: none;
+  }
+}
 .catalog-grid .catalog-image.monogram {
   background: radial-gradient(
     ellipse at 70% 15%,
