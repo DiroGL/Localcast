@@ -1,3 +1,5 @@
+import '../favorite-categories.css';
+import { CATEGORY_ICONS } from '../lib/catalog-icons.js';
 import type { AssistantReply } from '../../../../packages/shared/src/assistant.js';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -69,7 +71,9 @@ interface Props {
   onSettings: () => void;
 }
 export function LibraryBrowser(props: Props) {
-  const { location, favorites, revision, onNavigate } = props;
+  const { favorites, revision, onNavigate } = props;
+  const [favoriteCategory, setFavoriteCategory] = useState<Category>('tv');
+  const location: LibraryLocation = favorites ? { category: favoriteCategory, group: '' } : props.location;
   const [query, setQuery] = useState(''),
     [search, setSearch] = useState(''),
     [sort, setSort] = useState<CatalogSort>(initialSort);
@@ -168,7 +172,7 @@ export function LibraryBrowser(props: Props) {
       sort,
       favorites: favorites ? '1' : '0',
     });
-    if (!favorites) params.set('category', location.category);
+    params.set('category', location.category);
     if (location.group) params.set('group', location.group);
     if (location.seriesId) params.set('series', location.seriesId);
     if (location.season !== undefined) params.set('season', String(location.season));
@@ -225,14 +229,14 @@ export function LibraryBrowser(props: Props) {
   const title = global
     ? props.assistantResults
       ? 'Resultados del asistente'
-      : 'Resultados en todo el catálogo'
+      : favorites ? 'Resultados en favoritos' : 'Resultados en todo el catálogo'
     : location.seriesId
       ? (series?.name ?? 'Cargando serie…')
       : location.group
         ? folderLabel(location.group)
         : rootTitle;
   const subtitle = global
-    ? 'Buscando en TV, Series y Películas, en todas sus carpetas.'
+    ? favorites ? 'Buscando en tus favoritos de esta categoría.' : 'Buscando en TV, Series y Películas, en todas sus carpetas.'
     : episodesView
       ? seasonLabel(location.season!)
       : seasonsView
@@ -338,6 +342,28 @@ export function LibraryBrowser(props: Props) {
           <kbd>/</kbd>
         </label>
       </div>
+      {favorites && (
+        <nav className="favorite-categories" aria-label="Categorías de favoritos">
+          {(['tv', 'series', 'movies'] as Category[]).map((category) => {
+            const Icon = CATEGORY_ICONS[category];
+            return (
+            <button
+              key={category}
+              className={`favorite-category favorite-category-${category}`}
+              aria-pressed={favoriteCategory === category}
+              onClick={() => setFavoriteCategory(category)}
+            >
+              <span className="favorite-category-icon" aria-hidden="true"><Icon size={26} strokeWidth={1.6} /></span>
+              <span className="favorite-category-copy">
+                <strong>{CATEGORY_LABELS[category]}</strong>
+
+              </span>
+              <span className="favorite-category-indicator" aria-hidden="true" />
+            </button>
+            );
+          })}
+        </nav>
+      )}
       <div className="library-toolbar">
         <div className="library-path">
           {global ? (
@@ -504,7 +530,7 @@ export function LibraryBrowser(props: Props) {
               <h3>Nada por aquí, de momento.</h3>
               <p>
                 {global
-                  ? 'Prueba otro nombre. La búsqueda incluye todas las categorías y carpetas.'
+                  ? favorites ? 'Prueba otro nombre en los favoritos de esta categoría.' : 'Prueba otro nombre. La búsqueda incluye todas las categorías y carpetas.'
                   : favorites
                     ? 'Marca contenidos con la estrella para guardarlos.'
                     : props.importing

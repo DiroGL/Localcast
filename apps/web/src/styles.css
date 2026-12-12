@@ -2558,7 +2558,17 @@ input {
 }
 .player-seek button {
   white-space: nowrap;
-  font-size: 11px;
+  padding: 6px 10px;
+  border: 1px solid #b5ebc766;
+  border-radius: 6px;
+  background: #b5ebc724;
+  color: #d5f5df;
+  font-size: 13px;
+  font-weight: 600;
+}
+.player-seek button:hover {
+  background: #b5ebc73d;
+  border-color: #b5ebc799;
 }
 .player-live {
   display: flex;

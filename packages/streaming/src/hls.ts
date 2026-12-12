@@ -54,6 +54,8 @@ export function buildHlsArgs(options: {
   compatible?: boolean;
 }): string[] {
   const { channel, demo, probe, settings, variants, encoder, output, sourceQuality } = options;
+  let archiveSeek: number | undefined;
+  let archiveDuration: number | undefined;
   const args = [
     '-hide_banner',
     '-loglevel',
@@ -84,18 +86,6 @@ export function buildHlsArgs(options: {
       : settings.sourceMode === 'auto'
         ? channel!.kind
         : settings.sourceMode;
-    // Local VOD may replenish a lost reserve slightly faster than playback.
-    // The engine bounds it against the played position, including after a pause.
-    if (sourceQuality || mode === 'vod' || (mode !== 'live' && probe.duration))
-      args.push(
-        '-re',
-        '-readrate_initial_burst',
-        mode === 'vod' || (mode !== 'live' && probe.duration)
-          ? String(sourceQuality ? localVodBufferSeconds(probe.bitrate) : 3)
-          : '0',
-        '-readrate_catchup',
-        sourceQuality && (mode === 'vod' || (mode !== 'live' && probe.duration)) ? '1.25' : '1',
-      );
     let input = channel!.url;
     let seek = options.offset ?? 0;
     if (channel!.catchup) {
@@ -110,8 +100,26 @@ export function buildHlsArgs(options: {
       input = url.href;
       // Seek at the provider first, so a long jump never downloads all earlier video.
       seek = start - minute;
+      if (!url.pathname.endsWith('.m3u8')) archiveSeek = seek;
+      archiveDuration = archive.end - archive.start - (options.offset ?? 0);
     }
-    if (seek) args.push('-ss', String(seek));
+    // Archive output trimming must read (and discard) the residual seconds in
+    // its requested minute. Do not pace those discarded packets in real time.
+    if (sourceQuality || mode === 'vod' || (mode !== 'live' && probe.duration))
+      args.push(
+        '-re',
+        '-readrate_initial_burst',
+        mode === 'vod' || (mode !== 'live' && probe.duration)
+          ? String((sourceQuality ? localVodBufferSeconds(probe.bitrate) : 3) + (archiveSeek ?? 0))
+          : '0',
+        '-readrate_catchup',
+        sourceQuality && (mode === 'vod' || (mode !== 'live' && probe.duration)) ? '1.25' : '1',
+      );
+    // The engine has already obtained the track inventory from FFprobe, even
+    // on first open. Bound this second analysis, including sparse subtitles.
+    args.push('-analyzeduration', '3000000', '-probesize', '5000000');
+    if (seek && archiveSeek === undefined) args.push('-ss', String(seek));
+    if (channel!.catchup && archiveSeek === undefined) args.push('-t', String(archiveDuration));
     args.push(
       ...inputArgs(channel!),
       '-reconnect',
@@ -131,11 +139,6 @@ export function buildHlsArgs(options: {
       '-i',
       input,
     );
-    if (channel!.catchup)
-      args.push(
-        '-t',
-        String(channel!.catchup.end - channel!.catchup.start - (options.offset ?? 0)),
-      );
   }
   const fps = Math.min(60, probe.fps);
   const bitmap = probe.subtitleTracks?.find(
@@ -236,6 +239,8 @@ export function buildHlsArgs(options: {
         `a:${i},agroup:audio,name:audio${track.index},language:${/^[a-zA-Z0-9-]+$/.test(track.language) ? track.language : 'und'}${i === 0 ? ',default:yes' : ''}`,
     ),
   ];
+  if (archiveSeek !== undefined)
+    args.push('-ss', String(archiveSeek), '-t', String(archiveDuration));
   if (sourceQuality)
     args.push(
       '-avoid_negative_ts',
@@ -248,6 +253,10 @@ export function buildHlsArgs(options: {
   args.push(
     '-max_muxing_queue_size',
     '2048',
+    // Do not retain up to ten seconds of usable packets while an alternative
+    // audio rendition is late. Timestamps stay intact; only mux delivery changes.
+    '-max_interleave_delta',
+    sourceQuality ? '1000000' : '10000000',
     '-f',
     'hls',
     '-hls_time',
@@ -271,6 +280,8 @@ export function buildHlsArgs(options: {
   for (const track of probe.subtitleTracks?.filter((track) => track.supported && !track.bitmap) ??
     []) {
     args.push(
+      ...(archiveSeek !== undefined ? ['-ss', String(archiveSeek)] : []),
+      ...(archiveSeek !== undefined ? ['-t', String(archiveDuration)] : []),
       ...(sourceQuality ? ['-avoid_negative_ts', 'disabled'] : []),
       '-map',
       `0:${track.index}`,

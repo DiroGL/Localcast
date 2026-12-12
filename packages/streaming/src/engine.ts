@@ -11,7 +11,7 @@ import type {
   StreamState,
   PlaybackControl,
 } from '../../shared/src/index.js';
-import { mediaPaths, probe, type Probe } from './media.js';
+import { archiveInput, mediaPaths, probe, type Probe } from './media.js';
 import { makeVariants, sourceVariant, buildHlsArgs } from './hls.js';
 import { capture, redact } from './process.js';
 import { playbackStalled } from './progress.js';
@@ -359,6 +359,7 @@ export class StreamEngine extends EventEmitter {
       channel: safe,
       message: 'Analizando la fuente seleccionada…',
     });
+    const inputChannel = await archiveInput(channel, signal);
     const probed: Probe =
       options.probe ??
       (demo
@@ -380,7 +381,7 @@ export class StreamEngine extends EventEmitter {
               },
             ],
           }
-        : await probe(this.root, channel, signal));
+        : await probe(this.root, inputChannel, signal));
     const info = channel.catchup
       ? { ...probed, duration: channel.catchup.end - channel.catchup.start }
       : probed;
@@ -448,7 +449,7 @@ export class StreamEngine extends EventEmitter {
       message: 'Preparando la señal para reproducir…',
     });
     const args = buildHlsArgs({
-      channel,
+      channel: inputChannel,
       demo,
       probe: info,
       settings,
@@ -544,8 +545,18 @@ export class StreamEngine extends EventEmitter {
               ...audioTracks.map((t) => `audio${t.index}`),
             ];
             if (!audioTracks.length && info.audio) tracks.push('audio0');
+            const required = this.requiredMediaTracks();
             const ends = await Promise.all(
-              tracks.map((track) => this.readPlaylistClock(output, track)),
+              tracks.map(async (track) => {
+                try {
+                  return await this.readPlaylistClock(output, track);
+                } catch (error) {
+                  // An alternative audio may already have ended at this minute.
+                  // It must not hold a usable selected audio/video until E203.
+                  if (required.has(track)) throw error;
+                  return 0;
+                }
+              }),
             );
             const origin = Math.min(
               ...[...this.playlistClocks.values()].map((clock) => clock.start),
@@ -579,7 +590,7 @@ export class StreamEngine extends EventEmitter {
       }
       if (exited)
         throw new Error(failed || 'El contenido terminó antes de poder iniciar la emisión.');
-      await delay(200);
+      await delay(50);
     }
     if (Date.now() >= deadline)
       throw new Error(

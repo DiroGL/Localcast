@@ -36,7 +36,9 @@ export function ChannelCard({
     (mode) => progress[mode].seconds > 0 || progress[mode].watched,
   );
   return (
-    <article className={`channel-card ${selected ? 'playing' : ''}`}>
+    <article
+      className={`channel-card ${selected ? 'playing' : ''} ${trackable ? 'has-progress' : ''}`}
+    >
       <div className="card-top">
         <CatalogImage url={channel.logo} name={channel.name} category={channel.category} />
         {onGuide && (

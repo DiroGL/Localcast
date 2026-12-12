@@ -9,7 +9,7 @@ export default defineConfig({
   reporter: 'list',
   outputDir: './artifacts/browser-results',
   use: {
-    channel: 'msedge',
+    channel: process.env.LOCALCAST_BROWSER || 'chrome',
     headless: true,
     launchOptions: { args: ['--mute-audio'] },
     baseURL: 'http://127.0.0.1:3110',

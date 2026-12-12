@@ -1,0 +1,90 @@
+.favorite-categories {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 10px 0 26px;
+}
+
+.favorite-categories .favorite-category {
+  --category-accent: #a8dfc5;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 72px;
+  padding: 14px;
+  overflow: hidden;
+  text-align: left;
+  border: 1px solid #30463c;
+  border-radius: 16px;
+  background: linear-gradient(125deg, #17271f, #101b16);
+  color: #f0f5f1;
+  cursor: pointer;
+  box-shadow: 0 4px 16px #00000018;
+  transition: background 180ms, border-color 180ms, box-shadow 180ms, transform 180ms;
+}
+
+.favorite-categories .favorite-category-series { --category-accent: #c9b6ef; }
+.favorite-categories .favorite-category-movies { --category-accent: #f0cf8c; }
+
+.favorite-category-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  height: 36px;
+  border: 1px solid #ffffff14;
+  border-radius: 14px;
+  background: #ffffff06;
+  color: var(--category-accent);
+}
+
+.favorite-category-copy { display: grid; gap: 7px; }
+.favorite-category-copy strong { font-size: 16px; font-weight: 650; letter-spacing: -.4px; }
+.favorite-category-copy small { color: #a0b2a7; font-size: 12px; font-weight: 400; }
+.favorite-category-indicator {
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #ffffff14;
+}
+
+.favorite-categories .favorite-category:hover {
+  transform: translateY(-2px);
+  border-color: var(--category-accent);
+  background: linear-gradient(125deg, #22372b, #14231b);
+}
+
+.favorite-categories .favorite-category[aria-pressed='true'] {
+  border-color: var(--category-accent);
+  background: linear-gradient(125deg, #294534, #172b21);
+  box-shadow: inset 0 0 24px #a8dfc508, 0 5px 22px #00000026;
+}
+.favorite-category[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 20px;
+  right: 20px;
+  height: 3px;
+  border-radius: 4px 4px 0 0;
+  background: var(--category-accent);
+}
+.favorite-category[aria-pressed='true'] .favorite-category-indicator {
+  background: var(--category-accent);
+  box-shadow: 0 0 12px var(--category-accent);
+}
+.favorite-categories .favorite-category:focus-visible { outline: 2px solid #f0cf8c; outline-offset: 4px; }
+
+@media (max-width: 700px) {
+  .favorite-categories { gap: 8px; }
+  .favorite-categories .favorite-category { flex-direction: column; gap: 10px; padding: 12px 8px; text-align: center; }
+  .favorite-category-icon { flex-basis: auto; width: 32px; height: 32px; }
+  .favorite-category-copy strong { font-size: 14px; }
+  .favorite-category-copy small { font-size: 10px; }
+  .favorite-category-indicator { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .favorite-categories .favorite-category { transition: none; transform: none; }
+}

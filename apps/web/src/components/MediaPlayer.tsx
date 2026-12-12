@@ -47,6 +47,7 @@ export function MediaPlayer({
   latest.current = { stream, connected, onControl, onRetry, onProgress, onError };
   const networkRetry = useRef<string | null>(null);
   const loadedGeneration = useRef<string | null>(null);
+  const frameGeneration = useRef<string | null>(null);
   const recovered = useRef(false);
   const compatibilityAttempt = useRef<string | null>(null);
   const [switchingCompatible, setSwitchingCompatible] = useState(false);
@@ -69,6 +70,20 @@ export function MediaPlayer({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [volume, setVolume] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
+  const requestPlay = (element: HTMLVideoElement) => {
+    const generation = loadedGeneration.current;
+    void element.play().catch((reason: unknown) => {
+      // Loading a new minute interrupts pending play promises with AbortError.
+      // Only a policy rejection needs a user gesture; ignore stale generations.
+      if (
+        loadedGeneration.current === generation &&
+        latest.current.stream?.phase === 'live' &&
+        reason instanceof DOMException &&
+        reason.name === 'NotAllowedError'
+      )
+        setNeedsPlay(true);
+    });
+  };
   const fullscreenActive = () =>
     Boolean(
       document.fullscreenElement ||
@@ -204,9 +219,14 @@ export function MediaPlayer({
       !element ||
       !state?.generation ||
       state.phase !== 'live' ||
+      state.generation !== loadedGeneration.current ||
       !local ||
       suppress.current ||
-      !timelineReady.current
+      !timelineReady.current ||
+      // Source replacement pauses the media element internally. Only explicit
+      // pause controls own the shared pause state; a loading pause must not
+      // suspend FFmpeg and leave the new generation black.
+      (element.paused && !state.playback?.paused)
     )
       return;
     const absolute = (state.playback?.offset ?? 0) + timeline.current + element.currentTime;
@@ -326,8 +346,24 @@ export function MediaPlayer({
       )
         return;
       applyTracks();
-      if (!current.stream.playback?.paused) void element.play().catch(() => setNeedsPlay(true));
+      if (!current.stream.playback?.paused) requestPlay(element);
     };
+    const ready = () => {
+      const current = latest.current;
+      if (
+        current.stream?.phase !== 'live' ||
+        current.stream.generation !== loadedGeneration.current ||
+        element.readyState < 2
+      )
+        return;
+      frameGeneration.current = current.stream.generation;
+      if (current.stream.playback?.paused) {
+        element.pause();
+        player.current?.stopLoad();
+      } else if (element.paused) play();
+    };
+    element.addEventListener('loadeddata', ready);
+    element.addEventListener('canplay', ready);
     if (Hls.isSupported()) {
       const hls = new Hls({
         capLevelToPlayerSize: !local,
@@ -336,7 +372,9 @@ export function MediaPlayer({
         startPosition: local ? 0 : -1,
         lowLatencyMode: false,
         maxLiveSyncPlaybackRate: 1,
-        backBufferLength: 2,
+        // Match the retained local files so short backward seeks can stay in
+        // MSE instead of reopening the source after just two seconds.
+        backBufferLength: local ? 8 : 2,
         liveSyncDurationCount: 2,
         // Keep a small delay after a stall instead of skipping forward to recover latency.
         liveMaxLatencyDurationCount: Infinity,
@@ -408,6 +446,8 @@ export function MediaPlayer({
       player.current = null;
       loadedGeneration.current = null;
       element.removeEventListener('error', nativeError);
+      element.removeEventListener('loadeddata', ready);
+      element.removeEventListener('canplay', ready);
       element.removeEventListener('loadedmetadata', play);
       element.textTracks.removeEventListener('addtrack', applyTracks);
       element.pause();
@@ -451,6 +491,7 @@ export function MediaPlayer({
     timelineReady.current = !stream.playback?.seekable;
     setPosition(stream.playback?.offset ?? 0);
     loadedGeneration.current = stream.generation;
+    frameGeneration.current = null;
     const source = `/${local ? 'local' : 'live'}/${stream.generation}/master.m3u8`;
     if (hls) {
       const reserve =
@@ -473,7 +514,9 @@ export function MediaPlayer({
   useEffect(() => {
     const hls = player.current;
     if (!hls || !connected || !live) return;
-    if (stream?.playback?.paused) hls.stopLoad();
+    // A paused seek still needs its first frame. Stopping before it arrives
+    // leaves the new MediaSource black until another click restarts loading.
+    if (stream?.playback?.paused && frameGeneration.current === stream?.generation) hls.stopLoad();
     else if (!hls.loadingEnabled) hls.startLoad();
   }, [stream?.playback?.paused, stream?.generation, live, connected]);
   useEffect(() => {
@@ -494,8 +537,7 @@ export function MediaPlayer({
       state = stream?.playback;
     if (!element || !live || !state) return;
     if (state.paused) element.pause();
-    else if (!local && element.paused && !needsPlay)
-      void element.play().catch(() => setNeedsPlay(true));
+    else if (!state.paused && element.paused && !needsPlay) requestPlay(element);
     if (!local && !state.paused) {
       // Movies follow the administrator's shared clock; live channels keep their own pace.
       const target =
@@ -557,7 +599,9 @@ export function MediaPlayer({
     }
   };
   const sharedPaused = Boolean(stream?.playback?.paused);
-  const playButton = () => void video.current?.play().catch(() => setNeedsPlay(true));
+  const playButton = () => {
+    if (video.current) requestPlay(video.current);
+  };
   const resync = () => {
     const element = video.current,
       state = latest.current.stream?.playback,

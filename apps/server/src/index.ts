@@ -610,6 +610,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           ? (category as CatalogQuery['category'])
           : undefined,
       favorites: url.searchParams.get('favorites') === '1',
+      combineFilters: url.searchParams.get('favorites') === '1',
       seriesId: url.searchParams.get('series') ?? undefined,
       season: url.searchParams.has('season') ? Number(url.searchParams.get('season')) : undefined,
       page: Number(url.searchParams.get('page') ?? 1),

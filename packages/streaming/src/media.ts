@@ -84,9 +84,73 @@ export async function inspectMedia(root: string): Promise<MediaInfo> {
 }
 export function inputArgs(channel: PrivateChannel): string[] {
   const args = ['-protocol_whitelist', 'http,https,tcp,tls,crypto', '-rw_timeout', '12000000'];
+  // Timeshift is a generated TS response, not necessarily a byte-seekable file.
+  // Its duration and requested minute already come from the archive metadata.
+  // Seeking to the tail for duration, or binary-searching byte offsets, can hang
+  // on providers that advertise Range but cannot serve it for archives.
+  if (channel.catchup) args.push('-seekable', '0', '-skip_estimate_duration_from_pts', '1');
+  if (channel.catchup && new URL(channel.url).pathname.endsWith('.m3u8'))
+    args.push('-http_multiple', '0', '-http_persistent', '0');
   if (channel.userAgent) args.push('-user_agent', channel.userAgent);
   if (channel.referer) args.push('-referer', channel.referer);
   return args;
+}
+const archiveTransports = new Map<string, { hls: boolean; expires: number }>();
+/** Probe only the manifest, closing it before any video reception opens. */
+export async function archiveInput(
+  channel: PrivateChannel,
+  signal: AbortSignal,
+): Promise<PrivateChannel> {
+  if (!channel.catchup) return channel;
+  const url = new URL(channel.url);
+  if (!url.pathname.endsWith('.ts')) return channel;
+  const key = JSON.stringify([
+    url.origin,
+    url.pathname.split('/').slice(0, 4),
+    channel.catchup.channelId,
+    channel.userAgent,
+    channel.referer,
+  ]);
+  let cached = archiveTransports.get(key);
+  url.pathname = url.pathname.replace(/\.ts$/, '.m3u8');
+  if (!cached || cached.expires <= Date.now()) {
+    const controller = new AbortController();
+    const headers: Record<string, string> = { 'User-Agent': channel.userAgent || 'Lavf/62.3.100' };
+    if (channel.referer) headers.Referer = channel.referer;
+    let hls = false;
+    try {
+      const response = await fetch(url, {
+        headers,
+        signal: AbortSignal.any([signal, controller.signal, AbortSignal.timeout(3000)]),
+      });
+      if (response.ok && response.body) {
+        const reader = response.body.getReader();
+        try {
+          let prefix = '';
+          while (prefix.length < 16) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            prefix += new TextDecoder().decode(chunk.value.subarray(0, 32));
+          }
+          hls = prefix
+            .replace(/^\uFEFF/, '')
+            .trimStart()
+            .startsWith('#EXTM3U');
+        } finally {
+          await reader.cancel();
+        }
+      } else await response.body?.cancel();
+    } catch {
+      if (signal.aborted) throw new Error('Operación cancelada.');
+    } finally {
+      controller.abort();
+    }
+    cached = { hls, expires: Date.now() + (hls ? 300000 : 60000) };
+    if (archiveTransports.size >= 64)
+      archiveTransports.delete(archiveTransports.keys().next().value!);
+    archiveTransports.set(key, cached);
+  }
+  return cached.hls ? { ...channel, url: url.href } : channel;
 }
 export async function probe(
   root: string,

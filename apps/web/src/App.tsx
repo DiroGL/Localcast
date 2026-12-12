@@ -88,6 +88,11 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [mobile, setMobile] = useState(false);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [compactLayout, setCompactLayout] = useState(
+    () => window.matchMedia('(max-width: 850px)').matches,
+  );
+  const broadcastPanel = useRef<HTMLElement>(null);
   const [exitConfirm, setExitConfirm] = useState(false);
   const [closed, setClosed] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
@@ -101,6 +106,51 @@ export function App() {
     stream: null,
   });
   const previousImport = useRef(false);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 850px)');
+    const change = () => {
+      setCompactLayout(query.matches);
+      setBroadcastOpen(false);
+    };
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  useEffect(() => {
+    if (!broadcastOpen || !compactLayout) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    broadcastPanel.current?.querySelector<HTMLButtonElement>('.close-broadcast')?.focus();
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setBroadcastOpen(false);
+      }
+      if (event.key === 'Tab') {
+        const elements = Array.from(
+          broadcastPanel.current?.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), select:not(:disabled), input:not(:disabled), summary, a[href]',
+          ) ?? [],
+        ).filter((element) => element.getClientRects().length > 0);
+        const index = elements.indexOf(document.activeElement as HTMLElement);
+        if (!elements.length) return;
+        if (
+          index < 0 ||
+          (event.shiftKey && index === 0) ||
+          (!event.shiftKey && index === elements.length - 1)
+        ) {
+          event.preventDefault();
+          elements[event.shiftKey ? elements.length - 1 : 0]?.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', keydown);
+    return () => {
+      document.body.style.overflow = overflow;
+      document.removeEventListener('keydown', keydown);
+      previous?.focus();
+    };
+  }, [broadcastOpen, compactLayout]);
   useEffect(() => {
     setAssistantResults(null);
   }, [libraryRevision, boot?.settings.hideAdult]);
@@ -381,6 +431,18 @@ export function App() {
                   : 'Sin reproducción'}
             </span>
             <button
+              className="header-settings header-broadcast"
+              aria-label="Gestionar emisión"
+              aria-haspopup="dialog"
+              aria-expanded={broadcastOpen}
+              aria-controls="broadcast-panel"
+              data-active={active}
+              onClick={() => setBroadcastOpen(true)}
+            >
+              <Cast size={19} strokeWidth={1.65} aria-hidden="true" />
+              <span>Emisión</span>
+            </button>
+            <button
               className="header-settings"
               aria-pressed={view === 'settings'}
               onClick={() => navigate('settings')}
@@ -465,157 +527,189 @@ export function App() {
             </footer>
           </section>
           <div className="right-column">
-            <aside className="broadcast-pane" aria-label="Tu emisión" tabIndex={0}>
-              <div className="broadcast-heading">
-                <h2>
-                  <Cast size={20} strokeWidth={1.7} aria-hidden="true" />
-                  Tu emisión
-                </h2>
-                <span className={`status-pill ${live ? 'live' : ''}`}>
-                  <span />
-                  {live ? 'EN DIRECTO' : active ? 'PREPARANDO' : 'EN ESPERA'}
-                </span>
-              </div>
-              <div className="now-playing">
-                <h3>{status.stream.channel?.name ?? 'Sin emisión activa'}</h3>
-                <p>{status.stream.message}</p>
-                {active && (
-                  <div className="variant-pills">
-                    {status.stream.variants.map((v) => (
-                      <span key={v.name}>{v.name}</span>
-                    ))}
-                    {status.stream.variants.length > 1 && <span className="auto-tag">Auto</span>}
-                  </div>
-                )}
-              </div>
-              {active && (
-                <PlaybackControls
-                  stream={status.stream}
-                  onControl={(input) => post('/api/control', input)}
-                  onStop={stop}
-                  onError={(message) => announce(message, true)}
-                />
+            <div className={`broadcast-panel-wrap ${broadcastOpen ? 'is-open' : ''}`}>
+              {broadcastOpen && compactLayout && (
+                <div className="broadcast-shade" onClick={() => setBroadcastOpen(false)} />
               )}
-              {status.stream.phase === 'error' && (
-                <div className="notice error">
-                  <AlertCircle size={16} />
-                  <span>
-                    Corrige el problema indicado arriba y vuelve a seleccionar el contenido.
+              <aside
+                ref={broadcastPanel}
+                id="broadcast-panel"
+                className="broadcast-pane"
+                aria-label="Tu emisión"
+                role={compactLayout ? 'dialog' : undefined}
+                aria-modal={compactLayout && broadcastOpen ? true : undefined}
+                tabIndex={0}
+              >
+                <div className="broadcast-heading">
+                  <h2>
+                    <Cast size={20} strokeWidth={1.7} aria-hidden="true" />
+                    Tu emisión
+                  </h2>
+                  <span className={`status-pill ${live ? 'live' : ''}`}>
+                    <span />
+                    {live ? 'EN DIRECTO' : active ? 'PREPARANDO' : 'EN ESPERA'}
                   </span>
+                  <button
+                    className="icon-button close-broadcast"
+                    aria-label="Cerrar gestión de emisión"
+                    onClick={() => setBroadcastOpen(false)}
+                  >
+                    <X size={21} />
+                  </button>
                 </div>
-              )}
-              <div className="share-box">
-                <div>
-                  <Wifi size={17} />
-                  <strong>Enlace para espectadores</strong>
-                </div>
-                {(status.viewerUrls ?? []).map((link) => (
-                  <div className="network-link" key={link.address}>
-                    <span className="network-link-label">
-                      {link.name}
-                      {/hamachi/i.test(link.name) ? ' · VPN' : ''}
-                    </span>
-                    <div className="share-input ready">
-                      <span title={link.url}>{link.url}</span>
-                      <button
-                        onClick={() => void copy(link.url)}
-                        aria-label={`Copiar enlace de ${link.name}`}
-                      >
-                        {copied === link.url ? <Check size={16} /> : <Copy size={16} />}
-                      </button>
+                <div className="now-playing">
+                  <h3>{status.stream.channel?.name ?? 'Sin emisión activa'}</h3>
+                  <p>{status.stream.message}</p>
+                  {active && (
+                    <div className="variant-pills">
+                      {status.stream.variants.map((v) => (
+                        <span key={v.name}>{v.name}</span>
+                      ))}
+                      {status.stream.variants.length > 1 && <span className="auto-tag">Auto</span>}
                     </div>
-                  </div>
-                ))}
-                {!status.viewerUrls?.length && (
-                  <div className="share-input">
-                    <span>El enlace aparece al emitir</span>
+                  )}
+                </div>
+                {active && (
+                  <PlaybackControls
+                    stream={status.stream}
+                    onControl={(input) => post('/api/control', input)}
+                    onStop={stop}
+                    onError={(message) => announce(message, true)}
+                  />
+                )}
+                {status.stream.phase === 'error' && (
+                  <div className="notice error">
+                    <AlertCircle size={16} />
+                    <span>
+                      Corrige el problema indicado arriba y vuelve a seleccionar el contenido.
+                    </span>
                   </div>
                 )}
-              </div>
-              <div className="broadcast-quick-status">
-                <span>
-                  <Users size={14} />
-                  {status.viewers} espectadores
-                </span>
-                <button className="text-button" onClick={() => setLocalOpen(true)}>
-                  <Headphones size={14} />
-                  {!['idle', 'error'].includes(status.local.phase)
-                    ? 'Abrir reproductor'
-                    : 'Reproductor local'}
-                </button>
-              </div>
-              <details className="broadcast-advanced">
-                <summary>Conexión y detalles técnicos</summary>
-                <div className="connection-details">
+                <div className="share-box">
                   <div>
-                    <span>
-                      <Users size={15} />
-                      Espectadores conectados
-                    </span>
-                    <strong>{status.viewers}</strong>
+                    <Wifi size={17} />
+                    <strong>Enlace para espectadores</strong>
                   </div>
-                  <div>
-                    <span>
-                      <SlidersHorizontal size={15} />
-                      Calidad
-                    </span>
-                    <strong>
-                      {status.stream.variants.length > 1
-                        ? 'Adaptativa'
-                        : (status.stream.variants[0]?.name ?? 'Automática')}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>
-                      <Headphones size={15} />
-                      Reproducción local
-                    </span>
-                    <button className="text-button" onClick={() => setLocalOpen(true)}>
-                      {!['idle', 'error'].includes(status.local.phase)
-                        ? 'Abrir reproductor'
-                        : 'Sin reproducción'}
-                    </button>
-                  </div>
-                  {live && status.stream.speed !== null && (
+                  {(status.viewerUrls ?? []).map((link) => (
+                    <div className="network-link" key={link.address}>
+                      <span className="network-link-label">
+                        {link.name}
+                        {/hamachi/i.test(link.name) ? ' · VPN' : ''}
+                      </span>
+                      <div className="share-input ready">
+                        <span title={link.url}>{link.url}</span>
+                        <button
+                          onClick={() => void copy(link.url)}
+                          aria-label={`Copiar enlace de ${link.name}`}
+                        >
+                          {copied === link.url ? <Check size={16} /> : <Copy size={16} />}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {!status.viewerUrls?.length && (
+                    <div className="share-input">
+                      <span>El enlace aparece al emitir</span>
+                    </div>
+                  )}
+                </div>
+                <div className="broadcast-quick-status">
+                  <span>
+                    <Users size={14} />
+                    {status.viewers} espectadores
+                  </span>
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      setBroadcastOpen(false);
+                      setLocalOpen(true);
+                    }}
+                  >
+                    <Headphones size={14} />
+                    {!['idle', 'error'].includes(status.local.phase)
+                      ? 'Abrir reproductor'
+                      : 'Reproductor local'}
+                  </button>
+                </div>
+                <details className="broadcast-advanced">
+                  <summary>Conexión y detalles técnicos</summary>
+                  <div className="connection-details">
                     <div>
                       <span>
-                        <Signal size={15} />
-                        Ritmo de codificación
+                        <Users size={15} />
+                        Espectadores conectados
                       </span>
-                      <strong className={status.stream.speed < 0.9 ? 'warning-text' : ''}>
-                        {status.stream.speed.toFixed(2)}×
+                      <strong>{status.viewers}</strong>
+                    </div>
+                    <div>
+                      <span>
+                        <SlidersHorizontal size={15} />
+                        Calidad
+                      </span>
+                      <strong>
+                        {status.stream.variants.length > 1
+                          ? 'Adaptativa'
+                          : (status.stream.variants[0]?.name ?? 'Automática')}
                       </strong>
                     </div>
-                  )}
-                </div>
-                <div className={`firewall-card ${status.firewall.connected ? 'connected' : ''}`}>
-                  {status.firewall.connected ? (
-                    <ShieldCheck size={21} />
-                  ) : (
-                    <ShieldAlert size={21} />
-                  )}
-                  <div>
-                    <strong>
-                      {status.firewall.enabled
-                        ? 'Acceso LAN y VPN activo'
-                        : status.firewall.connected
-                          ? 'Auxiliar preparado'
-                          : 'Acceso de emisión cerrado'}
-                    </strong>
-                    <p>{status.firewall.message}</p>
-                    {!status.firewall.connected && (
-                      <small>Pulsa Emitir para solicitar el permiso de Windows.</small>
+                    <div>
+                      <span>
+                        <Headphones size={15} />
+                        Reproducción local
+                      </span>
+                      <button
+                        className="text-button"
+                        onClick={() => {
+                          setBroadcastOpen(false);
+                          setLocalOpen(true);
+                        }}
+                      >
+                        {!['idle', 'error'].includes(status.local.phase)
+                          ? 'Abrir reproductor'
+                          : 'Sin reproducción'}
+                      </button>
+                    </div>
+                    {live && status.stream.speed !== null && (
+                      <div>
+                        <span>
+                          <Signal size={15} />
+                          Ritmo de codificación
+                        </span>
+                        <strong className={status.stream.speed < 0.9 ? 'warning-text' : ''}>
+                          {status.stream.speed.toFixed(2)}×
+                        </strong>
+                      </div>
                     )}
                   </div>
-                </div>
-                {status.testMode && (
-                  <div className="notice">
-                    <CircleHelp size={16} />
-                    <span>Modo de prueba: solo este equipo. Firewall sin cambios.</span>
+                  <div className={`firewall-card ${status.firewall.connected ? 'connected' : ''}`}>
+                    {status.firewall.connected ? (
+                      <ShieldCheck size={21} />
+                    ) : (
+                      <ShieldAlert size={21} />
+                    )}
+                    <div>
+                      <strong>
+                        {status.firewall.enabled
+                          ? 'Acceso LAN y VPN activo'
+                          : status.firewall.connected
+                            ? 'Auxiliar preparado'
+                            : 'Acceso de emisión cerrado'}
+                      </strong>
+                      <p>{status.firewall.message}</p>
+                      {!status.firewall.connected && (
+                        <small>Pulsa Emitir para solicitar el permiso de Windows.</small>
+                      )}
+                    </div>
                   </div>
-                )}
-              </details>
-            </aside>
+                  {status.testMode && (
+                    <div className="notice">
+                      <CircleHelp size={16} />
+                      <span>Modo de prueba: solo este equipo. Firewall sin cambios.</span>
+                    </div>
+                  )}
+                </details>
+              </aside>
+            </div>
             <AssistantPanel
               onResults={(reply, query) => {
                 setView('library');
