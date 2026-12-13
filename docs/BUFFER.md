@@ -9,6 +9,7 @@ Cuánto colchón guarda cada reproductor y cada emisión para que un corte de la
 | Opción         | Cuándo                                                                                                                                  |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | **Automático** | Lo recomendado y el valor por defecto. Cada dispositivo empieza con el margen más corto y sube solo si se corta                         |
+| **Sin búfer**  | Cuando el colchón da tirones: cada reproductor guarda solo una pieza (unos 2 s) y el servidor no se adelanta. Ver «Sin búfer» más abajo |
 | **Corto**      | Menos retraso respecto al directo y arranque más rápido. Es el comportamiento que tenía Localcast antes de existir esta opción          |
 | **Normal**     | Wi‑Fi irregular: aguanta cortes de unos 7 s casi sin notarlos                                                                           |
 | **Largo**      | Conexión inestable. Aguanta cortes de 7 s sin parar la imagen, pero **un directo tarda unos 8 s más en arrancar** y llega más retrasado |
@@ -18,22 +19,35 @@ Cuánto colchón guarda cada reproductor y cada emisión para que un corte de la
 
 Los valores viven en un solo sitio, `BUFFER_PLANS` de `packages/shared/src/playback-buffer.ts`. El servidor los envía a los reproductores dentro del estado de la emisión (`StreamState.buffer`), de modo que ningún reproductor tiene su propia tabla.
 
-| Qué                                                           | Corto         | Normal         | Largo          | Máximo         |
-| ------------------------------------------------------------- | ------------- | -------------- | -------------- | -------------- |
-| Carga por delante en un canal en directo (`ahead`)            | 4 s           | 10 s           | 20 s           | 20 s           |
-| Carga por delante en una película de Emitir (`filmAhead`)     | 4 s           | 10 s           | 20 s           | **60 s**       |
-| Distancia al borde de un directo (`edgePieces`, ×2 s)         | 4 s           | 10 s           | 16 s           | 16 s           |
-| Segmentos que espera un directo para arrancar (`startPieces`) | 1             | 3              | 5              | 5              |
-| Lo que Emitir prepara por delante de una película (`burst`)   | 3 s           | 8 s            | 15 s           | **60 s**       |
-| Reserva máxima de Ver yo local (`localMax` / `localMiB`)      | 12 s / 64 MiB | 25 s / 128 MiB | 45 s / 192 MiB | 60 s / 192 MiB |
-| Intentos de un fragmento y espera máxima entre ellos          | 6 · 8 s       | 8 · 10 s       | 12 · 15 s      | 12 · 15 s      |
-| Reconexiones de la fuente y tiempo total intentándolo         | 3 · 8 s       | 5 · 15 s       | 8 · 30 s       | 8 · 30 s       |
-| Silencio de la fuente antes de darla por parada               | 25 s          | 40 s           | 60 s           | 60 s           |
-| Lista para televisores LG antiguos (`legacyPieces`, ×2 s)     | 6 piezas      | 9 piezas       | 14 piezas      | 14 piezas      |
+| Qué                                                            | Sin búfer    | Corto         | Normal         | Largo          | Máximo         |
+| -------------------------------------------------------------- | ------------ | ------------- | -------------- | -------------- | -------------- |
+| Carga por delante en un canal en directo (`ahead`)             | 2 s          | 4 s           | 10 s           | 20 s           | 20 s           |
+| Carga por delante en una película de Emitir (`filmAhead`)      | 2 s          | 4 s           | 10 s           | 20 s           | **60 s**       |
+| Distancia al borde de un directo (`edgePieces`, ×2 s)          | 2 s          | 4 s           | 10 s           | 16 s           | 16 s           |
+| Segmentos que espera un directo para arrancar (`startPieces`)  | 1            | 1             | 3              | 5              | 5              |
+| Lo que Emitir prepara por delante de una película (`burst`)    | **0 s**      | 3 s           | 8 s            | 15 s           | **60 s**       |
+| Reserva máxima de Ver yo local (`localMax` / `localMiB`)       | 3 s / 16 MiB | 12 s / 64 MiB | 25 s / 128 MiB | 45 s / 192 MiB | 60 s / 192 MiB |
+| Velocidad de lectura de Ver yo para reponer reserva (`refill`) | **×1**       | ×1,25         | ×1,25          | ×1,25          | ×1,25          |
+| Intentos de un fragmento y espera máxima entre ellos           | 6 · 8 s      | 6 · 8 s       | 8 · 10 s       | 12 · 15 s      | 12 · 15 s      |
+| Reconexiones de la fuente y tiempo total intentándolo          | 3 · 8 s      | 3 · 8 s       | 5 · 15 s       | 8 · 30 s       | 8 · 30 s       |
+| Silencio de la fuente antes de darla por parada                | 25 s         | 25 s          | 40 s           | 60 s           | 60 s           |
+| Lista para televisores LG antiguos (`legacyPieces`, ×2 s)      | 6 piezas     | 6 piezas      | 9 piezas       | 14 piezas      | 14 piezas      |
 
 Reglas que no se pueden romper (hay una prueba): el silencio permitido es siempre mayor que el tiempo que se dedica a reconectar más 10 s; de lo contrario una emisión que aún está reconectando se daría por muerta.
 
 La reserva de Ver yo con un archivo local se reduce sola cuando el bitrate es alto, para limitar el disco temporal: con 8 Mbit/s es de 12 / 25 / 45 / 60 s y con 200 Mbit/s de 3 / 5 / 8 / 8 s.
+
+## Sin búfer
+
+Solo se elige a mano: Automático nunca lo usa. Es lo contrario de Máximo, para cuando el colchón es lo que da tirones.
+
+- **Cada reproductor guarda una sola pieza** (`maxBufferLength` = 2 s, lo que dura un fragmento) y en un directo se sitúa a una pieza del borde. HLS no permite menos: hls.js necesita al menos el fragmento que está reproduciendo.
+- **El servidor no se adelanta a la reproducción.** Emitir con una película no hace ráfaga inicial (`burst` = 0), y Ver yo no repone la reserva leyendo la fuente a ×1,25 (`refill` = 1): solo lee a velocidad real (`-re`). La reserva de Ver yo es de 3 s, el suelo de `localVodBufferSeconds`.
+- **Se oculta el medidor «Búfer N s»** en el panel y en el visor `/ver` (en el visor se oculta sin quitarlo del diseño para no mover el volumen). La barra de tiempo de Ver yo sigue mostrando lo cargado.
+- **La paciencia con la fuente es la de Corto** (reconexiones, silencio permitido, lista de televisores LG): no tiene que ver con el colchón.
+- **Lo que cuesta:** cualquier corte de la conexión o del proveedor se nota al instante, y el arranque de una película es unos segundos más lento porque no hay ráfaga. Si los tirones eran por falta de colchón, empeorarán; Corto o Normal son entonces mejores.
+- **No cambia** Chromecast, Fire TV con VLC ni la app de Samsung: llevan su propio búfer y no usan estos perfiles (ver «Qué reproductores lo usan»).
+- **Sin medir:** no se ha comprobado con un reproductor real ni con las mediciones de este documento. Solo hay pruebas de que cada reproductor y FFmpeg reciben los valores indicados (`tests/playback-buffer.test.ts`, `tests/viewer-buffer.test.ts`, `tests/streaming.test.ts`).
 
 ## Perfil Máximo (60 s)
 

@@ -14,6 +14,30 @@ export function sourceVariant(probe: Probe): Variant {
   };
 }
 
+/** The heights Ver yo steps down to when converting the video cannot keep up. */
+export const LOCAL_HEIGHTS = [1080, 720, 480];
+
+export function limitedVariant(probe: Probe, height: number): Variant {
+  return {
+    ...sourceVariant(probe),
+    name: `${height}p`,
+    height,
+    width: Math.max(2, Math.floor(((probe.width / probe.height) * height) / 2) * 2),
+  };
+}
+
+/** Generous rates for a graphics card converting for this computer only: nothing crosses a network. */
+const localBitrate = (height: number) =>
+  height > 1440
+    ? 30_000_000
+    : height > 1080
+      ? 18_000_000
+      : height > 720
+        ? 12_000_000
+        : height > 480
+          ? 7_000_000
+          : 3_500_000;
+
 export function makeVariants(probe: Probe, maxHeight: number): Variant[] {
   if (![probe.width, probe.height, maxHeight].every((n) => Number.isFinite(n) && n >= 2))
     throw new Error('La resolución de la fuente no es válida.');
@@ -120,7 +144,7 @@ export function buildHlsArgs(options: {
             ? String(sourceQuality ? localVodBufferSeconds(probe.bitrate, plan) : plan.burst)
             : '0',
           '-readrate_catchup',
-          sourceQuality && film ? '1.25' : '1',
+          sourceQuality && film ? String(plan.refill) : '1',
         );
     }
     // A live source arrives in real time, so FFmpeg's default 5 s analysis delays the first
@@ -180,9 +204,20 @@ export function buildHlsArgs(options: {
   } else {
     const source = bitmap ? '[subbed]' : '[0:v:0]';
     const deinterlace = probe.interlaced ? 'bwdif=mode=send_frame,' : '';
+    // Graphics cards do not take 10-bit pictures for H.264.
+    const eightBit = options.compatible || encoder !== 'libx264';
+    const local = (variant: Variant) =>
+      [
+        variant.height < probe.height
+          ? `scale=${variant.width}:${variant.height}:flags=bicubic`
+          : '',
+        eightBit ? 'format=yuv420p' : '',
+      ]
+        .filter(Boolean)
+        .join(',') || 'null';
     const filters = variants.map((variant, i) =>
       sourceQuality
-        ? `[v${i}]${options.compatible ? 'format=yuv420p' : 'null'}[out${i}]`
+        ? `[v${i}]${local(variant)}[out${i}]`
         : `[v${i}]scale=${variant.width}:${variant.height}:flags=lanczos,setsar=1,format=yuv420p,fps=${fps}[out${i}]`,
     );
     if (variants.length > 1)
@@ -194,19 +229,26 @@ export function buildHlsArgs(options: {
     args.push('-filter_complex_threads', '2', '-filter_complex', filters.join(';'));
     variants.forEach((variant, i) => {
       if (sourceQuality) {
-        // Compatibility and bitmap subtitles retain source resolution and cadence.
-        args.push(
-          '-map',
-          `[out${i}]`,
-          `-c:v:${i}`,
-          encoder,
-          `-crf:v:${i}`,
-          '18',
-          `-preset:v:${i}`,
-          'veryfast',
-          `-threads:v:${i}`,
-          '2',
-        );
+        // Compatibility and bitmap subtitles keep the source cadence.
+        args.push('-map', `[out${i}]`, `-c:v:${i}`, encoder);
+        if (encoder === 'libx264') args.push(`-crf:v:${i}`, '18', `-preset:v:${i}`, 'veryfast');
+        else {
+          const rate = localBitrate(variant.height);
+          args.push(
+            `-b:v:${i}`,
+            String(rate),
+            `-maxrate:v:${i}`,
+            String(rate * 1.5),
+            `-bufsize:v:${i}`,
+            String(rate * 2),
+            `-g:v:${i}`,
+            String(Math.round(fps * 2)),
+          );
+        }
+        if (encoder === 'h264_nvenc') args.push(`-preset:v:${i}`, 'p4', `-forced-idr:v:${i}`, '1');
+        if (encoder === 'h264_qsv') args.push(`-preset:v:${i}`, 'veryfast');
+        if (encoder === 'h264_amf')
+          args.push(`-level:v:${i}`, String(h264Level(variant.width, variant.height, fps)));
         if (options.compatible) args.push(`-force_key_frames:v:${i}`, 'expr:gte(t,n_forced*2)');
         return;
       }

@@ -12,7 +12,7 @@ import type {
   PlaybackControl,
 } from '../../shared/src/index.js';
 import { mediaPaths, probe, type Probe } from './media.js';
-import { makeVariants, sourceVariant, buildHlsArgs } from './hls.js';
+import { makeVariants, sourceVariant, limitedVariant, buildHlsArgs, LOCAL_HEIGHTS } from './hls.js';
 import { capture, redact } from './process.js';
 import { holdAhead, playbackStalled } from './progress.js';
 import {
@@ -47,6 +47,7 @@ export const idleState = (): StreamState => ({
 export interface PlaybackOptions {
   reconnecting?: boolean;
   compatible?: boolean;
+  maxHeight?: number;
   probe?: Probe;
   encoder?: Encoder;
   offset?: number;
@@ -110,6 +111,14 @@ export class StreamEngine extends EventEmitter {
       throw new Error(
         'El modo compatible solo se puede activar para la reproducción local actual.',
       );
+    if (
+      input.maxHeight !== undefined &&
+      (!this.localOnly ||
+        this.state.encoder === 'copy' ||
+        !LOCAL_HEIGHTS.includes(input.maxHeight) ||
+        input.generation !== this.state.generation)
+    )
+      throw new Error('La calidad solo se puede reducir en la reproducción local actual.');
     if (input.seek !== undefined && (!playback.seekable || !Number.isFinite(input.seek)))
       throw new Error('Esta fuente no permite cambiar de posición.');
     if (input.paused !== undefined && (typeof input.paused !== 'boolean' || !playback.seekable))
@@ -127,6 +136,7 @@ export class StreamEngine extends EventEmitter {
     }
     return {
       compatible: playback.compatible || input.compatible === true,
+      maxHeight: input.maxHeight ?? playback.maxHeight,
       probe: this.sourceInfo,
       ...(this.state.encoder && this.state.encoder !== 'copy'
         ? { encoder: this.state.encoder as Encoder }
@@ -156,6 +166,7 @@ export class StreamEngine extends EventEmitter {
     )?.bitmap;
     if (
       options.compatible !== Boolean(playback.compatible) ||
+      options.maxHeight !== playback.maxHeight ||
       input.seek !== undefined ||
       (options.subtitle !== playback.subtitle && (oldBitmap || nextBitmap))
     )
@@ -503,16 +514,22 @@ export class StreamEngine extends EventEmitter {
       },
     });
     if (signal.aborted) throw new Error('Operación cancelada.');
-    const variants = this.localOnly
-      ? [sourceVariant(info)]
-      : makeVariants(info, settings.maxHeight);
+    let variants = this.localOnly ? [sourceVariant(info)] : makeVariants(info, settings.maxHeight);
     const bitmap = info.subtitleTracks?.some((track) => track.index === subtitle && track.bitmap);
     const copyVideo = this.localOnly && !demo && !bitmap && !options.compatible;
-    const encoder = this.localOnly
+    const encoder = copyVideo
       ? 'libx264'
       : settings.encoder === 'auto' && options.encoder
         ? options.encoder
         : await this.chooseEncoder(settings.encoder, signal, variants[variants.length - 1]);
+    if (this.localOnly && !copyVideo) {
+      // The processor alone cannot convert more than 1080p in time.
+      const limit = options.maxHeight ?? (encoder === 'libx264' ? 1080 : info.height);
+      if (limit < info.height) {
+        variants = [limitedVariant(info, limit)];
+        this.state.playback!.maxHeight = limit;
+      }
+    }
     const generation = randomUUID();
     const output = resolve(this.hlsRoot, generation).replace(/\\/g, '/');
     await mkdir(output, { recursive: true });

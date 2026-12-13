@@ -4,11 +4,19 @@
  * Fixed profiles and an automatic mode. In automatic every device starts with the short profile
  * (the behaviour before this existed) and moves to the next one only when it has stalled itself,
  * so a good connection pays nothing and a bad one does not make the others download more. The
- * longest profile, a minute of a film, is only ever chosen by hand. The server sends the profiles
+ * longest profile, a minute of a film, is only ever chosen by hand, and so is the opposite one,
+ * "none", for a device that stutters while it keeps a margin. The server sends the profiles
  * inside the stream state, so no player keeps its own table.
  */
-export type BufferMode = 'auto' | 'short' | 'balanced' | 'long' | 'max';
-export const BUFFER_MODES: readonly BufferMode[] = ['auto', 'short', 'balanced', 'long', 'max'];
+export type BufferMode = 'auto' | 'none' | 'short' | 'balanced' | 'long' | 'max';
+export const BUFFER_MODES: readonly BufferMode[] = [
+  'auto',
+  'none',
+  'short',
+  'balanced',
+  'long',
+  'max',
+];
 
 export interface BufferPlan {
   /** Seconds a player holds ahead of its position. */
@@ -23,6 +31,8 @@ export interface BufferPlan {
   /** Ver yo: the longest reserve in seconds, and the memory it may take in MiB. */
   localMax: number;
   localMiB: number;
+  /** Ver yo: how fast the source is read to refill a reserve that was lost (1 = never faster). */
+  refill: number;
   /** A player's attempts to load a piece and the longest wait between them, in ms. */
   retries: number;
   retryDelay: number;
@@ -42,6 +52,7 @@ const long: BufferPlan = {
   burst: 15,
   localMax: 45,
   localMiB: 192,
+  refill: 1.25,
   retries: 12,
   retryDelay: 15000,
   reconnects: 8,
@@ -51,6 +62,26 @@ const long: BufferPlan = {
 };
 
 export const BUFFER_PLANS: Record<Exclude<BufferMode, 'auto'>, BufferPlan> = {
+  // The least HLS allows: a player holds one piece (2 s), the server never reads ahead of playback
+  // and Ver yo never refills faster than real time. The 3 s of Ver yo are the floor of
+  // localVodBufferSeconds (less than a piece could not be played). A cut is felt at once, so only
+  // the patience with a failing source is Short's.
+  none: {
+    ahead: 2,
+    filmAhead: 2,
+    edgePieces: 1,
+    startPieces: 1,
+    burst: 0,
+    localMax: 3,
+    localMiB: 16,
+    refill: 1,
+    retries: 6,
+    retryDelay: 8000,
+    reconnects: 3,
+    reconnectTotal: 8,
+    stallSeconds: 25,
+    legacyPieces: 6,
+  },
   // What Localcast did before there was a choice.
   short: {
     ahead: 4,
@@ -60,6 +91,7 @@ export const BUFFER_PLANS: Record<Exclude<BufferMode, 'auto'>, BufferPlan> = {
     burst: 3,
     localMax: 12,
     localMiB: 64,
+    refill: 1.25,
     retries: 6,
     retryDelay: 8000,
     reconnects: 3,
@@ -75,6 +107,7 @@ export const BUFFER_PLANS: Record<Exclude<BufferMode, 'auto'>, BufferPlan> = {
     burst: 8,
     localMax: 25,
     localMiB: 128,
+    refill: 1.25,
     retries: 8,
     retryDelay: 10000,
     reconnects: 5,

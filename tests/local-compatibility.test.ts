@@ -37,6 +37,7 @@ test(
       await engine.start(channel, settings);
       assert.equal(engine.state.encoder, 'copy');
       const generation = engine.state.generation!;
+      assert.throws(() => engine.control({ maxHeight: 480, generation }), /reducir/);
       assert.throws(() => engine.control({ compatible: true, generation: 'stale' }), /actual/);
       assert.throws(() => engine.control({ compatible: false, generation }), /actual/);
       engine.changePlayback({ audio: 2, subtitle: 3, paused: true });
@@ -80,6 +81,13 @@ test(
       assert.equal(output.width, 1280);
       assert.equal(output.height, 720);
       assert.equal(output.r_frame_rate, '30/1');
+      // A conversion that cannot keep up is asked for again at a lower height.
+      const lower = engine.control({ maxHeight: 480, generation: engine.state.generation! });
+      await engine.stop(true);
+      await engine.start(channel, settings, false, lower);
+      assert.equal(engine.state.variants[0].name, '480p');
+      assert.equal(engine.state.playback!.maxHeight, 480);
+      assert.equal(engine.control({ seek: 8 }).maxHeight, 480);
       const seek = engine.control({ seek: 8, paused: false });
       assert.equal(seek.compatible, true);
       await engine.stop(true);

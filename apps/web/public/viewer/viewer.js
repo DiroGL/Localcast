@@ -602,6 +602,11 @@
   // The bar says how much is loaded ahead. Only while it is on screen, and the page is only
   // written to when the figure changes.
   function drawBuffer() {
+    // With no margin chosen there is nothing to show, and nothing to redraw each second.
+    var meterOff = Boolean(state && state.buffer && state.buffer.mode === 'none');
+    // Hidden, not removed: its auto margin is what keeps the volume on the right.
+    bufferMeter.style.visibility = meterOff ? 'hidden' : '';
+    if (meterOff) return;
     if (chrome.hidden || chrome.getAttribute('aria-hidden') === 'true') return;
     var seconds = 0;
     try {

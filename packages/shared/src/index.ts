@@ -185,6 +185,8 @@ export interface MediaTrack {
 }
 export interface PlaybackState {
   compatible?: boolean;
+  /** Ver yo: set when the video is converted below the source's own height. */
+  maxHeight?: number;
   duration: number | null;
   position: number;
   offset: number;
@@ -198,6 +200,8 @@ export interface PlaybackState {
 }
 export interface PlaybackControl {
   compatible?: boolean;
+  /** Ver yo: convert at this height from now on, because the conversion cannot keep up. */
+  maxHeight?: number;
   generation?: string;
   seek?: number;
   audio?: number | null;

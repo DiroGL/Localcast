@@ -22,7 +22,7 @@ import {
 import type { StreamState, PlaybackControl } from '../../../../packages/shared/src/index.js';
 import { PHASE_LABELS } from '../../../../packages/shared/src/index.js';
 import { timeLabel } from './PlaybackControls.js';
-import { BufferMeter } from './BufferMeter.js';
+import { BufferMeter, SeekBar } from './BufferMeter.js';
 import { isLocalFormatError } from '../lib/local-compatibility.js';
 import { placeCues } from '../lib/subtitles.js';
 
@@ -56,6 +56,7 @@ export function MediaPlayer({
   const loadedGeneration = useRef<string | null>(null);
   const recovered = useRef(false);
   const compatibilityAttempt = useRef<string | null>(null);
+  const loweredFor = useRef<string | null>(null);
   // This device's own margin against a bad connection: which of the server's levels it uses.
   const bufferState = useRef<{ level: number; changedAt: number } | null>(null);
   const stalls = useRef<Stall[]>([]);
@@ -336,11 +337,24 @@ export function MediaPlayer({
       }
     };
     element.addEventListener('error', nativeError);
+    // Ver yo, converting: a stall with nothing prepared ahead means the conversion is too slow.
+    const lowerQuality = () => {
+      const { stream: state, onControl: control } = latest.current;
+      const generation = state?.generation;
+      const playback = state?.playback;
+      if (!local || state?.phase !== 'live' || state.encoder === 'copy') return;
+      if (!generation || !playback || loweredFor.current === generation) return;
+      const height = [1080, 720, 480].find((value) => value < (state.variants[0]?.height ?? 0));
+      if (!height || playback.encodedUntil - playback.position > 6) return;
+      loweredFor.current = generation;
+      void control?.({ maxHeight: height, generation }).catch(() => {});
+    };
     // A stall on this device moves it up one level, never past what the server allows.
     const stopTracking = trackStalls(element, (stall) => {
       const hls = player.current,
         current = latest.current.stream;
       if (!hls || current?.phase !== 'live') return;
+      lowerQuality();
       stalls.current = [...stalls.current, stall].slice(-8);
       const state = buffer(),
         now = Date.now(),
@@ -784,15 +798,15 @@ export function MediaPlayer({
           <div className="player-chrome" aria-hidden={!chromeVisible}>
             {seekable && (
               <div className="player-seek">
-                <input
-                  type="range"
-                  aria-label="Posición local"
-                  min={0}
+                <SeekBar
+                  video={video}
+                  start={(stream?.playback?.offset ?? 0) + timeline.current}
+                  position={position}
+                  value={preview ?? position}
                   max={Math.max(0, (stream?.playback?.duration ?? 0) - 2)}
-                  step={1}
-                  value={Math.floor(preview ?? position)}
                   disabled={controlBusy}
-                  onChange={(event) => setPreview(Number(event.target.value))}
+                  active={chromeVisible}
+                  onSeek={setPreview}
                 />
                 {preview !== null && (
                   <button
@@ -861,13 +875,15 @@ export function MediaPlayer({
                   EN DIRECTO
                 </button>
               )}
-              <BufferMeter
-                video={video}
-                target={() =>
-                  player.current?.config.maxBufferLength ?? bufferConfig().maxBufferLength
-                }
-                active={chromeVisible}
-              />
+              {!seekable && stream?.buffer?.mode !== 'none' && (
+                <BufferMeter
+                  video={video}
+                  target={() =>
+                    player.current?.config.maxBufferLength ?? bufferConfig().maxBufferLength
+                  }
+                  active={chromeVisible}
+                />
+              )}
               <span className="player-spacer" />
               <div className="player-volume">
                 <button
@@ -913,11 +929,13 @@ export function MediaPlayer({
       <div className="viewer-controls player-details" aria-hidden={!chromeVisible}>
         <span>
           {local
-            ? stream?.playback?.compatible
-              ? 'Modo compatible · resolución fuente · vídeo convertido a H.264'
-              : stream?.encoder === 'copy'
-                ? 'Calidad fuente · solo en este ordenador'
-                : 'Resolución fuente · vídeo procesado'
+            ? stream?.playback?.maxHeight
+              ? 'Calidad reducida para que no se corte · vídeo convertido a H.264'
+              : stream?.playback?.compatible
+                ? 'Modo compatible · resolución fuente · vídeo convertido a H.264'
+                : stream?.encoder === 'copy'
+                  ? 'Calidad fuente · solo en este ordenador'
+                  : 'Resolución fuente · vídeo procesado'
             : live
               ? 'Emisión sincronizada'
               : 'Esperando conexión'}

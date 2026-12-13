@@ -47,7 +47,9 @@ test('each profile is more patient than the one before and stays bounded', () =>
   const plans = [BUFFER_PLANS.short, BUFFER_PLANS.balanced, BUFFER_PLANS.long];
   for (const key of Object.keys(BUFFER_PLANS.short) as (keyof BufferPlan)[])
     for (let i = 1; i < plans.length; i++)
-      assert.ok(plans[i][key] > plans[i - 1][key], `${key} grows with the profile`);
+      // How fast Ver yo refills is a speed, not patience: it is the same in all three.
+      if (key !== 'refill')
+        assert.ok(plans[i][key] > plans[i - 1][key], `${key} grows with the profile`);
   // The longest reserve of a local film is bounded by seconds and by memory, whatever the bitrate.
   for (const plan of plans)
     for (const bitrate of [1_000_000, 8_000_000, 80_000_000, 400_000_000, undefined]) {
@@ -125,6 +127,47 @@ test('the 60 s profile loads a minute of a film and treats a live channel as Lon
     localVodBufferSeconds(200_000_000, BUFFER_PLANS.max),
     localVodBufferSeconds(200_000_000, BUFFER_PLANS.long),
   );
+});
+
+test('the no-margin profile is only chosen by hand and asks for the least anyone can do without', () => {
+  const none = BUFFER_PLANS.none;
+  const short = BUFFER_PLANS.short;
+  assert.equal(bufferMode('none'), 'none');
+  assert.deepEqual(bufferSetting('none', 40).levels, [none]);
+  for (const devices of [1, MANY_DEVICES, 40])
+    assert.ok(!bufferSetting('auto', devices).levels.includes(none), `${devices}`);
+  // Nothing is asked for beyond Short, and nothing is read ahead of playback.
+  for (const key of [
+    'ahead',
+    'filmAhead',
+    'edgePieces',
+    'startPieces',
+    'burst',
+    'localMax',
+    'localMiB',
+    'refill',
+  ] as const)
+    assert.ok(none[key] <= short[key], key);
+  assert.equal(none.burst, 0);
+  assert.equal(none.refill, 1);
+  // A piece is 2 s: a player holds that, in a channel and in a film.
+  for (const seekable of [true, false])
+    assert.equal(hlsBuffering(none, { local: false, seekable }).maxBufferLength, 2);
+  assert.equal(hlsBuffering(none, { local: false, seekable: false }).liveSyncDurationCount, 1);
+  // Ver yo cannot keep less than the 3 s that one piece needs, however heavy or light the file.
+  for (const bitrate of [1_000_000, 8_000_000, 400_000_000, undefined])
+    assert.equal(localVodBufferSeconds(bitrate, none), 3, `${bitrate}`);
+  // The source gets the patience Short gives it, and the server follows the chosen profile.
+  for (const key of [
+    'retries',
+    'retryDelay',
+    'reconnects',
+    'reconnectTotal',
+    'stallSeconds',
+    'legacyPieces',
+  ] as const)
+    assert.equal(none[key], short[key], key);
+  assert.deepEqual(serverPlan('none'), none);
 });
 
 test('a device rises one profile when it stalls and falls back after quiet minutes', () => {

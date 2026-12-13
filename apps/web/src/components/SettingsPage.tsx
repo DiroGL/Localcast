@@ -285,6 +285,7 @@ export function SettingsPage({
             aria-describedby="buffer-mode-note"
           >
             <option value="auto">Automático · sube solo si el dispositivo se corta</option>
+            <option value="none">Sin búfer · lo mínimo que permite HLS</option>
             <option value="short">Corto · menos retraso</option>
             <option value="balanced">Normal · algo de colchón</option>
             <option value="long">Largo · para conexiones inestables</option>
@@ -298,8 +299,11 @@ export function SettingsPage({
           con el margen corto y sube un nivel solo si se corta; con varios dispositivos a la vez no
           pasa del nivel normal. Máximo solo se elige a mano: carga hasta 60 s en películas y series
           (menos en Ver yo con archivos muy pesados). En los canales en directo, en Chromecast, en
-          Fire TV con VLC, en la app de Samsung y en televisores antiguos funciona como Largo. Se
-          guarda automáticamente; una emisión en marcha usa el cambio al iniciar la siguiente.
+          Fire TV con VLC, en la app de Samsung y en televisores antiguos funciona como Largo. Sin
+          búfer es lo contrario: cada reproductor guarda solo una pieza (unos 2 s), el servidor no
+          se adelanta a la reproducción y se oculta el medidor; es para cuando el colchón da
+          tirones, pero cualquier corte de la conexión se nota al instante. Se guarda
+          automáticamente; una emisión en marcha usa el cambio al iniciar la siguiente.
         </p>
       </section>
       <section className="settings-section">

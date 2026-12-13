@@ -80,6 +80,26 @@ test('the 60 s profile prepares a minute of a film and keeps pieces behind it', 
   assert.deepEqual(run('vod', 7200), { burst: '60', pieces: '45' });
   assert.deepEqual(run('live', null), { burst: undefined, pieces: '30' }, 'live TV is unchanged');
 });
+test('the no-margin profile never reads ahead of playback, in a broadcast or in Ver yo', () => {
+  const run = (bufferMode: Settings['bufferMode'], sourceQuality: boolean) => {
+    const args = buildHlsArgs({
+      channel,
+      probe: info,
+      settings: { ...settings, bufferMode },
+      variants: sourceQuality ? [sourceVariant(info)] : makeVariants(info, 720),
+      encoder: 'libx264',
+      output: 'C:/output',
+      sourceQuality,
+    });
+    const value = (name: string) => args[args.indexOf(name) + 1];
+    return { burst: value('-readrate_initial_burst'), catchup: value('-readrate_catchup') };
+  };
+  assert.deepEqual(run('none', false), { burst: '0', catchup: '1' });
+  assert.deepEqual(run('none', true), { burst: '3', catchup: '1' }, 'the floor of a reserve');
+  // The profiles that keep a margin still refill a lost reserve faster than real time.
+  assert.deepEqual(run('short', true), { burst: '12', catchup: '1.25' });
+  assert.deepEqual(run('short', false), { burst: '3', catchup: '1' });
+});
 test('sources without audio produce valid video-only maps and diagnostics redact private URLs', () => {
   const noAudio = { ...info, audio: false, duration: null };
   const args = buildHlsArgs({

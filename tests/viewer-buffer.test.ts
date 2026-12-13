@@ -128,7 +128,7 @@ test('the viewer stays inside what the server allows and keeps today’s behavio
 });
 
 test('the viewer loads a film as far ahead as the shared helper and a channel as before', () => {
-  for (const mode of ['short', 'long', 'max'] as const)
+  for (const mode of ['none', 'short', 'long', 'max'] as const)
     for (const film of [true, false]) {
       const { api, config } = viewer(bufferSetting(mode), undefined, film);
       api.apply();
