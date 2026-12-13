@@ -20,6 +20,10 @@ Sin conexión, sin Releases publicadas o con la versión al día, no se muestra 
 - **Solo Releases normales.** Se ignoran borradores, pre-releases y etiquetas que no sean `vX.Y.Z`.
 - **Solo en la versión instalada.** Al ejecutar desde el código del proyecto (`Iniciar.cmd`, `npm run dev`) o en pruebas no se comprueba ni se reemplaza nada. `LOCALCAST_UPDATE=0` lo desactiva también en la versión instalada.
 
+## Cómo se reinicia
+
+«Instalar y reiniciar» crea, antes de cerrar el servidor, un ayudante oculto que espera a que el servidor termine y entonces abre el instalador nuevo, que vuelve a abrir Localcast. El ayudante se crea a través de WMI (`Win32_Process.Create`) y no como proceso hijo: el lanzador mete el servidor y todo lo que este arranque en un *job* de Windows que se cierra al salir el lanzador, y un ayudante normal moría con él antes de abrir nada (Localcast se cerraba y no volvía). Si el ayudante no se puede preparar, Localcast **no se cierra**: avisa y la descarga sigue lista.
+
 ## Publicar una versión nueva
 
 1. Sube `version` en `package.json` y en `package-lock.json` (por ejemplo `1.1.0` → `1.2.0`).

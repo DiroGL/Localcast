@@ -75,7 +75,7 @@ export interface UpdaterOptions {
   changed?: () => void;
   request?: typeof fetch;
   /** Starts the new installer once this server has gone. */
-  launch?: (file: string) => void;
+  launch?: (file: string) => void | Promise<void>;
 }
 
 export class Updater {
@@ -252,40 +252,55 @@ export class Updater {
     if ((await stat(this.file)).size !== this.candidate?.size)
       throw new Error('El instalador descargado ha cambiado.');
     this.set({ phase: 'installing' });
-    (this.options.launch ?? launchAfterExit)(this.file);
+    try {
+      await (this.options.launch ?? launchAfterExit)(this.file);
+    } catch (error) {
+      // Closing now would leave the user with no Localcast and nothing to reopen it.
+      this.set({ phase: 'ready' });
+      throw error;
+    }
     setTimeout(this.options.shutdown, 300).unref?.();
   }
 }
 
 /**
- * A hidden helper waits for this process to end, so the port and the installed copy are free,
- * and then opens the new installer. The path travels in the environment, never in a command.
+ * Opens the new installer once this server has gone, so that Localcast restarts and does not just
+ * close. The launcher that started this server closes a Windows job around it (and around anything
+ * it starts, however detached) the moment it exits, so a helper started from here would be killed
+ * before it could open anything. The helper is therefore created through WMI, which makes it a
+ * child of the WMI service and outside that job. It waits for this process to end, so the port and
+ * the installed copy are free. Only this process's id and the path of the file it downloaded
+ * itself go into it, in an encoded command, never as text a shell could read.
  */
-function launchAfterExit(file: string) {
-  const script =
-    'try { Wait-Process -Id ([int]$env:LOCALCAST_UPDATE_WAIT) -Timeout 90 -ErrorAction Stop } catch {}; ' +
-    'Start-Sleep -Seconds 3; Start-Process -FilePath $env:LOCALCAST_UPDATE_FILE';
-  spawn(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-WindowStyle',
-      'Hidden',
-      '-Command',
-      script,
-    ],
-    {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      env: {
-        ...process.env,
-        LOCALCAST_UPDATE_FILE: file,
-        LOCALCAST_UPDATE_WAIT: String(process.pid),
-      },
-    },
-  ).unref();
+export function launchAfterExit(file: string): Promise<void> {
+  const quoted = file.replace(/'/g, "''");
+  const helper =
+    `try { Wait-Process -Id ${Math.trunc(process.pid)} -Timeout 90 -ErrorAction Stop } catch {}; ` +
+    `Start-Sleep -Seconds 3; Start-Process -FilePath '${quoted}' -WorkingDirectory (Split-Path -LiteralPath '${quoted}')`;
+  const command =
+    'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden ' +
+    `-EncodedCommand ${Buffer.from(helper, 'utf16le').toString('base64')}`;
+  const create =
+    `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${command}' }; ` +
+    'if ($r.ReturnValue -ne 0) { exit 1 }';
+  return new Promise((done, fail) => {
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-WindowStyle',
+        'Hidden',
+        '-EncodedCommand',
+        Buffer.from(create, 'utf16le').toString('base64'),
+      ],
+      { stdio: 'ignore', windowsHide: true },
+    );
+    const failed = () =>
+      fail(new Error('No se pudo preparar el reinicio. Abre el instalador descargado a mano.'));
+    child.once('error', failed);
+    child.once('exit', (code) => (code === 0 ? done() : failed()));
+  });
 }

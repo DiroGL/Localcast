@@ -36,7 +36,7 @@ function download(data: Buffer, finalUrl = 'https://release-assets.githubusercon
 
 async function fixture(
   answer: (url: string) => Response | Promise<Response>,
-  options: { busy?: boolean; current?: string } = {},
+  options: { busy?: boolean; current?: string; launchFails?: boolean } = {},
 ) {
   await mkdir('runtime', { recursive: true });
   const folder = await mkdtemp(resolve('runtime', 'test-updater-'));
@@ -55,7 +55,8 @@ async function fixture(
       calls.push(String(url));
       return answer(String(url));
     },
-    launch: (file) => {
+    launch: async (file) => {
+      if (options.launchFails) throw new Error('No se pudo preparar el reinicio.');
       launched.push(file);
     },
   });
@@ -250,6 +251,20 @@ test('installing needs a finished download and never interrupts a broadcast', as
     assert.equal(idle.closed(), 1);
   } finally {
     await idle.close();
+  }
+});
+
+test('a restart that cannot be prepared leaves Localcast open and the download ready', async () => {
+  const failing = await fixture(published(release()), { launchFails: true });
+  try {
+    await failing.updater.check();
+    await failing.updater.download();
+    await assert.rejects(failing.updater.install(), /No se pudo preparar el reinicio/);
+    assert.equal(failing.updater.state().phase, 'ready');
+    await new Promise((done) => setTimeout(done, 450));
+    assert.equal(failing.closed(), 0);
+  } finally {
+    await failing.close();
   }
 });
 
