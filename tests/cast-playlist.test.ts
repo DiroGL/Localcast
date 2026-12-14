@@ -76,3 +76,18 @@ test('a television gets the pieces without their dates', () => {
     lines([...head, ...piece(8), ...piece(9)]),
   );
 });
+
+test('a 4K television gets the 4K or 2K rung when the broadcast has it, and 1080p when not', () => {
+  const uhd = ['#EXTM3U', audio(1, true), stream(2160), '', stream(1080), '', stream(720), ''].join(
+    '\n',
+  );
+  assert.deepEqual(uris(castMasterPlaylist(uhd, { maxHeight: 2160, audio: null })), [
+    '2160p/index.m3u8',
+  ]);
+  assert.deepEqual(uris(castMasterPlaylist(uhd, { maxHeight: 1440, audio: null })), [
+    '1080p/index.m3u8',
+  ]);
+  assert.deepEqual(uris(castMasterPlaylist(master, { maxHeight: 2160, audio: null })), [
+    '1080p/index.m3u8',
+  ]);
+});

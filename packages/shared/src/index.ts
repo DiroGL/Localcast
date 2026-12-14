@@ -170,6 +170,8 @@ export interface StreamState {
   message: string;
   encoder: string | null;
   speed: number | null;
+  /** Emitir: for 45 s or more the encoder has not kept real time, so every device waits. */
+  behind?: boolean;
   playback: PlaybackState | null;
   /** The margins the players use for this broadcast; absent in an older server. */
   buffer?: BufferSetting;
@@ -223,8 +225,17 @@ export interface ViewerLink {
 }
 export type CastPhase =
   'idle' | 'connecting' | 'loading' | 'waiting' | 'playing' | 'buffering' | 'paused' | 'error';
-/** Highest video variant to send. 1080p did not play on the old receiver that was tried. */
-export const CAST_QUALITIES = [480, 720, 1080];
+/**
+ * Highest video variant to send. 1080p did not play on the old receiver that was tried; 1440p and
+ * 2160p are for 4K televisions (Fire TV 4K, Chromecast with Google TV) and need the broadcast's
+ * own maximum resolution and its source to reach them.
+ */
+export const CAST_QUALITIES = [480, 720, 1080, 1440, 2160];
+/** Maximum resolutions a broadcast can be prepared at; never above its source. */
+export const EMIT_HEIGHTS = [360, 480, 720, 1080, 1440, 2160];
+/** How a height is called in the panel. */
+export const heightLabel = (height: number) =>
+  height === 2160 ? '2160p (4K)' : height === 1440 ? '1440p (2K)' : `${height}p`;
 export interface CastDevice {
   name: string;
   address: string;

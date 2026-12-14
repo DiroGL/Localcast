@@ -50,6 +50,7 @@ Límites: ADB no informa de la reproducción, así que «Reproduciendo» signifi
 
 - En un Chromecast antiguo (versión 1.56), la lista completa de una emisión 1080p se quedó cargando y la reducida a 720p se reprodujo. Se usa 720p por defecto. 1080p queda disponible para aparatos más nuevos, sin probar.
 - La calidad del televisor es fija: no hay adaptación automática.
+- **1440p (2K) y 2160p (4K)** aparecen desde diciembre de 2026 para televisores 4K (Fire TV 4K, Chromecast con Google TV). Solo llegan si la **Resolución máxima** de Ajustes es igual o mayor y la fuente tiene esa resolución: nunca se amplía. Por encima de 1080p la emisión va a 30 imágenes por segundo como máximo y 14 Mbit/s (2160p) u 8 Mbit/s (1440p), porque el Fire TV decodifica H.264 4K a 30 fps y hasta 20 Mbit/s. Sin probar en un aparato real.
 - No se envían subtítulos. Los subtítulos de imagen incrustados en el vídeo sí se ven.
 - Quitar el sonido en los controles de la emisión no se aplica al Chromecast: usa la pista predeterminada.
 - La búsqueda puede no encontrar nada con VPN, Wi-Fi de invitados o aislamiento de clientes; escribe la IP.

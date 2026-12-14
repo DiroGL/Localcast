@@ -11,6 +11,7 @@ import {
   type CatalogQuery,
 } from '../../../packages/catalog/src/index.js';
 import { inspectMedia } from '../../../packages/streaming/src/media.js';
+import { checkEncoding } from '../../../packages/streaming/src/encoder-check.js';
 import { StreamEngine } from '../../../packages/streaming/src/engine.js';
 import { LegacyHls } from '../../../packages/streaming/src/legacy-hls.js';
 import { redact } from '../../../packages/streaming/src/process.js';
@@ -23,6 +24,7 @@ import type {
   PlaybackControl,
   StreamState,
 } from '../../../packages/shared/src/index.js';
+import { EMIT_HEIGHTS } from '../../../packages/shared/src/index.js';
 import {
   BUFFER_MODES,
   bufferSetting,
@@ -130,6 +132,7 @@ let importing = false,
 let viewerUrl: string | null = null;
 let viewerUrls: ViewerLink[] = [];
 let browserCleanup: { id: string; done: boolean } | null = null;
+let encoderCheck: Promise<unknown> | null = null;
 
 /** The margins every player uses, from the one setting; the cap depends on how many are watching. */
 function withBuffer(state: StreamState, devices = viewerEvents.size): StreamState {
@@ -605,7 +608,7 @@ function validateSettings(value: Record<string, unknown>): Settings {
     throw new Error('La interfaz seleccionada no está disponible.');
   if (!['auto', 'libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf'].includes(current.encoder))
     throw new Error('Codificador no válido.');
-  if (![360, 480, 720, 1080].includes(current.maxHeight)) throw new Error('Resolución no válida.');
+  if (!EMIT_HEIGHTS.includes(current.maxHeight)) throw new Error('Resolución no válida.');
   if (!['auto', 'live', 'vod'].includes(current.sourceMode))
     throw new Error('Tipo de fuente no válido.');
   if (!['balanced', 'quality'].includes(current.preset))
@@ -901,6 +904,24 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       settings = next;
       assistant.invalidate();
       json(res, settings);
+    } else if (path === '/api/encoder/check') {
+      // Ajustes asks whether this computer keeps real time at a resolution above 1080p.
+      const next = validateSettings({ ...settings, ...input });
+      if (!media.available)
+        throw new Error('Faltan las herramientas multimedia. Ejecuta Preparar.cmd.');
+      if (
+        encoderCheck ||
+        !['idle', 'error'].includes(engine.state.phase) ||
+        localCoordinator.active
+      )
+        throw new Error('Detén la emisión y la reproducción local para medir el codificador.');
+      const running = checkEncoding(ROOT, next, next.maxHeight, resolve(RUNTIME, 'encoder-check'));
+      encoderCheck = running;
+      try {
+        json(res, await running);
+      } finally {
+        encoderCheck = null;
+      }
     } else if (['/api/start', '/api/demo', '/api/local/start', '/api/local/demo'].includes(path)) {
       if (!media.available)
         throw new Error('Faltan las herramientas multimedia. Ejecuta Preparar.cmd.');

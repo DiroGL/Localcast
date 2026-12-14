@@ -400,7 +400,7 @@ export function MediaPlayer({
         lowLatencyMode: false,
         maxLiveSyncPlaybackRate: 1,
         backBufferLength: 2,
-        liveSyncDurationCount: 2,
+        liveSyncDurationCount: 3,
         // Keep a small delay after a stall instead of skipping forward to recover latency.
         liveMaxLatencyDurationCount: Infinity,
         maxBufferLength: 4,

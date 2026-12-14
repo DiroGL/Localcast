@@ -27,7 +27,7 @@ test('the short profile is what Localcast did before there was a choice', () => 
   const short = BUFFER_PLANS.short;
   assert.equal(localVodBufferSeconds(5_000_000, short), localVodBufferSeconds(5_000_000));
   assert.equal(short.ahead, 4);
-  assert.equal(short.edgePieces, 2);
+  assert.equal(short.edgePieces, 3);
   assert.equal(short.burst, 3);
   assert.equal(short.reconnects, 3);
   assert.equal(short.reconnectTotal, 8);
@@ -153,7 +153,7 @@ test('the no-margin profile is only chosen by hand and asks for the least anyone
   // A piece is 2 s: a player holds that, in a channel and in a film.
   for (const seekable of [true, false])
     assert.equal(hlsBuffering(none, { local: false, seekable }).maxBufferLength, 2);
-  assert.equal(hlsBuffering(none, { local: false, seekable: false }).liveSyncDurationCount, 1);
+  assert.equal(hlsBuffering(none, { local: false, seekable: false }).liveSyncDurationCount, 3);
   // Ver yo cannot keep less than the 3 s that one piece needs, however heavy or light the file.
   for (const bitrate of [1_000_000, 8_000_000, 400_000_000, undefined])
     assert.equal(localVodBufferSeconds(bitrate, none), 3, `${bitrate}`);

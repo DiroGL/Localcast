@@ -23,7 +23,7 @@ Los valores viven en un solo sitio, `BUFFER_PLANS` de `packages/shared/src/playb
 | -------------------------------------------------------------- | ------------ | ------------- | -------------- | -------------- | -------------- |
 | Carga por delante en un canal en directo (`ahead`)             | 2 s          | 4 s           | 10 s           | 20 s           | 20 s           |
 | Carga por delante en una película de Emitir (`filmAhead`)      | 2 s          | 4 s           | 10 s           | 20 s           | **60 s**       |
-| Distancia al borde de un directo (`edgePieces`, ×2 s)          | 2 s          | 4 s           | 10 s           | 16 s           | 16 s           |
+| Distancia al borde de un directo (`edgePieces`, ×2 s)          | **6 s**      | **6 s**       | 10 s           | 16 s           | 16 s           |
 | Segmentos que espera un directo para arrancar (`startPieces`)  | 1            | 1             | 3              | 5              | 5              |
 | Lo que Emitir prepara por delante de una película (`burst`)    | **0 s**      | 3 s           | 8 s            | 15 s           | **60 s**       |
 | Reserva máxima de Ver yo local (`localMax` / `localMiB`)       | 3 s / 16 MiB | 12 s / 64 MiB | 25 s / 128 MiB | 45 s / 192 MiB | 60 s / 192 MiB |
@@ -41,7 +41,7 @@ La reserva de Ver yo con un archivo local se reduce sola cuando el bitrate es al
 
 Solo se elige a mano: Automático nunca lo usa. Es lo contrario de Máximo, para cuando el colchón es lo que da tirones.
 
-- **Cada reproductor guarda una sola pieza** (`maxBufferLength` = 2 s, lo que dura un fragmento) y en un directo se sitúa a una pieza del borde. HLS no permite menos: hls.js necesita al menos el fragmento que está reproduciendo.
+- **Cada reproductor guarda una sola pieza** (`maxBufferLength` = 2 s, lo que dura un fragmento). En un directo se sitúa, como en Corto, a tres piezas del borde (6 s), lo mínimo que pide HLS: a una pieza se quedaba sin vídeo cada vez que la fuente entregaba a golpes (ver «Fire TV: tirones con y sin búfer»).
 - **El servidor no se adelanta a la reproducción.** Emitir con una película no hace ráfaga inicial (`burst` = 0), y Ver yo no repone la reserva leyendo la fuente a ×1,25 (`refill` = 1): solo lee a velocidad real (`-re`). La reserva de Ver yo es de 3 s, el suelo de `localVodBufferSeconds`.
 - **Se oculta el medidor «Búfer N s»** en el panel y en el visor `/ver` (en el visor se oculta sin quitarlo del diseño para no mover el volumen). La barra de tiempo de Ver yo sigue mostrando lo cargado.
 - **La paciencia con la fuente es la de Corto** (reconexiones, silencio permitido, lista de televisores LG): no tiene que ver con el colchón.
@@ -184,6 +184,15 @@ Lo que se ve:
 - **El procesador lento no es el problema.** Con el procesador cuatro veces más lento se perdieron 2 fotogramas de 1201 como mucho; el cuello de botella es la red.
 - **El margen Largo evita la parada del corte de 5 s** en las tres calidades, pero cuesta unos 3 s más de arranque y, mientras se llena, algo más de tráfico (5,2 MB frente a 4,1 MB en los primeros 20 s; es un llenado único).
 - **Con margen Corto, el dispositivo sin límites paró más ante el mismo corte** (3,5 a 5,9 s) que el mínimo (1,9 a 2,5 s). El colchón medido en reposo fue de 0,2 a 2,6 s en el primero y de 3,2 a 3,7 s en el segundo. Es una sola ejecución y no se ha aislado la causa; sí indica que la potencia del dispositivo no predice cuánto colchón tiene, y por eso Automático sube de nivel según lo que le pasa a cada dispositivo.
+
+## Fire TV: tirones con y sin búfer (diciembre de 2026)
+
+Medido con el servidor compilado, AMD AMF y el visor del Fire TV (`/ver?tv=1&solo=1`) en Edge con el procesador 4 veces más lento y una red de 25 Mbit/s y 20 ms. El Fire TV real no se pudo usar: su depuración ADB no reconoce la clave de este equipo.
+
+- **Películas: la posición compartida iba pegada al final de la lista.** El reloj compartido iba 2 s por detrás de lo que FFmpeg decía tener, pero la última pieza no existe hasta que se cierra, así que lo publicado iba solo 1,3 a 1,9 s por delante de esa posición de media (Sin búfer, Corto y Automático), y a veces por detrás. Además, el visor empezaba a reproducir antes de que el reloj echara a andar y quedaba 3 a 4 s por delante de él, dentro de la tolerancia de 6 s, así que nadie lo devolvía. Resultado: el Fire TV nunca tenía más de 1 a 2 s cargados (mínimo 0,6 s) aunque el perfil pidiera 4 s, y cualquier bache de la Wi-Fi era un tirón. Se corrige en `StreamEngine`: la posición nunca se acerca a menos de `SHARED_LEAD` (6 s, las tres piezas que pide HLS) del final de lo publicado, la emisión de una película no se da por iniciada hasta que hay 6 s publicados, y todos los reproductores entran por la posición compartida (`#EXT-X-START`), no solo en Largo y Máximo. Lo publicado por delante pasó a 6,0 a 9,5 s (media 8,1) en todos los perfiles, y el visor con Corto pasó de 1,2 s cargados de media (mínimo 0,7) a 4,2 s (mínimo 3,7). El arranque de una película tarda unos segundos más.
+- **Directos: a una o dos piezas del borde.** Sin búfer se situaba a una pieza (2 s) y Corto/Automático a dos (4 s). Una fuente que entrega a golpes (una lista HLS con piezas de 6 s, habitual en IPTV) publica tres piezas de golpe y luego nada durante 6 s, así que el reproductor se quedaba sin vídeo antes de cada golpe: Sin búfer, 2 paradas por minuto y mínimo 0,1 s cargado. Ahora todos se sitúan al menos a tres piezas (6 s): 0 paradas y mínimo 1,1 s.
+- **Fire TV abriendo `/ver` a mano** recibía la interfaz completa del panel: su navegador (Silk) no se reconocía como televisor. Ahora se reconoce por el modelo (`AFT…`); las tabletas Fire (`KF…`) siguen con la interfaz completa.
+- **VLC en el Fire TV** (cuando está instalado se abre con `cast.m3u8`) no usa estos perfiles. Se beneficia de que la lista tenga siempre 6 s publicados por delante de la posición compartida y la lista principal la indica ahora también en Corto; no se ha comprobado con VLC si la respeta.
 
 ## Qué no se ha podido comprobar
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Search, Square, TvMinimalPlay } from 'lucide-react';
 import {
   CAST_QUALITIES,
+  heightLabel,
   type CastDevice,
   type CastState,
 } from '../../../../packages/shared/src/index.js';
@@ -259,8 +260,10 @@ export function CastPanel({
           <select value={quality} onChange={(event) => setQuality(Number(event.target.value))}>
             {CAST_QUALITIES.map((height) => (
               <option key={height} value={height}>
-                {height}p{height === 720 ? ' · recomendada' : ''}
+                {heightLabel(height)}
+                {height === 720 ? ' · recomendada' : ''}
                 {height === 1080 ? ' · no en Chromecast antiguos' : ''}
+                {height > 1080 ? ' · televisores 4K' : ''}
               </option>
             ))}
           </select>

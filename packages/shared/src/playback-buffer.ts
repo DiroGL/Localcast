@@ -23,7 +23,12 @@ export interface BufferPlan {
   ahead: number;
   /** The same for a film of a shared broadcast, which can be loaded further than a channel. */
   filmAhead: number;
-  /** Live: segments (2 s each) the player sits behind the edge, and segments to wait for. */
+  /**
+   * Live: segments (2 s each) the player sits behind the edge, and segments to wait for. Never
+   * under the three HLS asks for: a source that delivers in batches (an HLS source with 6 s
+   * pieces) publishes three of ours at once and then nothing for 6 s, and one or two pieces
+   * from the edge a player ran dry before each batch (measured: two stalls a minute).
+   */
   edgePieces: number;
   startPieces: number;
   /** Emitir with a film: seconds the encoder may read ahead when it starts or jumps. */
@@ -69,7 +74,7 @@ export const BUFFER_PLANS: Record<Exclude<BufferMode, 'auto'>, BufferPlan> = {
   none: {
     ahead: 2,
     filmAhead: 2,
-    edgePieces: 1,
+    edgePieces: 3,
     startPieces: 1,
     burst: 0,
     localMax: 3,
@@ -82,11 +87,11 @@ export const BUFFER_PLANS: Record<Exclude<BufferMode, 'auto'>, BufferPlan> = {
     stallSeconds: 25,
     legacyPieces: 6,
   },
-  // What Localcast did before there was a choice.
+  // What Localcast did before there was a choice, but three pieces from the edge instead of two.
   short: {
     ahead: 4,
     filmAhead: 4,
-    edgePieces: 2,
+    edgePieces: 3,
     startPieces: 1,
     burst: 3,
     localMax: 12,
@@ -126,6 +131,13 @@ export const BUFFER_PLANS: Record<Exclude<BufferMode, 'auto'>, BufferPlan> = {
  * (Chromecast, VLC, a television with a basic player). More and it would play ahead of the rest.
  */
 export const OWN_PLAYER_REACH = long.burst;
+
+/**
+ * Seconds of a shared film that are already published past the shared position, at least: the
+ * three pieces HLS asks a player to keep between itself and the end of a list. The position every
+ * device is sent to waits for them, so a device that follows it never reaches the end of the list.
+ */
+export const SHARED_LEAD = 6;
 
 /** What the server sends to the players: the plans in order, from the one to start with. */
 export interface BufferSetting {

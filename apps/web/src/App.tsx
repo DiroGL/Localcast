@@ -534,6 +534,16 @@ export function App() {
                   onError={(message) => announce(message, true)}
                 />
               )}
+              {live && status.stream.behind && (
+                <div className="notice error" role="alert" data-testid="encoder-behind">
+                  <AlertCircle size={16} />
+                  <span>
+                    Este equipo no codifica {status.stream.variants[0]?.name ?? 'esta calidad'} en
+                    tiempo real: los televisores reciben la imagen a tirones. Baja la resolución
+                    máxima en Ajustes o usa un codificador por GPU.
+                  </span>
+                </div>
+              )}
               {status.stream.phase === 'error' && (
                 <div className="notice error">
                   <AlertCircle size={16} />

@@ -48,18 +48,23 @@ export function makeVariants(probe: Probe, maxHeight: number): Variant[] {
       name: `${height}p`,
       height,
       width: Math.max(2, Math.floor(((probe.width / probe.height) * height) / 2) * 2),
+      // Fire TV decodes H.264 above 1080p at up to 30 fps and 20 Mbps (the peak is 1.15×).
       bitrate:
-        height >= 1080
-          ? 5500000
-          : height >= 720
-            ? 3000000
-            : height >= 576
-              ? 2000000
-              : height >= 480
-                ? 1400000
-                : height >= 360
-                  ? 800000
-                  : 400000,
+        height >= 2160
+          ? 14000000
+          : height >= 1440
+            ? 8000000
+            : height >= 1080
+              ? 5500000
+              : height >= 720
+                ? 3000000
+                : height >= 576
+                  ? 2000000
+                  : height >= 480
+                    ? 1400000
+                    : height >= 360
+                      ? 800000
+                      : 400000,
     }));
 }
 
@@ -192,6 +197,8 @@ export function buildHlsArgs(options: {
       );
   }
   const fps = Math.min(60, probe.fps);
+  // Above 1080p televisions decode H.264 at 30 fps at most (Fire TV: 4K at 30).
+  const rate = (variant: Variant) => (variant.height > 1080 ? Math.min(30, fps) : fps);
   const bitmap = probe.subtitleTracks?.find(
     (track) => track.index === options.subtitle && track.bitmap,
   );
@@ -218,7 +225,7 @@ export function buildHlsArgs(options: {
     const filters = variants.map((variant, i) =>
       sourceQuality
         ? `[v${i}]${local(variant)}[out${i}]`
-        : `[v${i}]scale=${variant.width}:${variant.height}:flags=lanczos,setsar=1,format=yuv420p,fps=${fps}[out${i}]`,
+        : `[v${i}]scale=${variant.width}:${variant.height}:flags=lanczos,setsar=1,format=yuv420p,fps=${rate(variant)}[out${i}]`,
     );
     if (variants.length > 1)
       filters.unshift(
@@ -264,9 +271,9 @@ export function buildHlsArgs(options: {
         `-bufsize:v:${i}`,
         String(variant.bitrate * 2),
         `-g:v:${i}`,
-        String(Math.round(fps * 2)),
+        String(Math.round(rate(variant) * 2)),
         `-keyint_min:v:${i}`,
-        String(Math.round(fps * 2)),
+        String(Math.round(rate(variant) * 2)),
         `-force_key_frames:v:${i}`,
         'expr:gte(t,n_forced*2)',
       );
@@ -283,7 +290,7 @@ export function buildHlsArgs(options: {
       if (encoder === 'h264_qsv') args.push(`-preset:v:${i}`, 'veryfast');
       // AMF otherwise labels every size level 4.2, which older receivers cannot play.
       if (encoder === 'h264_amf')
-        args.push(`-level:v:${i}`, String(h264Level(variant.width, variant.height, fps)));
+        args.push(`-level:v:${i}`, String(h264Level(variant.width, variant.height, rate(variant))));
     });
   }
   const audios = probe.audioTracks?.length

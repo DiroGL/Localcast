@@ -39,7 +39,34 @@ import {
   Download,
 } from 'lucide-react';
 import type { MediaInfo, AppStatus, Settings } from '../../../../packages/shared/src/index.js';
+import { EMIT_HEIGHTS, heightLabel } from '../../../../packages/shared/src/index.js';
 import { get, type Bootstrap } from '../lib/api.js';
+type EncodingResult = { encoder: string; speed: number; realtime: boolean; unsupported?: boolean };
+const ENCODER_NAMES: Record<string, string> = {
+  libx264: 'el procesador',
+  h264_nvenc: 'NVIDIA NVENC',
+  h264_qsv: 'Intel Quick Sync',
+  h264_amf: 'AMD AMF',
+};
+/** What Ajustes says about the encoder at a resolution above 1080p. */
+function encodingNote(
+  encoding: { key: string; result?: EncodingResult; error?: string } | null,
+  key: string,
+) {
+  const note =
+    'Solo se emite a esta resolución si la fuente la tiene (nunca se amplía). Los televisores la reciben a 30 imágenes por segundo como máximo.';
+  if (!encoding || encoding.key !== key) return note;
+  if (encoding.error) return `${note} No se pudo medir el codificador: ${encoding.error}`;
+  const result = encoding.result;
+  if (!result) return `${note} Midiendo si este equipo llega a tiempo real…`;
+  const name = ENCODER_NAMES[result.encoder] ?? result.encoder;
+  if (result.unsupported)
+    return `⚠ ${name} no admite esta resolución: la emisión se quedará en 1080p.`;
+  const speed = result.speed.toLocaleString('es-ES', { maximumFractionDigits: 2 });
+  return result.realtime
+    ? `${note} Este equipo la prepara a ${speed}× con ${name}: llega a tiempo real.`
+    : `⚠ Este equipo solo la prepara a ${speed}× con ${name}: no llega a tiempo real con margen y la emisión irá a tirones. Elige 1080p${result.encoder === 'libx264' ? ' o un codificador por GPU' : ''}.`;
+}
 export function SettingsPage({
   boot,
   media,
@@ -62,6 +89,12 @@ export function SettingsPage({
   onUploaded: (playlists: string[]) => void;
 }) {
   const [values, setValues] = useState(boot.settings);
+  /** Ajustes measures the encoder when a resolution above 1080p is chosen. */
+  const [encoding, setEncoding] = useState<{
+    key: string;
+    result?: EncodingResult;
+    error?: string;
+  } | null>(null);
   const [file, setFile] = useState(boot.stats.source ?? boot.playlists[0] ?? '');
   const [saving, setSaving] = useState(false);
   const [savingAdult, setSavingAdult] = useState(false);
@@ -160,6 +193,26 @@ export function SettingsPage({
   const active =
     !['idle', 'error'].includes(status.stream.phase) ||
     !['idle', 'error'].includes(status.local.phase);
+  useEffect(() => {
+    const key = `${values.maxHeight}:${values.encoder}`;
+    if (values.maxHeight <= 1080 || active || encoding?.key === key) return;
+    let current = true;
+    setEncoding({ key });
+    const timer = setTimeout(() => {
+      post<EncodingResult>('/api/encoder/check', {
+        maxHeight: values.maxHeight,
+        encoder: values.encoder,
+      })
+        .then((result) => current && setEncoding({ key, result }))
+        .catch((error: Error) => current && setEncoding({ key, error: error.message }));
+    }, 400);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+    // Only a new resolution or encoder is measured again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [values.maxHeight, values.encoder, active]);
   const save = async () => {
     setSaving(true);
     try {
@@ -462,12 +515,24 @@ export function SettingsPage({
                 value={values.maxHeight}
                 onChange={(e) => setValues({ ...values, maxHeight: Number(e.target.value) })}
               >
-                {[360, 480, 720, 1080].map((h) => (
+                {EMIT_HEIGHTS.map((h) => (
                   <option key={h} value={h}>
-                    {h}p{h === 720 ? ' · Equilibrada' : h === 1080 ? ' · Mayor exigencia' : ''}
+                    {heightLabel(h)}
+                    {h === 720
+                      ? ' · Equilibrada'
+                      : h === 1080
+                        ? ' · Mayor exigencia'
+                        : h > 1080
+                          ? ' · Solo si la fuente la tiene'
+                          : ''}
                   </option>
                 ))}
               </select>
+              {values.maxHeight > 1080 && (
+                <span className="field-note" role="status" data-testid="encoder-check">
+                  {encodingNote(encoding, `${values.maxHeight}:${values.encoder}`)}
+                </span>
+              )}
             </label>
             <label>
               Codificador

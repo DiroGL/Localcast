@@ -206,7 +206,7 @@ test('stopping while still connecting never loads video', async () => {
 test('invalid requests are refused before anything is contacted', async () => {
   const f = await setup();
   assert.throws(() => f.cast.start({ ...device, address: 'televisor.local' }), /^Error: E801/);
-  assert.throws(() => f.cast.start(device, 2160), /^Error: E801/);
+  assert.throws(() => f.cast.start(device, 1000), /^Error: E801/);
   f.source.reachable = false;
   assert.throws(() => f.cast.start(device), /^Error: E801/);
   Object.assign(f.source, { reachable: true, phase: 'idle', active: false, generation: null });

@@ -43,8 +43,10 @@
     hlsCallbacks = [],
     nextPoll = 0,
     failures = 0;
+  // A Fire TV names its model AFT… (AFTMM, AFTKA…), as in the server's televisionViewer.
   var isTV =
     /webos|web0s|netcast|smarttv|smart-tv|hbbtv|lg browser/i.test(navigator.userAgent || '') ||
+    /\bAFT[A-Z0-9]+\b/.test(navigator.userAgent || '') ||
     /(?:\?|&)tv=[12](?:&|$)/.test(window.location.search);
   var nativeHls = Boolean(
     video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL')
@@ -65,7 +67,7 @@
   // This device's margin against a bad connection. The server sends the profiles it allows; the
   // device starts at the first and rises one level when it stalls (same rules as the React player,
   // checked against them in tests/viewer-buffer.test.ts).
-  var SHORT_PLAN = { ahead: 4, edgePieces: 2, startPieces: 1, retries: 6, retryDelay: 8000 };
+  var SHORT_PLAN = { ahead: 4, edgePieces: 3, startPieces: 1, retries: 6, retryDelay: 8000 };
   var bufferLevel = 0,
     bufferChangedAt = Date.now(),
     bufferStalls = [],
@@ -435,7 +437,7 @@
           lowLatencyMode: false,
           maxLiveSyncPlaybackRate: 1,
           backBufferLength: 2,
-          liveSyncDurationCount: 2,
+          liveSyncDurationCount: 3,
           liveMaxLatencyDurationCount: Infinity,
           maxBufferLength: 4,
           maxMaxBufferLength: 4,

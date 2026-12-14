@@ -14,11 +14,13 @@ import type {
 import { mediaPaths, probe, type Probe } from './media.js';
 import { makeVariants, sourceVariant, limitedVariant, buildHlsArgs, LOCAL_HEIGHTS } from './hls.js';
 import { capture, redact } from './process.js';
-import { holdAhead, playbackStalled } from './progress.js';
+import { encoderTakes, pickEncoder } from './encoder-check.js';
+import { EncodingPace, encoderBehind, holdAhead, playbackStalled } from './progress.js';
 import {
   localVodBufferSeconds,
   serverPlan,
   OWN_PLAYER_REACH,
+  SHARED_LEAD,
 } from '../../shared/src/playback-buffer.js';
 import { mp4DecodeTime, mp4Timescale, removeMp4Edits, retimeMp4Fragment } from './mp4.js';
 import {
@@ -71,6 +73,10 @@ export class StreamEngine extends EventEmitter {
   /** Set when the broadcast must be clocked by video frames and held back by the engine. */
   private frameRate = 0;
   private encodingEnded = false;
+  /** Emitir: where the last whole piece of every list a player needs ends, in film seconds. */
+  private publishedUntil = 0;
+  /** Emitir: how fast the encoder goes while it is let run, to tell when it cannot keep up. */
+  private pace = new EncodingPace();
   private tick: NodeJS.Timeout | null = null;
   private clockAt = 0;
   private checking = false;
@@ -217,9 +223,10 @@ export class StreamEngine extends EventEmitter {
       const master = addSubtitleGroups(original, playback?.subtitleTracks ?? []);
       // EVENT playlists remain "live" until encoding ends. Give every rendition
       // the requested VOD start, so delayed audio never starts at the live edge.
-      // A shared film prepared far ahead needs it too, or a device would join up
-      // to a minute past everyone else.
-      if (!playback?.seekable || !(this.localOnly || this.farAhead())) return master;
+      // A shared film needs it too: a device that started at the end of the list
+      // would join past everyone else (up to a minute when prepared far ahead) and
+      // without the reserve kept behind that end.
+      if (!playback?.seekable) return master;
       let from = 0;
       if (!this.localOnly) {
         // The list slides: count from its first piece, each two seconds long.
@@ -394,40 +401,6 @@ export class StreamEngine extends EventEmitter {
         });
     }
   }
-  private async chooseEncoder(
-    setting: Encoder,
-    signal: AbortSignal,
-    sample: { width: number; height: number },
-  ): Promise<Encoder> {
-    if (setting !== 'auto') return setting;
-    for (const encoder of ['h264_nvenc', 'h264_qsv', 'h264_amf'] as Encoder[]) {
-      try {
-        await capture(
-          mediaPaths(this.root).ffmpeg,
-          [
-            '-v',
-            'error',
-            '-f',
-            'lavfi',
-            '-i',
-            `color=size=${sample.width}x${sample.height}:rate=1`,
-            '-frames:v',
-            '1',
-            '-c:v',
-            encoder,
-            '-f',
-            'null',
-            '-',
-          ],
-          { timeout: 5000, signal },
-        );
-        return encoder;
-      } catch {
-        if (signal.aborted) throw new Error('Operación cancelada.');
-      }
-    }
-    return 'libx264';
-  }
   async start(
     channel: PrivateChannel,
     settings: Settings,
@@ -442,6 +415,7 @@ export class StreamEngine extends EventEmitter {
     const { url: _url, userAgent: _agent, referer: _referer, ...safe } = channel;
     this.update({
       ...idleState(),
+      behind: false,
       phase: 'probing',
       channel: safe,
       message: 'Analizando la fuente seleccionada…',
@@ -491,6 +465,8 @@ export class StreamEngine extends EventEmitter {
     this.held = false;
     this.reserveHeld = false;
     this.encodingEnded = false;
+    this.publishedUntil = offset;
+    this.pace.reset();
     // FFmpeg's reported time follows the furthest subtitle cue, not the encoded video.
     this.frameRate =
       !this.localOnly &&
@@ -521,7 +497,18 @@ export class StreamEngine extends EventEmitter {
       ? 'libx264'
       : settings.encoder === 'auto' && options.encoder
         ? options.encoder
-        : await this.chooseEncoder(settings.encoder, signal, variants[variants.length - 1]);
+        : await pickEncoder(this.root, settings.encoder, variants[variants.length - 1], signal);
+    let note = '';
+    if (
+      !this.localOnly &&
+      variants[0].height > 1080 &&
+      encoder !== 'libx264' &&
+      !(await encoderTakes(this.root, encoder, variants[0], signal))
+    ) {
+      const wanted = variants[0].name;
+      variants = makeVariants(info, 1080);
+      note = ` La tarjeta gráfica no admite ${wanted}: se emite a ${variants[0].name}.`;
+    }
     if (this.localOnly && !copyVideo) {
       // The processor alone cannot convert more than 1080p in time.
       const limit = options.maxHeight ?? (encoder === 'libx264' ? 1080 : info.height);
@@ -590,6 +577,7 @@ export class StreamEngine extends EventEmitter {
       for (const line of lines) {
         if (this.frameRate && this.state.playback && line.startsWith('frame=')) {
           const encoded = offset + Number(line.slice(6)) / this.frameRate;
+          this.measurePace(encoded);
           if (Number.isFinite(encoded))
             this.state = {
               ...this.state,
@@ -600,14 +588,16 @@ export class StreamEngine extends EventEmitter {
             };
           if (this.state.phase === 'live') this.syncHold();
           // Unpaced it would run far ahead before going live, but holding it before the
-          // first pieces exist would keep it from ever getting there.
-          else if (encoded - offset >= 4) this.hold(true);
+          // pieces it waits for (SHARED_LEAD, plus the one being written) exist would keep it
+          // from ever getting there.
+          else if (encoded - offset >= SHARED_LEAD + 4) this.hold(true);
         }
         if (line.startsWith('out_time_us=')) {
           const outputTime = Number(line.slice(12));
           if (Number.isFinite(outputTime) && outputTime > lastOutputTime) {
             if (!this.localOnly) this.progressAt = performance.now();
             lastOutputTime = outputTime;
+            if (!this.frameRate) this.measurePace(offset + outputTime / 1_000_000);
             if (this.state.playback && !this.localOnly && !this.frameRate)
               this.state = {
                 ...this.state,
@@ -653,7 +643,14 @@ export class StreamEngine extends EventEmitter {
           stat(resolve(output, mediaStorageName('master.m3u8'))),
           ...variants.map((v) => stat(resolve(output, v.name, mediaStorageName('index.m3u8')))),
         ]);
-        if (ready.every((s) => s.size > 0)) {
+        if (
+          ready.every((s) => s.size > 0) &&
+          (!seekable ||
+            this.localOnly ||
+            // Started paused, nobody plays yet and the encoder is held at its short reserve.
+            options.paused ||
+            (await this.publishedFrom(output, variants, info.duration, offset)))
+        ) {
           if (!this.localOnly && info.subtitleTracks?.some((t) => t.supported && !t.bitmap))
             this.transportStart = await this.readTransportStart(output, variants[0].name);
           if (this.localOnly) {
@@ -707,7 +704,7 @@ export class StreamEngine extends EventEmitter {
     this.update({
       phase: 'live',
       startedAt: new Date().toISOString(),
-      message: 'Emisión compartida activa en las redes seleccionadas.',
+      message: `Emisión compartida activa en las redes seleccionadas.${note}`,
     });
     this.progressAt = performance.now();
     this.clockAt = performance.now();
@@ -739,6 +736,7 @@ export class StreamEngine extends EventEmitter {
     try {
       let bytes = 0;
       const mediaEnds: number[] = [];
+      const publishedEnds = new Map<string, number>();
       const requiredTracks = this.requiredMediaTracks();
       for (const directory of await readdir(output, { withFileTypes: true })) {
         if (!directory.isDirectory()) continue;
@@ -761,6 +759,11 @@ export class StreamEngine extends EventEmitter {
             clock.start +
               segments.reduce((end, segment) => Math.max(end, segment.start + segment.duration), 0),
           );
+        }
+        // The list slides: its first piece starts at sequence × 2 s of the broadcast.
+        if (!this.localOnly && requiredTracks.has(directory.name) && segments.length) {
+          const last = segments[segments.length - 1];
+          publishedEnds.set(directory.name, segments[0].sequence * 2 + last.start + last.duration);
         }
         const played = this.localOnly
           ? this.state.playback!.position - this.state.playback!.offset - 8
@@ -803,6 +806,21 @@ export class StreamEngine extends EventEmitter {
         );
         if (encodedUntil > playback.encodedUntil) this.progressAt = performance.now();
         this.state = { ...this.state, playback: { ...playback, encodedUntil } };
+      }
+      // Every video list must be there; an audio list only bounds it once FFmpeg has written it.
+      if (
+        !this.localOnly &&
+        this.state.playback &&
+        this.state.variants.every((variant) => publishedEnds.has(variant.name))
+      ) {
+        const playback = this.state.playback;
+        this.publishedUntil = Math.max(
+          this.publishedUntil,
+          Math.min(
+            playback.duration ?? Infinity,
+            playback.offset + Math.min(...publishedEnds.values()),
+          ),
+        );
       }
       if (bytes > 512 * 1024 * 1024)
         this.emit('ended', {
@@ -858,6 +876,34 @@ export class StreamEngine extends EventEmitter {
       this.emit('ended', { error: 'La fuente dejó de enviar datos. Emisión detenida.' });
     }
   }
+  /**
+   * Emitir with a film: whether SHARED_LEAD seconds are published in every video list. Devices join
+   * at the shared position, which only moves once that much lies ahead of it; joining earlier, they
+   * played on from the start while it waited and ended up at the end of the list.
+   */
+  private async publishedFrom(
+    output: string,
+    variants: { name: string }[],
+    duration: number | null,
+    offset: number,
+  ) {
+    const wanted = Math.min(SHARED_LEAD, Math.max(0, (duration ?? Infinity) - offset - 2));
+    const lengths = await Promise.all(
+      variants.map(async (variant) =>
+        playlistSegments(
+          publicPlaylist(
+            await readFile(
+              resolve(output, variant.name, mediaStorageName('index.m3u8')),
+              'utf8',
+            ).catch(() => ''),
+          ),
+        ).reduce((total, segment) => total + segment.duration, 0),
+      ),
+    );
+    if (Math.min(...lengths) < wanted) return false;
+    this.publishedUntil = offset + Math.min(...lengths);
+    return true;
+  }
   private requiredMediaTracks() {
     const tracks = new Set(this.state.variants.map((variant) => variant.name));
     const audio = this.state.playback?.audio;
@@ -882,10 +928,12 @@ export class StreamEngine extends EventEmitter {
       // changing the player's rate, its position, or the provider connection.
       this.reserveHeld = this.reserveHeld ? ahead > Math.max(1, target - 3) : ahead >= target + 2;
     } else if (this.frameRate && playback)
+      // Above what the shared position waits for (SHARED_LEAD past the last whole piece, up to
+      // a piece and a sweep behind the encoder), or both would wait for each other.
       this.reserveHeld = holdAhead(
         playback.encodedUntil - playback.position,
         this.reserveHeld,
-        Math.max(8, this.plan.burst),
+        Math.max(2 * SHARED_LEAD, this.plan.burst),
       );
     else this.reserveHeld = false;
     this.hold(Boolean(playback?.paused) || this.reserveHeld);
@@ -893,10 +941,17 @@ export class StreamEngine extends EventEmitter {
   private hold(value: boolean) {
     if (value === this.held || !this.child || this.encodingEnded) return;
     this.held = value;
+    this.pace.reset();
     this.progressAt = performance.now();
     if (process.platform === 'win32')
       this.child.stdin.write(value ? 'pause\n' : 'resume\n', () => {});
     else this.child.kill(value ? 'SIGSTOP' : 'SIGCONT');
+  }
+  private measurePace(encoded: number) {
+    if (this.localOnly || this.held || this.encodingEnded || this.state.phase !== 'live') return;
+    this.pace.sample(performance.now(), encoded);
+    const behind = encoderBehind(this.pace.rate(), Boolean(this.state.behind));
+    if (behind !== Boolean(this.state.behind)) this.update({ behind });
   }
   private advanceClock() {
     const now = performance.now(),
@@ -905,18 +960,27 @@ export class StreamEngine extends EventEmitter {
     const playback = this.state.playback;
     if (!playback || this.state.phase !== 'live') return;
     this.syncHold();
-    if (playback.seekable && !this.localOnly && !playback.paused)
+    if (playback.seekable && !this.localOnly && !playback.paused) {
+      // Every device is sent to this position, so it waits until SHARED_LEAD seconds past it are
+      // published. FFmpeg's time runs up to a piece ahead of the last whole one, and the 2 s once
+      // kept from it left followers at the end of the list. A source that never closes leaves its
+      // last piece unwritten, so near the end the old bound lets the broadcast finish.
+      const reach = this.encodingEnded
+        ? playback.encodedUntil
+        : playback.duration && playback.duration - playback.encodedUntil <= 1
+          ? playback.encodedUntil - 2
+          : Math.min(playback.encodedUntil - 2, this.publishedUntil - SHARED_LEAD);
+      const position = Math.min(
+        playback.duration ?? Infinity,
+        Math.max(playback.offset, reach),
+        playback.position + elapsed,
+      );
       this.state = {
         ...this.state,
-        playback: {
-          ...playback,
-          position: Math.min(
-            playback.duration ?? Infinity,
-            Math.max(playback.offset, playback.encodedUntil - (this.encodingEnded ? 0 : 2)),
-            playback.position + elapsed,
-          ),
-        },
+        // It waits rather than going back when the reach is briefly behind it.
+        playback: { ...playback, position: Math.max(playback.position, position) },
       };
+    }
     if (
       playback.seekable &&
       this.encodingEnded &&
