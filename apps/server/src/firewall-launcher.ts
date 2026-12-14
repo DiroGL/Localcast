@@ -6,6 +6,8 @@ export function launchFirewallHelper(
   session: string,
   signal: AbortSignal,
   stateRoot = root,
+  /** The panel's port, opened for LAN management. The helper accepts 3000 or 3050. */
+  managementPort = 3000,
 ) {
   return new Promise<void>((ready, reject) => {
     execFile(
@@ -26,6 +28,7 @@ export function launchFirewallHelper(
         session,
         '-StateRoot',
         stateRoot,
+        ...(managementPort === 3050 ? ['-ManagementPort', '3050'] : []),
       ],
       { windowsHide: true, timeout: 120000, signal, maxBuffer: 16384 },
       (error) => {

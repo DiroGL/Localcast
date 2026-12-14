@@ -89,7 +89,7 @@ const legacyHls = new LegacyHls(
 );
 engine.on('before-stop', () => legacyHls.stop());
 const firewall = new FirewallBridge(session, TEST_MODE, (signal) =>
-  launchFirewallHelper(ROOT, session, signal, dirname(DATA)),
+  launchFirewallHelper(ROOT, session, signal, dirname(DATA), ADMIN_PORT),
 );
 let settings = loadSettings();
 const assistant = new AssistantService(catalog, DATA, () => settings.hideAdult);

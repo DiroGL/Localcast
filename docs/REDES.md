@@ -4,11 +4,11 @@ El requisito actual permite perfiles Público, Privado y Dominio. Sustituye la r
 
 El arranque no solicita permisos de administrador. **Emitir / Emitir prueba** solicitan UAC para el auxiliar cuando aún no está conectado. Cancelar permite reintentar sin reiniciar; **Ver yo** funciona sin auxiliar. El permiso se reutiliza durante la sesión, pero el puerto de espectadores y la regla solo están activos durante la emisión. Detener mientras se espera el permiso impide que una aceptación tardía inicie la emisión.
 
-| Uso                      | Dirección                             | Puerto   |
-| ------------------------ | ------------------------------------- | -------- |
-| Administración           | Solo `127.0.0.1`                      | TCP 3000 |
-| Espectadores por LAN     | IPv4 de Ethernet o Wi-Fi seleccionada | TCP 3001 |
-| Espectadores por Hamachi | IPv4 de la interfaz Hamachi           | TCP 3001 |
+| Uso                      | Dirección                             | Puerto                                         |
+| ------------------------ | ------------------------------------- | ---------------------------------------------- |
+| Administración           | Solo `127.0.0.1`                      | TCP 3000 (3050 si otro programa ocupa el 3000) |
+| Espectadores por LAN     | IPv4 de Ethernet o Wi-Fi seleccionada | TCP 3001                                       |
+| Espectadores por Hamachi | IPv4 de la interfaz Hamachi           | TCP 3001                                       |
 
 En Ajustes se puede elegir una interfaz o **Todas mis redes**. Cada interfaz seleccionada tiene un servidor de espectadores y su propio enlace `/ver`, pero todos reciben una única ingesta y las mismas calidades generadas una vez.
 

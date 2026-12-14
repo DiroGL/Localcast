@@ -236,7 +236,7 @@ export function SettingsPage({
               setValues((current) => ({ ...current, managementLan: e.target.checked }))
             }
           />
-          Abrir el puerto 3000 de gestión en la LAN al emitir
+          Abrir el puerto {window.location.port || '3000'} de gestión en la LAN al emitir
         </label>
         <p className="field-note">
           Se cierra al detener la emisión. Solo permite equipos de la misma subred local; excluye

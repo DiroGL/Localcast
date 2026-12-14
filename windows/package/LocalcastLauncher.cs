@@ -131,7 +131,14 @@ internal static class LocalcastLauncher
                     }
                     Report("Guardando la instalacion y los accesos de Inicio...", -1);
                     WindowsIntegration.Install(state, application, Assembly.GetExecutingAssembly().Location, Package, WindowsIntegration.ProgramsRoot, true);
-                    Run(application, state, 3000, 3001, false);
+                    if (WindowsIntegration.HasOtherBuilds(state, application))
+                    {
+                        Report("Quitando la version anterior...", -1);
+                        WindowsIntegration.RemoveOtherBuilds(state, application);
+                    }
+                    int admin = FreePanelPort();
+                    if (admin != WindowsIntegration.PanelPorts[0]) File.WriteAllText(WindowsIntegration.PortMarker(state, admin), "");
+                    Run(application, state, admin, 3001, false);
                 }
                 finally { mutex.ReleaseMutex(); }
             }
@@ -147,14 +154,36 @@ internal static class LocalcastLauncher
 
     private static bool ReuseExisting()
     {
-        var health = TryGet("http://127.0.0.1:3000/api/health");
-        if (health == null) return false;
-        if (!health.ContainsKey("name") || Convert.ToString(health["name"]) != "localcast")
-            throw new Exception("El puerto 3000 esta ocupado por otro programa.");
-        if (!health.ContainsKey("buildId") || Convert.ToString(health["buildId"]) != Package.buildId)
-            throw new Exception("Localcast ya esta abierto con otra version. Cierralo antes de ejecutar esta version.");
-        OpenBrowser();
-        return true;
+        // A port nothing listens on is skipped without a request: on Windows a refused local
+        // connection takes about a second to be reported.
+        foreach (int port in WindowsIntegration.PanelPorts)
+        {
+            if (!WindowsIntegration.PortInUse(port)) continue;
+            var health = TryGet(WindowsIntegration.PanelUrl(port) + "/api/health");
+            if (health == null || !health.ContainsKey("name") || Convert.ToString(health["name"]) != "localcast") continue;
+            if (!health.ContainsKey("buildId") || Convert.ToString(health["buildId"]) != Package.buildId)
+                throw new Exception("Localcast ya esta abierto con otra version. Cierralo antes de ejecutar esta version.");
+            OpenBrowser(port);
+            return true;
+        }
+        return false;
+    }
+
+    // Another program on 3000 (another project's server, for example) moves the panel to 3050.
+    private static int FreePanelPort()
+    {
+        foreach (int port in WindowsIntegration.PanelPorts)
+            if (!WindowsIntegration.PortInUse(port)) return port;
+        throw new Exception("Los puertos 3000 y 3050 estan ocupados por otros programas. Cierra uno de ellos y vuelve a abrir Localcast.");
+    }
+
+    // "Quedan unos 12 s" once there is enough progress to estimate it.
+    private static string Remaining(DateTime started, long done, long total)
+    {
+        double elapsed = (DateTime.UtcNow - started).TotalSeconds;
+        if (done <= 0 || done >= total || elapsed < 1.5) return "";
+        int seconds = Math.Max(1, (int)Math.Ceiling(elapsed * (total - done) / done));
+        return seconds < 60 ? " Quedan unos " + seconds + " s." : " Quedan unos " + (int)Math.Ceiling(seconds / 60.0) + " min.";
     }
 
     private static void RequireEmpty(string directory)
@@ -182,13 +211,14 @@ internal static class LocalcastLauncher
     {
         long total = 0, checkedBytes = 0;
         foreach (var file in Package.files) total += file.size;
+        DateTime started = DateTime.UtcNow;
         Report("Comprobando archivos...", 0);
         foreach (var file in Package.files)
         {
             string path = SafePath(directory, file.path);
             if (!File.Exists(path) || new FileInfo(path).Length != file.size || Hash(path) != file.sha256) return false;
             checkedBytes += file.size;
-            Report("Comprobando archivos...", total == 0 ? 100 : (int)(checkedBytes * 100 / total));
+            Report("Comprobando archivos..." + Remaining(started, checkedBytes, total), total == 0 ? 100 : (int)(checkedBytes * 100 / total));
         }
         return true;
     }
@@ -203,6 +233,7 @@ internal static class LocalcastLauncher
         foreach (var file in Package.files) total += file.size;
         var buffer = new byte[131072];
         int previousPercent = -1;
+        DateTime started = DateTime.UtcNow;
         using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
         using (var archive = new ZipArchive(input, ZipArchiveMode.Read))
         {
@@ -222,7 +253,7 @@ internal static class LocalcastLauncher
                         int percent = total == 0 ? 100 : (int)Math.Min(100, written * 100 / total);
                         if (percent != previousPercent)
                         {
-                            Report("Extrayendo componentes (" + (written / 1048576) + " / " + (total / 1048576) + " MB)...", percent);
+                            Report("Extrayendo componentes (" + (written / 1048576) + " / " + (total / 1048576) + " MB)..." + Remaining(started, written, total), percent);
                             previousPercent = percent;
                         }
                     }
@@ -244,7 +275,8 @@ internal static class LocalcastLauncher
 
     private static Dictionary<string, object> TryGet(string url)
     {
-        try { return Get(url); } catch (WebException) { return null; }
+        // Another program on the port may answer with a page instead of JSON.
+        try { return Get(url); } catch (Exception) { return null; }
     }
 
     private static WebResponse Panel(string baseUrl)
@@ -264,10 +296,10 @@ internal static class LocalcastLauncher
         lock (LogGate) { try { File.AppendAllText(path, line + Environment.NewLine); } catch { } }
     }
 
-    private static void OpenBrowser()
+    private static void OpenBrowser(int port)
     {
         Report("Abriendo el navegador...", 100);
-        Process.Start(new ProcessStartInfo("http://127.0.0.1:3000") { UseShellExecute = true });
+        Process.Start(new ProcessStartInfo(WindowsIntegration.PanelUrl(port)) { UseShellExecute = true });
         if (Window != null) Window.BeginInvoke(new Action(delegate { Window.Hide(); }));
     }
 
@@ -290,11 +322,11 @@ internal static class LocalcastLauncher
         start.EnvironmentVariables["LOCALCAST_BUILD_ID"] = Package.buildId;
         start.EnvironmentVariables["LOCALCAST_SESSION_ID"] = Guid.NewGuid().ToString();
         start.EnvironmentVariables["LOCALCAST_AUTO_EXIT"] = "1";
+        start.EnvironmentVariables["LOCALCAST_ADMIN_PORT"] = admin.ToString();
+        start.EnvironmentVariables["LOCALCAST_VIEWER_PORT"] = viewer.ToString();
         if (smoke)
         {
             start.EnvironmentVariables["LOCALCAST_TEST"] = "1";
-            start.EnvironmentVariables["LOCALCAST_ADMIN_PORT"] = admin.ToString();
-            start.EnvironmentVariables["LOCALCAST_VIEWER_PORT"] = viewer.ToString();
             start.EnvironmentVariables["LOCALCAST_PANEL_GRACE_MS"] = "1000";
         }
         using (var job = new OwnedJob())
@@ -348,7 +380,7 @@ internal static class LocalcastLauncher
             }
             else
             {
-                OpenBrowser();
+                OpenBrowser(admin);
                 server.WaitForExit();
                 if (server.ExitCode != 0 && !File.Exists(Path.Combine(state, "uninstalling"))) throw new Exception("Localcast se cerro por un error. Registro: " + errorLog);
             }

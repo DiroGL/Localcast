@@ -7,7 +7,7 @@ Localcast comprueba **una sola vez, al iniciarse**, si hay una versión más nue
 1. Unos segundos después de arrancar (para no retrasar el catálogo), el servidor pregunta a GitHub por la última Release.
 2. Si su número es mayor que el de la versión instalada, el panel muestra el aviso **«Hay una versión nueva de Localcast»** con **Descargar** y **Más tarde**. Con «Más tarde» no vuelve a avisar hasta el siguiente inicio.
 3. **Descargar** trae `Localcast.exe` de la Release, con barra de progreso, y lo guarda en `runtime\updates\`.
-4. Cuando está lista, **Instalar y reiniciar** cierra Localcast y abre el instalador nuevo. Las listas, los favoritos y los ajustes se conservan, porque viven fuera de la compilación (`%LOCALAPPDATA%\Localcast\data`).
+4. Cuando está lista, **Instalar y reiniciar** cierra Localcast y abre el instalador nuevo. Las listas, los favoritos y los ajustes se conservan, porque viven fuera de la compilación (`%LOCALAPPDATA%\Localcast\data`). La ventana del instalador muestra el progreso y el tiempo que falta, y al terminar elimina las carpetas de componentes de las versiones anteriores (`app\<compilación>`), no los datos.
 
 Sin conexión, sin Releases publicadas o con la versión al día, no se muestra nada.
 

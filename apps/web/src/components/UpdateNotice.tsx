@@ -92,7 +92,8 @@ export function UpdateNotice({ token }: { token: string }) {
     downloading: `${state.progress} %`,
     ready:
       'Localcast se cerrará y se abrirá de nuevo. Tus listas y ajustes se conservan. No debe haber ninguna emisión ni reproducción en curso.',
-    installing: 'Localcast se reiniciará en unos segundos.',
+    installing:
+      'Localcast se cerrará y en unos segundos aparecerá una ventana con el progreso y el tiempo que falta. Al terminar se quita la versión anterior y se abre el panel de nuevo.',
     error: state.error,
   }[phase as 'available'];
   return (

@@ -23,6 +23,7 @@ foreach ($definition in $ast.FindAll({ param($node) $node -is [Management.Automa
 # Keep simulated failures out of the running application's diagnostic log.
 $rootPath = Join-Path $rootPath '.cache\mock-firewall-test-no-log'
 $port = 3001
+$ManagementPort = 3000
 $ruleName = 'Localcast-Test-OwnRule'
 $guardRuleName = $ruleName + '-Untrusted'
 $managementRuleName = $ruleName + '-Management'
@@ -121,6 +122,14 @@ if ($management.LocalAddress.Count -ne 1 -or $management.LocalAddress[0] -ne '19
 if ($management.RemoteAddress.Count -ne 1 -or $management.RemoteAddress[0] -ne '192.168.7.0/24') { throw 'Management must stay in the LAN subnet.' }
 Close-EmissionRule
 Assert-Closed
+# Another program held 3000, so the panel moved to 3050: management follows it.
+$ManagementPort = 3050
+$script:createdRules = @{}
+Open-EmissionRule 'all' $true
+if ($script:createdRules[$managementRuleName].LocalPort -ne 3050) { throw 'Management did not follow the panel to 3050.' }
+Close-EmissionRule
+Assert-Closed
+$ManagementPort = 3000
 $script:createdRules = @{}
 Open-EmissionRule 'all' $false
 if ($script:createdRules.ContainsKey($managementRuleName)) { throw 'Disabled management opened a rule.' }

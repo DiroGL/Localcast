@@ -55,7 +55,7 @@ Si la lista activa tiene un enlace guardado, Localcast la descarga y actualiza *
 
 ## Permisos y red
 
-El panel siempre está disponible en `127.0.0.1:3000`. Al emitir también abre el **TCP 3000** de gestión en las interfaces LAN privadas seleccionadas, limitado a su subred y excluyendo interfaces identificadas como Hamachi/VPN. Puedes desactivarlo en **Ajustes → Gestión desde la red local** y pulsar **Guardar** antes de emitir. El acceso de espectadores utiliza el **TCP 3001** en cada IPv4 seleccionada. Ambos accesos de red se cierran al detener la emisión. Basta el aviso de permisos de Windows; no hay una confirmación adicional dentro de la aplicación. El puerto 3000 sirve para administrar; para ver se utiliza `/ver` en el puerto 3001.
+El panel está disponible en `127.0.0.1:3000`; si otro programa ya ocupa ese puerto, Localcast utiliza el `3050` y abre el navegador ahí. Al emitir también abre ese mismo puerto **TCP** de gestión en las interfaces LAN privadas seleccionadas, limitado a su subred y excluyendo interfaces identificadas como Hamachi/VPN. Puedes desactivarlo en **Ajustes → Gestión desde la red local** y pulsar **Guardar** antes de emitir. El acceso de espectadores utiliza el **TCP 3001** en cada IPv4 seleccionada. Ambos accesos de red se cierran al detener la emisión. Basta el aviso de permisos de Windows; no hay una confirmación adicional dentro de la aplicación. El puerto del panel (3000 o 3050) sirve para administrar; para ver se utiliza `/ver` en el puerto 3001.
 
 Node.js, FFmpeg y el navegador funcionan con permisos normales. Al pulsar **Emitir** o **Emitir prueba**, se solicita UAC si el auxiliar aún no está conectado. El auxiliar PowerShell elevado gestiona su propia regla temporal para el puerto 3001, con perfil **Any**, limitada a las direcciones, interfaces y subredes seleccionadas y al ejecutable de Node.js. La regla se retira al finalizar. El auxiliar permanece disponible hasta cerrar la aplicación para no repetir UAC entre emisiones, con el puerto cerrado cuando no se emite. No se instala como servicio permanente, no se guardan contraseñas de Windows y no se abren puertos en el router.
 
@@ -139,7 +139,7 @@ En pruebas, el apagado al cerrar el panel está desactivado por defecto para per
 - **Hamachi no aparece:** actívalo antes de emitir y recarga el panel. En Ajustes selecciona Todas mis redes o la interfaz Hamachi.
 - **Puerto 3001 cerrado:** es normal cuando no hay emisión. Selecciona contenido o usa Emitir prueba y espera a que el panel muestre los enlaces.
 - **Perfil Público:** está admitido. No se necesita cambiar el perfil de la red.
-- **No se abre el panel:** comprueba `runtime/logs/server-error.log` y que el puerto 3000 esté libre.
+- **No se abre el panel:** comprueba `runtime/logs/server-error.log` y que el puerto 3000 o el 3050 esté libre. Si otro programa ocupa el 3000, el panel se abre en el 3050; si ocupan los dos, Localcast lo indica.
 - **No se puede emitir:** comprueba que las herramientas aparezcan disponibles, que la fuente funcione y que la configuración del proveedor permita recibirla.
 - **Codificación por debajo de 1× o cortes:** reduce la resolución máxima o utiliza Automático. La CPU/GPU debe producir vídeo a velocidad de reproducción.
 - **Otros dispositivos no conectan:** comprueba que usen el enlace correcto de LAN o Hamachi, que Hamachi esté en línea y que no sea una Wi-Fi de invitados con aislamiento entre clientes. Una regla explícita de bloqueo de Windows o del antivirus puede impedir la conexión incluso con una autorización de Localcast.
