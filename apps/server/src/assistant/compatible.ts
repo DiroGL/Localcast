@@ -40,10 +40,10 @@ export class CompatibleAssistant {
     signal.throwIfAborted();
     const system =
       ASSISTANT_SYSTEM +
-      '\nDevuelve un objeto JSON con action, query, category y when. No uses Markdown.';
+      '\nDevuelve un objeto JSON con action, query, category, when y answer. No uses Markdown.';
     const claude = provider === 'claude';
     const payload = claude
-      ? { model, system, max_tokens: 600, messages: [{ role: 'user', content: text }] }
+      ? { model, system, max_tokens: 1200, messages: [{ role: 'user', content: text }] }
       : {
           model,
           messages: [
@@ -51,7 +51,7 @@ export class CompatibleAssistant {
             { role: 'user', content: text },
           ],
           response_format: { type: 'json_object' },
-          ...(provider === 'openai' ? { max_completion_tokens: 1200 } : { max_tokens: 600 }),
+          ...(provider === 'openai' ? { max_completion_tokens: 1200 } : { max_tokens: 1200 }),
         };
     let response: Response;
     try {

@@ -94,7 +94,7 @@ test.afterAll(async () => {
   }
 });
 
-test('assistant searches locally under broadcast, rejects unrelated questions and works at 320px', async ({
+test('assistant searches locally under broadcast, explains how to enable general answers and works at 320px', async ({
   page,
   request,
 }) => {
@@ -120,11 +120,7 @@ test('assistant searches locally under broadcast, rejects unrelated questions an
   expect(boot.status.local.phase).toBe('idle');
   await assistant.getByLabel('Pregunta al asistente').fill('Cuál es la capital de Francia');
   await assistant.getByLabel('Pregunta al asistente').press('Enter');
-  await expect(
-    assistant.getByText(
-      'Solo puedo ayudarte con el catálogo, la programación y el uso de Localcast.',
-    ),
-  ).toBeVisible();
+  await expect(assistant.getByText(/Para preguntas generales/)).toBeVisible();
   await assistant.getByRole('button', { name: 'Configurar asistente' }).click();
   await expect(assistant.getByRole('link', { name: /Obtener mi clave/ })).toHaveAttribute(
     'href',
@@ -152,13 +148,21 @@ test('assistant searches locally under broadcast, rejects unrelated questions an
   expect(unauthorised.status()).toBe(403);
 });
 
-test('Chrome adapter activation, restricted intent and cancellation use the same local resolver', async ({
+test('Chrome adapter activation, general answers and cancellation use the same local resolver', async ({
   page,
 }) => {
   await page.addInitScript(() => {
     let active = 0;
     const session = () => ({
       async prompt(text: string) {
+        if (text.includes('Francia'))
+          return JSON.stringify({
+            action: 'outside',
+            answer: 'París.',
+            query: '',
+            category: '',
+            when: 'now',
+          });
         if (text.includes('lento'))
           return new Promise((_r, reject) => setTimeout(() => reject(new Error('too slow')), 2000));
         return JSON.stringify({
@@ -196,6 +200,9 @@ test('Chrome adapter activation, restricted intent and cancellation use the same
   await assistant.getByLabel('Pregunta al asistente').fill('Busca Matrix');
   await assistant.getByLabel('Pregunta al asistente').press('Enter');
   await expect(assistant.getByText('1 coincidencia en tu catálogo.')).toBeVisible();
+  await assistant.getByLabel('Pregunta al asistente').fill('Capital de Francia');
+  await assistant.getByLabel('Pregunta al asistente').press('Enter');
+  await expect(assistant.getByText('París.')).toBeVisible();
   await assistant.getByLabel('Pregunta al asistente').fill('Busca lento');
   await assistant.getByLabel('Pregunta al asistente').press('Enter');
   await assistant.getByRole('button', { name: 'Cancelar', exact: true }).click();

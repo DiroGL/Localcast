@@ -152,6 +152,7 @@ test('the active remote playlist refreshes once per server start, independently 
     await settled();
     const failed = await boot();
     expect(failed.status.importError).toContain('No se pudo actualizar la lista al iniciar');
+    expect(failed.status.importError).toContain('E712');
     expect(failed.stats.importedAt).toBe(successful.stats.importedAt);
     expect(await readFile(file, 'utf8')).toBe(playlist('Segunda apertura'));
     page = await context.newPage();

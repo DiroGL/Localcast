@@ -12,6 +12,7 @@ import {
 import type { Channel, LibraryItem } from '../../../../packages/shared/src/index.js';
 import {
   question,
+  catalogOverview,
   type AssistantMode,
   type AssistantReply,
   type AssistantStatus,
@@ -243,7 +244,13 @@ export function AssistantPanel({
         throw new Error('La biblioteca o el modo han cambiado. Repite la consulta.');
       }
       const intent =
-        fresh.mode === 'chrome' ? await chrome.current.interpret(q, signal) : undefined;
+        fresh.mode === 'chrome' && !catalogOverview(q) && chrome.current.ready()
+          ? await chrome.current.interpret(q, signal).catch(() => {
+              signal.throwIfAborted();
+              setNotice('Chrome no pudo interpretar la pregunta. He usado la búsqueda básica.');
+              return undefined;
+            })
+          : undefined;
       const context = turns.at(-1)?.reply.cards;
       const contextId = context?.length === 1 ? context[0].item.id : undefined;
       const reply = await api<AssistantReply>(
@@ -377,7 +384,10 @@ export function AssistantPanel({
           </label>
           {configure && (
             <div className="assistant-settings">
-              <p>Elige cómo interpretar tus preguntas.</p>
+              <p>
+                Elige una IA para responder preguntas generales o usa la búsqueda básica para
+                consultar tu catálogo.
+              </p>
               <button disabled={working} onClick={() => switchMode('basic')}>
                 Usar búsqueda básica
               </button>
@@ -615,8 +625,8 @@ export function AssistantPanel({
           <div className="assistant-history" ref={history} role="log" aria-label="Conversación">
             {!turns.length && (
               <p className="assistant-empty">
-                Pregunta por tu catálogo o programación. Por ejemplo: «Busca Matrix» o «¿Qué ponen
-                ahora en La 1?».
+                Prueba «Analiza mi catálogo» o «Recomiéndame películas de acción». Con IA también
+                puedes preguntar sobre cualquier tema.
               </p>
             )}
             {renderTurns(turns.slice(-1))}
@@ -644,7 +654,7 @@ export function AssistantPanel({
               maxLength={2000}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="¿Qué quieres ver?"
+              placeholder="Pregunta por tu catálogo o cualquier otro tema"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();

@@ -26,6 +26,9 @@ Los avisos usan E y tres cifras, con una explicación breve y genérica. No atri
 | E804                      | Chromecast: rechazó o no pudo reproducir la emisión.                               |
 | E805 / E806               | Fire TV: sin conexión ADB / falta aceptar la depuración en el televisor.           |
 | E807                      | Fire TV: apagado o en reposo; no se le envía ni se le enciende.                    |
+| E711 / E712               | Descarga de lista fallida / enlace o contenido M3U no válido. |
+| E713 / E714 / E715        | Lista demasiado grande / archivo bloqueado / importación en curso. |
+| E901 / E902 / E903        | Acceso al modelo / catálogo modificado / respuesta de IA no válida. |
 
 ## Recuperación
 

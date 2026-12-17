@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, rename, open, readFile, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pipeline } from 'node:stream/promises';
 import { parsePlaylist } from '../../../packages/catalog/src/m3u.js';
 
@@ -23,6 +24,8 @@ function downloadUrl(value: string) {
     throw new Error('Utiliza un enlace sin usuario ni contraseña delante del servidor.');
   return url;
 }
+
+class TemporaryDownloadError extends Error {}
 
 export class PlaylistStore {
   constructor(
@@ -88,7 +91,14 @@ export class PlaylistStore {
 
   async refresh(filename: string, cancellation?: AbortSignal) {
     const link = await this.source(filename);
-    return link === null ? filename : this.fetchPlaylist(link, cancellation, filename);
+    if (link === null) return filename;
+    try {
+      return await this.fetchPlaylist(link, cancellation, filename);
+    } catch (error) {
+      if (!(error instanceof TemporaryDownloadError) || cancellation?.aborted) throw error;
+      await delay(1200, undefined, { signal: cancellation });
+      return this.fetchPlaylist(link, cancellation, filename);
+    }
   }
 
   private async fetchPlaylist(link: string, cancellation?: AbortSignal, filename?: string) {
@@ -101,7 +111,7 @@ export class PlaylistStore {
       ...(cancellation ? [cancellation] : []),
     ]);
     const connectionError = () =>
-      new Error(
+      new (timeout.aborted || cancellation?.aborted ? Error : TemporaryDownloadError)(
         timeout.aborted
           ? 'La descarga ha superado los 5 minutos. Vuelve a intentarlo.'
           : cancellation?.aborted
@@ -128,8 +138,13 @@ export class PlaylistStore {
           url = downloadUrl(next);
           continue;
         }
-        if (!response.ok)
-          throw new Error(`No se pudo descargar la lista (HTTP ${response.status}).`);
+        if (!response.ok) {
+          await response.body?.cancel();
+          const Failure = [408, 500, 502, 503, 504].includes(response.status)
+            ? TemporaryDownloadError
+            : Error;
+          throw new Failure(`No se pudo descargar la lista (HTTP ${response.status}).`);
+        }
         if (Number(response.headers.get('content-length') ?? 0) > MAX_PLAYLIST_BYTES)
           throw new Error('La lista supera el máximo de 512 MB.');
         if (!response.body) throw new Error('El servidor ha devuelto una lista vacía.');
@@ -166,7 +181,7 @@ export class PlaylistStore {
   private async receive(source: AsyncIterable<Uint8Array>, filename: string) {
     await mkdir(this.uploadedRoot, { recursive: true });
     const destination = this.uploadedPath(filename);
-    const temporary = destination + '.tmp';
+    const temporary = destination + '.' + randomUUID() + '.tmp';
     try {
       async function* bounded() {
         let bytes = 0;
@@ -196,7 +211,19 @@ export class PlaylistStore {
           'La lista no contiene entradas HTTP/HTTPS válidas. Se conserva el catálogo anterior.',
         );
       // Publish only after a complete upload and validation; partial files never appear in the UI.
-      await rename(temporary, destination);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await rename(temporary, destination);
+          break;
+        } catch (error) {
+          if (
+            attempt >= 4 ||
+            !['EPERM', 'EBUSY'].includes((error as NodeJS.ErrnoException).code || '')
+          )
+            throw error;
+          await delay(100 * (attempt + 1));
+        }
+      }
       return filename;
     } finally {
       await rm(temporary, { force: true });

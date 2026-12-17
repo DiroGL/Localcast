@@ -9,7 +9,8 @@ import {
 import {
   asksExternal,
   asksRating,
-  channelWebRequest,
+  catalogOverview,
+  recommends,
   basicIntent,
   normalized,
   question,
@@ -288,20 +289,72 @@ export class AssistantService {
     try {
       let intent: AssistantIntent;
       const localIntent = basicIntent(text);
-      if (localIntent.action === 'guide' || (channelWebRequest(text) && !asksRating(text)))
+      if (catalogOverview(text)) {
+        const hide = this.hideAdult();
+        const stats = this.catalog.stats(hide);
+        const groups = this.catalog
+          .groups(hide)
+          .filter((group) => !localIntent.category || group.category === localIntent.category)
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 5)
+          .map((g) => `${g.name} (${g.count})`);
+        const { tv, movies, series } = stats.categories;
+        return {
+          text:
+            `Tu catálogo tiene ${tv} ${tv === 1 ? 'canal' : 'canales'}, ${movies} ${movies === 1 ? 'película' : 'películas'} y ${series} ${series === 1 ? 'serie' : 'series'} con ${stats.episodes} ${stats.episodes === 1 ? 'episodio' : 'episodios'}. Favoritos: ${stats.favorites}. Grupos: ${stats.groups}.` +
+            (groups.length
+              ? ' Grupos más grandes' +
+                (localIntent.category ? ' de la categoría consultada' : '') +
+                ': ' +
+                groups.join(', ') +
+                '.'
+              : ''),
+          cards: [],
+        };
+      }
+      try {
+        if (
+          (localIntent.action === 'guide' &&
+            /\b(echan|ponen|emiten|partidos?|catch up|epg|que hay|programacion de|guia de|horario de|a que hora)\b/.test(
+              normalized(text),
+            )) ||
+          (this.mode === 'chrome' && !value.intent)
+        )
+          intent = localIntent;
+        else if (this.mode === 'chrome') intent = validateIntent(value.intent);
+        else if (this.mode === 'gemini') {
+          const key = await this.credentials.get();
+          if (!key) throw new Error('Conecta Gemini o selecciona Búsqueda básica.');
+          intent = await this.cloud(key, combined, (model) =>
+            this.gemini.interpret(key, model, text, combined),
+          );
+        } else if (isCloudProvider(this.mode)) {
+          const key = await this.stores.get(this.mode)!.get();
+          if (!key) throw new Error('Conecta la clave de ese proveedor.');
+          intent = await this.compatible.interpret(this.mode, key, this.model, text, combined);
+        } else intent = localIntent;
+      } catch (error) {
+        combined.throwIfAborted();
+        if (!['count', 'favorites', 'series', 'search', 'guide'].includes(localIntent.action))
+          throw error;
         intent = localIntent;
-      else if (this.mode === 'chrome') intent = validateIntent(value.intent);
-      else if (this.mode === 'gemini') {
-        const key = await this.credentials.get();
-        if (!key) throw new Error('Conecta Gemini o selecciona Búsqueda básica.');
-        intent = await this.cloud(key, combined, (model) =>
-          this.gemini.interpret(key, model, text, combined),
-        );
-      } else if (isCloudProvider(this.mode)) {
-        const key = await this.stores.get(this.mode)!.get();
-        if (!key) throw new Error('Conecta la clave de ese proveedor.');
-        intent = await this.compatible.interpret(this.mode, key, this.model, text, combined);
-      } else intent = basicIntent(text);
+      }
+      if (
+        recommends(text) &&
+        (intent.category ||
+          localIntent.category ||
+          /\b(que puedo ver|que me recomiendas ver|algo para ver|catalogo)\b/.test(
+            normalized(text),
+          )) &&
+        !asksRating(text)
+      ) {
+        intent = {
+          ...intent,
+          action: 'search',
+          category: intent.category || localIntent.category || 'movies',
+          query: intent.query || localIntent.query,
+        };
+      }
       if (intent.action === 'outside' && text.trim().length <= 200) {
         const exact = this.catalog.library({
           query: cleanContentTitle(text),
@@ -315,15 +368,13 @@ export class AssistantService {
       // An explicit external score request must not be downgraded to a provider score.
       if (asksExternal(text) && localIntent.action === 'external')
         intent = { ...intent, action: 'external', query: intent.query || localIntent.query };
-      if (intent.action === 'external' && !asksExternal(text))
-        intent = { ...intent, action: 'outside' };
-      if (intent.action === 'rating' && !asksRating(text))
-        intent = { ...intent, action: 'outside' };
+      if (intent.action === 'external' && !asksExternal(text)) intent = localIntent;
+      if (intent.action === 'rating' && !asksRating(text)) intent = localIntent;
       // The interpreter classifies semantic media questions. Do not override it with
       // a vocabulary allowlist: valid titles, teams and phrasings are open-ended.
       // Guide/media questions can be identified semantically by any configured
       // interpreter; they do not need the exact words "Internet" or "programación".
-      if (intent.action === 'outside' && localIntent.action === 'content_info')
+      if (intent.action === 'outside' && !intent.answer?.trim() && localIntent.action !== 'outside')
         intent = localIntent;
       if (
         /^(esa|esta|la serie|la pelicula|ella|ese|este|la segunda temporada)$/i.test(
@@ -365,12 +416,16 @@ export class AssistantService {
   ): Promise<AssistantReply> {
     if (intent.action === 'outside')
       return {
-        text: 'Solo puedo ayudarte con el catálogo, la programación y el uso de Localcast.',
+        text:
+          intent.answer?.trim() ||
+          (this.mode === 'basic' || this.mode === 'chrome'
+            ? 'Para preguntas generales, activa la IA de Chrome o conecta un proveedor en Configurar asistente. La búsqueda básica consulta tu catálogo.'
+            : 'El modelo no ha devuelto una respuesta. Prueba otra conexión en Configurar asistente.'),
         cards: [],
       };
     if (intent.action === 'help')
       return {
-        text: 'Busca títulos, consulta temporadas, favoritos o programación. Ver yo reproduce en este equipo; Emitir comparte con tu red. Las valoraciones solo se consultan cuando las pides.',
+        text: 'Prueba «Analiza mi catálogo», «Busca Matrix» o «Qué ponen en La 1». Con una IA activa puedes preguntar sobre cualquier tema. Ver yo reproduce en este equipo y Emitir comparte con tu red.',
         cards: [],
       };
     if (intent.action === 'guide') {
@@ -392,8 +447,41 @@ export class AssistantService {
           : 'No aparece en la guía disponible. Actualízala por canal o selecciona Gemini para buscar en Internet; puede faltar cobertura o programación actual/futura.',
       };
     }
-    if (intent.action === 'content_info')
-      return this.contentWebSearch(original, 'info', intent.when, signal);
+    if (intent.action === 'content_info') {
+      const match =
+        intent.query &&
+        preferExactTitle(this.catalog, {
+          query: intent.query,
+          hideAdult: this.hideAdult(),
+          category: intent.category || undefined,
+          combineFilters: true,
+          page,
+          limit: 5,
+        });
+      const cards = match ? match.items.map((item) => ({ item })) : [];
+      const wantsWeb = /\b(internet|web|google|plataforma|estreno|horario)\b/.test(
+        normalized(original),
+      );
+      const local = cards.length
+        ? `En tu catálogo: ${cards.map((c) => c.item.name).join(', ')}.`
+        : '';
+      if (
+        !wantsWeb &&
+        (intent.answer?.trim() || (local && /\bdonde (puedo )?ver\b/.test(normalized(original))))
+      )
+        return {
+          text: [local, intent.answer?.trim()].filter(Boolean).join(' '),
+          cards,
+          total: (match && match.total) || undefined,
+        };
+      const web = await this.contentWebSearch(original, 'info', intent.when, signal);
+      return {
+        ...web,
+        text: [local, web.text].filter(Boolean).join(' '),
+        cards,
+        total: (match && match.total) || undefined,
+      };
+    }
     if (intent.action === 'channel_info' || intent.action === 'web_guide') {
       const resolved = identifyContent(this.catalog, {
         query: intent.query,
@@ -462,22 +550,27 @@ export class AssistantService {
       query,
       category: intent.category || (intent.action === 'series' ? 'series' : undefined),
       hideAdult: this.hideAdult(),
-      favorites: intent.action === 'favorites',
+      sort: recommends(original) ? 'year' : undefined,
+      favorites:
+        intent.action === 'favorites' ||
+        (intent.action === 'count' && /\bfavorit[oa]s?\b/.test(normalized(original))),
       combineFilters: true,
       year: yearMatch ? Number(yearMatch[0]) : undefined,
       page,
       limit: 5,
     };
+    const recommendation = recommends(original) && intent.action === 'search';
     const broadSearch =
       intent.action === 'search' &&
       /^(?:busca(?:me|r)?|muestrame|muestra)\b/.test(normalized(original)) &&
       cleanContentTitle(original) === original.trim();
-    const library = broadSearch
-      ? this.catalog.library(lookup)
-      : preferExactTitle(this.catalog, lookup);
+    const library =
+      broadSearch || recommendation
+        ? this.catalog.library(lookup)
+        : preferExactTitle(this.catalog, lookup);
     if (intent.action === 'count')
       return {
-        text: `${library.total} contenidos en tu catálogo para esa consulta. Las series se cuentan como títulos, no como episodios.`,
+        text: `Hay ${library.total} ${library.total === 1 ? 'resultado' : 'resultados'} en tu catálogo. Las series se cuentan por título.`,
         cards: [],
         total: library.total,
       };
@@ -489,6 +582,12 @@ export class AssistantService {
         text: 'No encuentro coincidencias en tu catálogo. Prueba el título o el nombre del canal.',
         cards: [],
         total: 0,
+      };
+    if (recommendation)
+      return {
+        text: `Encontré ${library.total} ${library.total === 1 ? 'opción' : 'opciones'} en tu catálogo. ${library.items.map((i) => i.name).join(', ')}.`,
+        cards,
+        total: library.total,
       };
     if (intent.action === 'series') {
       const resolved = identifyContent(this.catalog, {
@@ -835,6 +934,7 @@ export class AssistantService {
       if (this.stopped) throw new Error('El asistente no está disponible.');
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
+    signal.throwIfAborted();
     if (this.mutation || this.stopped) throw new Error('El asistente no está disponible.');
     if (revision !== this.revision()) throw new Error('La biblioteca ha cambiado.');
     if (typeof query !== 'string' || query.length > 100)

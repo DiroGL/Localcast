@@ -1,3 +1,4 @@
+import { describeError } from '../../../packages/shared/src/errors.js';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { writeFile, stat, rm } from 'node:fs/promises';
@@ -522,14 +523,14 @@ async function initializeCatalog() {
     if (!filename) return;
 
     let refreshed = false;
-    let refreshFailed = false;
+    let refreshError = '';
     try {
       if ((await playlistStore.source(filename)) !== null) {
         await playlistStore.refresh(filename, startupCancellation.signal);
         refreshed = true;
       }
-    } catch {
-      refreshFailed = true;
+    } catch (error) {
+      refreshError = describeError(error);
     }
     if (shuttingDown) return;
     const file = await stat(playlistStore.path(filename));
@@ -539,9 +540,8 @@ async function initializeCatalog() {
       catalog.getMeta('fingerprint') !== `${file.size}:${file.mtimeMs}`
     )
       await importCatalog(filename);
-    if (refreshFailed)
-      importError =
-        'No se pudo actualizar la lista al iniciar. Puedes usar el catálogo guardado y reintentar en Actualizar catálogo.';
+    if (refreshError)
+      importError = `No se pudo actualizar la lista al iniciar. ${refreshError} Puedes usar el catálogo guardado y reintentar en Actualizar catálogo.`;
   } catch {
     if (!shuttingDown)
       importError = 'No se pudo preparar la lista al iniciar. Se conserva el catálogo guardado.';

@@ -51,7 +51,7 @@ La opción **Descargar e importar** acepta enlaces HTTP/HTTPS de hasta 65.536 ca
 
 No necesitas cambiar el perfil de Windows a Privado. La regla de emisión funciona en todos los perfiles, sin alterar el perfil de ninguna interfaz.
 
-Si la lista activa tiene un enlace guardado, Localcast la descarga y actualiza **una vez al arrancar la aplicación**. Abrir otra pestaña o recargar el navegador no inicia otra descarga. Si falla, puedes seguir usando el catálogo guardado y reintentar con **Actualizar catálogo**. Las demás listas guardadas no se descargan al iniciar.
+Si la lista activa tiene un enlace guardado, Localcast la descarga y actualiza **al arrancar la aplicación**. Si la conexión se interrumpe o el servidor devuelve un fallo temporal, reintenta una vez. Abrir otra pestaña o recargar el navegador no inicia otra descarga. Si falla, puedes seguir usando el catálogo guardado y reintentar con **Actualizar catálogo**. Las demás listas guardadas no se descargan al iniciar.
 
 ## Permisos y red
 
@@ -102,7 +102,7 @@ FFmpeg se ejecuta dentro de un trabajo de Windows supervisado por un pequeño ej
 
 ## Organización y desarrollo
 
-El **Asistente**, debajo de **Tu emisión**, busca títulos, cuenta contenidos y consulta series/favoritos sin configuración. Su engranaje permite activar la IA local de Chrome si es compatible o conectar una clave propia de Gemini. La guía se guarda localmente y se actualiza en segundo plano cuando supera una hora o al pulsar Actualizar; abrir la guía solo lee la copia local. Las valoraciones se consultan solo al pedirlas; las búsquedas de notas en Google también requieren una petición explícita y Gemini conectado. Consulta [configuración, ejemplos y límites](docs/ASISTENTE.md).
+El **Asistente**, debajo de **Tu emisión**, busca títulos, resume el catálogo y consulta series y favoritos sin configuración. Prueba «Analiza mi catálogo» o «Recomiéndame películas de acción». Para preguntas generales, activa la IA de Chrome o elige un proveedor conectado. Su engranaje permite activar la IA local de Chrome si es compatible o conectar una clave propia de Gemini. La guía se guarda localmente y se actualiza en segundo plano cuando supera una hora o al pulsar Actualizar; abrir la guía solo lee la copia local. Las valoraciones se consultan solo al pedirlas; las búsquedas de notas en Google también requieren una petición explícita y Gemini conectado. Consulta [configuración, ejemplos y límites](docs/ASISTENTE.md).
 
 Para continuar el trabajo con otro agente, empieza por [el contexto resumido del proyecto](docs/CONTEXTO_AGENTE.md). Todos los documentos están ordenados por tema en [el índice de la documentación](docs/README.md).
 

@@ -280,3 +280,26 @@ test('cancelling a download during transfer removes the incomplete file', async 
     await f.close();
   }
 });
+test('refresh retries a temporary outage and ignores stale partial files', async () => {
+  const f = await fixture();
+  let calls = 0;
+  const server = await remote((_req, res) => {
+    calls++;
+    if (calls === 2) {
+      res.writeHead(503);
+      res.end();
+      return;
+    }
+    res.end(calls === 1 ? content : content.replace('prueba', 'reemplazo'));
+  });
+  try {
+    const name = await f.store.download(server.url + '/test');
+    await writeFile(f.store.path(name) + '.tmp', 'unfinished');
+    await f.store.refresh(name);
+    assert.equal(calls, 3);
+    assert.match(await readFile(f.store.path(name), 'utf8'), /reemplazo/);
+  } finally {
+    await server.close();
+    await f.close();
+  }
+});
