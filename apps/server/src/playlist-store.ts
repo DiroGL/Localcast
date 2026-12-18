@@ -4,6 +4,11 @@ import { basename, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import http from 'node:http';
+import https from 'node:https';
 import { parsePlaylist } from '../../../packages/catalog/src/m3u.js';
 
 export const MAX_PLAYLIST_BYTES = 512 * 1024 * 1024;
@@ -26,6 +31,72 @@ function downloadUrl(value: string) {
 }
 
 class TemporaryDownloadError extends Error {}
+
+const LOCAL_ADDRESS = /^(127\.|0\.0\.0\.0$)|^::1?$/;
+const PRIVATE_ADDRESS =
+  /^(127\.|10\.|0\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+
+// Some networks answer 127.0.0.1 for a provider's domain at DNS level. Only in that case,
+// ask a public DNS-over-HTTPS resolver (by IP, so it needs no DNS) and connect to the real address.
+async function blockedLocally(host: string) {
+  if (isIP(host)) return false;
+  const addresses = await lookup(host, { all: true }).catch(() => []);
+  return addresses.length > 0 && addresses.every((a) => LOCAL_ADDRESS.test(a.address));
+}
+
+async function resolveOverHttps(host: string, signal: AbortSignal) {
+  for (const server of ['1.1.1.1', '8.8.8.8']) {
+    try {
+      const reply = await fetch(
+        `https://${server}/dns-query?name=${encodeURIComponent(host)}&type=A`,
+        {
+          headers: { accept: 'application/dns-json' },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        },
+      );
+      if (!reply.ok) continue;
+      const body = (await reply.json()) as { Answer?: { type: number; data: string }[] };
+      const address = body.Answer?.find(
+        (a) => a.type === 1 && isIP(a.data) === 4 && !PRIVATE_ADDRESS.test(a.data),
+      )?.data;
+      if (address) return address;
+    } catch {
+      // try the next resolver
+    }
+  }
+  return null;
+}
+
+function requestAt(url: URL, address: string, signal: AbortSignal) {
+  return new Promise<Response>((resolveResponse, reject) => {
+    const transport = url.protocol === 'https:' ? https : http;
+    const request = transport.request(
+      url,
+      {
+        method: 'GET',
+        signal,
+        // Same client identity as the regular download: providers behind Cloudflare reject requests without it.
+        headers: { 'user-agent': 'node', accept: '*/*' },
+        // Connect to the resolved address; TLS keeps validating the certificate for the real host name.
+        lookup: (_host: string, options: { all?: boolean }, callback: Function) =>
+          options.all ? callback(null, [{ address, family: 4 }]) : callback(null, address, 4),
+      },
+      (incoming) => {
+        const headers = new Headers();
+        for (let i = 0; i < incoming.rawHeaders.length; i += 2)
+          headers.append(incoming.rawHeaders[i], incoming.rawHeaders[i + 1]);
+        resolveResponse(
+          new Response(Readable.toWeb(incoming) as ReadableStream, {
+            status: incoming.statusCode ?? 502,
+            headers,
+          }),
+        );
+      },
+    );
+    request.once('error', reject);
+    request.end();
+  });
+}
 
 export class PlaylistStore {
   constructor(
@@ -110,18 +181,31 @@ export class PlaylistStore {
       timeout,
       ...(cancellation ? [cancellation] : []),
     ]);
+    let blockedByDns = false;
     const connectionError = () =>
-      new (timeout.aborted || cancellation?.aborted ? Error : TemporaryDownloadError)(
+      new (timeout.aborted || cancellation?.aborted || blockedByDns
+        ? Error
+        : TemporaryDownloadError)(
         timeout.aborted
           ? 'La descarga ha superado los 5 minutos. Vuelve a intentarlo.'
           : cancellation?.aborted
             ? 'Se ha cancelado la descarga de la lista.'
-            : 'No se pudo descargar la lista. Comprueba el enlace y la conexión.',
+            : blockedByDns
+              ? 'Tu DNS devuelve una dirección local para el servidor de la lista: está bloqueado y no se pudo resolver por otra vía. Cambia el DNS del equipo (p. ej. 1.1.1.1) y vuelve a intentarlo.'
+              : 'No se pudo descargar la lista. Comprueba el enlace y la conexión.',
       );
     try {
       for (let redirects = 0; ; redirects++) {
-        const response = await fetch(url, { redirect: 'manual', signal }).catch(() => {
+        const response = await fetch(url, { redirect: 'manual', signal }).catch(async () => {
           // Provider URLs may contain credentials: never return fetch errors or the URL.
+          if (!signal.aborted && (await blockedLocally(url.hostname))) {
+            const address = await resolveOverHttps(url.hostname, signal);
+            if (address)
+              return requestAt(url, address, signal).catch(() => {
+                throw connectionError();
+              });
+            blockedByDns = true;
+          }
           throw connectionError();
         });
         if ([301, 302, 303, 307, 308].includes(response.status)) {
