@@ -1,3 +1,4 @@
+import { discover } from './portal-api.js';
 import { describeError } from '../../../packages/shared/src/errors.js';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -772,9 +773,10 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         });
       else if (path === '/api/status') json(res, status());
       else if (path === '/api/update') json(res, updater.state());
-      else if (path === '/api/playlists/source')
-        json(res, { url: await playlistStore.source(url.searchParams.get('filename') ?? '') });
-      else if (path === '/api/uninstall/status')
+      else if (path === '/api/playlists/source') {
+        const source = await playlistStore.details(url.searchParams.get('filename') ?? '');
+        json(res, { url: source?.url ?? null, api: source?.api });
+      } else if (path === '/api/uninstall/status')
         json(res, browserCleanup ?? { id: null, done: false });
       else if (path === '/api/viewer-diagnostics')
         json(
@@ -848,7 +850,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         if (path === '/api/playlists/download') {
           const input = await body(req, 512 * 1024);
           if (typeof input.url !== 'string') throw new Error('Pega el enlace de la lista M3U.');
-          saved = await playlistStore.download(input.url);
+          saved = await playlistStore.download(input.url, undefined, input.api);
         } else {
           saved = await playlistStore.upload(req, filename);
         }
@@ -861,7 +863,9 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       return;
     }
     const input = await body(req);
-    if (path === '/api/uninstall/prepare') {
+    if (path === '/api/playlists/portals') {
+      json(res, { origins: await discover(input.endpoint) });
+    } else if (path === '/api/uninstall/prepare') {
       if (typeof input.id !== 'string' || !/^[a-f0-9]{32}$/.test(input.id))
         throw new Error('Identificador de desinstalación no válido.');
       browserCleanup = { id: input.id, done: false };
@@ -876,7 +880,11 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       uploading = true;
       broadcast();
       try {
-        const filename = await playlistStore.refresh(String(input.filename ?? ''));
+        const filename = await playlistStore.refresh(
+          String(input.filename ?? ''),
+          undefined,
+          input.api,
+        );
         await importCatalog(filename);
         json(res, { ok: true }, 202);
       } finally {

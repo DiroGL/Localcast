@@ -67,6 +67,7 @@ function encodingNote(
     ? `${note} Este equipo la prepara a ${speed}× con ${name}: llega a tiempo real.`
     : `⚠ Este equipo solo la prepara a ${speed}× con ${name}: no llega a tiempo real con margen y la emisión irá a tirones. Elige 1080p${result.encoder === 'libx264' ? ' o un codificador por GPU' : ''}.`;
 }
+type PortalConfig = { endpoint: string; approved: string[] };
 export function SettingsPage({
   boot,
   media,
@@ -102,9 +103,16 @@ export function SettingsPage({
   const [refreshing, setRefreshing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [link, setLink] = useState('');
+  const [endpoint, setEndpoint] = useState('');
+  const [origins, setOrigins] = useState<string[]>([]);
+  const [approved, setApproved] = useState<string[]>([]);
+  const [checking, setChecking] = useState(false);
+  const api = endpoint.trim() ? { endpoint: endpoint.trim(), approved } : null;
+  const needsApproval = !!api && !approved.length;
   const [savedSource, setSavedSource] = useState<{
     filename: string;
     url: string | null;
+    api?: PortalConfig;
     error?: string;
   } | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -115,15 +123,22 @@ export function SettingsPage({
   }, [boot.stats.source]);
   useEffect(() => {
     setLink('');
+    setEndpoint('');
+    setOrigins([]);
+    setApproved([]);
+    setSavedSource(null);
     if (!file) return;
     const controller = new AbortController();
-    void get<{ url: string | null }>(
+    void get<{ url: string | null; api?: PortalConfig }>(
       `/api/playlists/source?filename=${encodeURIComponent(file)}`,
       controller.signal,
     )
-      .then(({ url }) => {
+      .then(({ url, api }) => {
         if (controller.signal.aborted) return;
-        setSavedSource({ filename: file, url });
+        setSavedSource({ filename: file, url, api });
+        setEndpoint(api?.endpoint ?? '');
+        setOrigins(api?.approved ?? []);
+        setApproved(api?.approved ?? []);
         setLink(url ?? '');
       })
       .catch((error: Error) => {
@@ -135,6 +150,20 @@ export function SettingsPage({
   const selectedSource = savedSource?.filename === file ? savedSource : null;
   const sourceLoading = Boolean(file) && !selectedSource;
   const linkIsSaved = selectedSource?.url != null && link.trim() === selectedSource.url;
+  const checkPortals = async () => {
+    setChecking(true);
+    try {
+      const result = await post<{ origins: string[] }>('/api/playlists/portals', {
+        endpoint: endpoint.trim(),
+      });
+      setOrigins(result.origins);
+      setApproved((current) => current.filter((origin) => result.origins.includes(origin)));
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  };
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
     event.target.value = '';
@@ -167,6 +196,8 @@ export function SettingsPage({
     event.preventDefault();
     if (
       !link.trim() ||
+      checking ||
+      needsApproval ||
       linkIsSaved ||
       sourceLoading ||
       uploading ||
@@ -179,7 +210,7 @@ export function SettingsPage({
     try {
       const result = await post<{ filename: string; playlists: string[] }>(
         '/api/playlists/download',
-        { url: link.trim() },
+        { url: link.trim(), api },
       );
       setFile(result.filename);
       onUploaded(result.playlists);
@@ -189,7 +220,7 @@ export function SettingsPage({
       setDownloading(false);
     }
   };
-  const importingList = uploading || downloading || updating || status.importing;
+  const importingList = checking || uploading || downloading || updating || status.importing;
   const active =
     !['idle', 'error'].includes(status.stream.phase) ||
     !['idle', 'error'].includes(status.local.phase);
@@ -256,7 +287,8 @@ export function SettingsPage({
   const reimport = async () => {
     setUpdating(true);
     try {
-      await post('/api/import', { filename: file });
+      await post('/api/import', { filename: file, ...(linkIsSaved ? { api } : {}) });
+      if (linkIsSaved) setSavedSource({ filename: file, url: link.trim(), api: api ?? undefined });
     } catch (e) {
       onError((e as Error).message);
     } finally {
@@ -416,7 +448,10 @@ export function SettingsPage({
             id="playlist-link"
             rows={2}
             value={link}
-            onChange={(event) => setLink(event.target.value)}
+            onChange={(event) => {
+              setLink(event.target.value);
+              setApproved([]);
+            }}
             placeholder="https://servidor.com/lista…"
             maxLength={65536}
             autoComplete="off"
@@ -426,10 +461,77 @@ export function SettingsPage({
             disabled={importingList || sourceLoading}
             aria-describedby="playlist-link-note"
           />
+          <label htmlFor="api-servidor">API-servidor (opcional)</label>
+          <textarea
+            id="api-servidor"
+            rows={1}
+            value={endpoint}
+            onChange={(event) => {
+              setEndpoint(event.target.value);
+              setOrigins([]);
+              setApproved([]);
+            }}
+            placeholder="https://proveedor.example/configuracion.json"
+            maxLength={4096}
+            autoComplete="off"
+            spellCheck={false}
+            inputMode="url"
+            disabled={importingList || sourceLoading}
+            aria-describedby="portal-note"
+          />
+          <p className="field-note" id="portal-note">
+            Introduce la URL HTTPS que devuelve los portales en JSON. La consulta no incluye el
+            enlace M3U. Deja el campo vacío para usar solo tu enlace.
+          </p>
+          {api && (
+            <>
+              <button
+                type="button"
+                className="secondary compact"
+                onClick={() => void checkPortals()}
+                disabled={importingList || sourceLoading}
+              >
+                {checking ? 'Consultando…' : 'Consultar portales'}
+              </button>
+              {origins.length > 0 && (
+                <fieldset className="portal-choices">
+                  <legend>Portales de confianza</legend>
+                  <p className="field-note">
+                    Los portales que marques recibirán la ruta y las credenciales de tu enlace M3U.
+                    Verifica cada dirección con tu proveedor.
+                  </p>
+                  {origins.map((origin) => (
+                    <label key={origin}>
+                      <input
+                        type="checkbox"
+                        checked={approved.includes(origin)}
+                        disabled={importingList}
+                        onChange={(event) =>
+                          setApproved(
+                            event.target.checked
+                              ? [...approved, origin]
+                              : approved.filter((o) => o !== origin),
+                          )
+                        }
+                      />
+                      {origin}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+            </>
+          )}
+          {linkIsSaved && JSON.stringify(api) !== JSON.stringify(selectedSource?.api ?? null) && (
+            <p className="field-note" role="status">
+              Pulsa «Actualizar catálogo» para guardar los cambios de API-servidor en esta lista.
+            </p>
+          )}
           <button
             type="submit"
             className="secondary compact"
-            disabled={!link.trim() || linkIsSaved || sourceLoading || importingList}
+            disabled={
+              needsApproval || !link.trim() || linkIsSaved || sourceLoading || importingList
+            }
           >
             {downloading ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}
             {downloading ? 'Descargando lista…' : 'Descargar e importar'}
@@ -458,7 +560,7 @@ export function SettingsPage({
           </span>
           <button
             className="secondary compact"
-            disabled={!file || importingList}
+            disabled={!file || importingList || sourceLoading || (linkIsSaved && needsApproval)}
             title={updating || status.importing ? 'Actualizando catálogo' : 'Actualizar catálogo'}
             aria-label={
               updating || status.importing ? 'Actualizando catálogo' : 'Actualizar catálogo'

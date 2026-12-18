@@ -1,3 +1,4 @@
+import { portalConfig, resolvePortals, type PortalConfig, type PortalCache } from './portal-api.js';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, rename, open, readFile, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
@@ -5,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pipeline } from 'node:stream/promises';
 import { parsePlaylist } from '../../../packages/catalog/src/m3u.js';
+
+type Source = { url: string; api?: PortalConfig; cache?: PortalCache };
 
 export const MAX_PLAYLIST_BYTES = 512 * 1024 * 1024;
 export const MAX_PLAYLIST_URL_LENGTH = 65536;
@@ -57,28 +60,40 @@ export class PlaylistStore {
     return resolve(this.uploadedRoot, name);
   }
 
-  async download(link: string, cancellation?: AbortSignal) {
-    const filename = await this.fetchPlaylist(link, cancellation);
-    const destination = this.uploadedPath(filename);
-    const metadata = destination + '.source.json';
-    const temporary = metadata + '.tmp';
+  async download(link: string, cancellation?: AbortSignal, api?: unknown) {
+    const source: Source = { url: link.trim(), api: portalConfig(api) };
+    const filename = await this.retrieve(source, cancellation);
     try {
-      await writeFile(temporary, JSON.stringify({ url: link.trim() }), { mode: 0o600, flag: 'wx' });
-      await rename(temporary, metadata);
+      await this.saveSource(filename, source);
       return filename;
+    } catch (error) {
+      await rm(this.uploadedPath(filename), { force: true });
+      throw error;
+    }
+  }
+
+  private async saveSource(filename: string, source: Source) {
+    const metadata = this.uploadedPath(filename) + '.source.json';
+    const temporary = metadata + '.' + randomUUID() + '.tmp';
+    try {
+      await writeFile(temporary, JSON.stringify(source), { mode: 0o600, flag: 'wx' });
+      await rename(temporary, metadata);
     } catch {
-      await rm(destination, { force: true });
       throw new Error('No se pudo guardar el enlace de la lista. Vuelve a intentarlo.');
     } finally {
       await rm(temporary, { force: true });
     }
   }
 
-  async source(filename: string): Promise<string | null> {
+  async source(filename: string) {
+    return (await this.details(filename))?.url ?? null;
+  }
+
+  async details(filename: string): Promise<Source | null> {
     const destination = this.uploadedPath(filename);
     // Original files and local uploads have no remote source and are only reimported.
     if (!existsSync(destination)) return null;
-    let source: { url: string };
+    let source: Source;
     try {
       source = JSON.parse(await readFile(destination + '.source.json', 'utf8'));
       if (!source || typeof source.url !== 'string') throw new Error();
@@ -86,12 +101,43 @@ export class PlaylistStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw new Error('No se pudo leer el enlace guardado de esta lista.');
     }
-    return source.url;
+    return { ...source, api: portalConfig(source.api) };
   }
 
-  async refresh(filename: string, cancellation?: AbortSignal) {
-    const link = await this.source(filename);
-    if (link === null) return filename;
+  async refresh(filename: string, cancellation?: AbortSignal, api?: unknown) {
+    const source = await this.details(filename);
+    if (!source) return filename;
+    if (api !== undefined) {
+      const updated = portalConfig(api);
+      if (updated?.endpoint !== source.api?.endpoint) delete source.cache;
+      source.api = updated;
+    }
+    const result = await this.retrieve(source, cancellation, filename);
+    if (source.api || api !== undefined) await this.saveSource(filename, source);
+    return result;
+  }
+
+  private async retrieve(source: Source, cancellation?: AbortSignal, filename?: string) {
+    const link = source.url;
+    if (source.api) {
+      const original = downloadUrl(link);
+      if (original.protocol !== 'https:')
+        throw new Error('Usa un enlace M3U HTTPS con API-servidor.');
+      const { cache, origins } = await resolvePortals(source.api, source.cache, cancellation);
+      source.cache = cache;
+      const candidates = [...new Set([...origins, original.origin])];
+      for (const origin of candidates) {
+        cancellation?.throwIfAborted();
+        const target = origin + original.pathname + original.search;
+        try {
+          return await this.fetchPlaylist(target, cancellation, filename, true);
+        } catch (error) {
+          if (!(error instanceof TemporaryDownloadError) || origin === candidates.at(-1))
+            throw error;
+        }
+      }
+    }
+    if (!filename) return this.fetchPlaylist(link, cancellation);
     try {
       return await this.fetchPlaylist(link, cancellation, filename);
     } catch (error) {
@@ -101,7 +147,12 @@ export class PlaylistStore {
     }
   }
 
-  private async fetchPlaylist(link: string, cancellation?: AbortSignal, filename?: string) {
+  private async fetchPlaylist(
+    link: string,
+    cancellation?: AbortSignal,
+    filename?: string,
+    portable = false,
+  ) {
     let url = downloadUrl(link.trim());
     const controller = new AbortController();
     const timeout = AbortSignal.timeout(5 * 60 * 1000);
@@ -120,10 +171,14 @@ export class PlaylistStore {
       );
     try {
       for (let redirects = 0; ; redirects++) {
-        const response = await fetch(url, { redirect: 'manual', signal }).catch(() => {
-          // Provider URLs may contain credentials: never return fetch errors or the URL.
-          throw connectionError();
-        });
+        // Limit the wait for headers without cutting short a large playlist transfer.
+        const deadline = portable ? setTimeout(() => controller.abort(), 15000) : undefined;
+        const response = await fetch(url, { redirect: 'manual', signal })
+          .catch(() => {
+            // Provider URLs may contain credentials: never return fetch errors or the URL.
+            throw connectionError();
+          })
+          .finally(() => clearTimeout(deadline));
         if ([301, 302, 303, 307, 308].includes(response.status)) {
           await response.body?.cancel();
           if (redirects >= 5) throw new Error('El enlace tiene demasiadas redirecciones.');
@@ -135,6 +190,10 @@ export class PlaylistStore {
           } catch {
             throw new Error('El servidor ha devuelto una redirección no válida.');
           }
+          if (portable && new URL(next).origin !== url.origin)
+            throw new TemporaryDownloadError(
+              'El portal intentó redirigir la lista a otro servidor.',
+            );
           url = downloadUrl(next);
           continue;
         }

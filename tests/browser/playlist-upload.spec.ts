@@ -7,6 +7,7 @@ import { mockCatalogImages } from './images.js';
 test('a local M3U can be selected, validated and imported without replacing the original file', async ({
   page,
   request,
+  baseURL,
 }) => {
   await expect
     .poll(async () => (await (await request.get('/api/status')).json()).importing)
@@ -31,7 +32,9 @@ test('a local M3U can be selected, validated and imported without replacing the 
       mimeType: 'application/octet-stream',
       buffer: Buffer.from('#EXTM3U\nNo hay entradas válidas'),
     });
-    await expect(page.getByRole('status')).toContainText('Se conserva el catálogo anterior');
+    await expect(page.getByRole('status')).toContainText(
+      'E712 · La descarga no contiene una lista M3U válida.',
+    );
     const unchanged = await (await request.get('/api/bootstrap')).json();
     expect(unchanged.stats.source).toBe(before.stats.source);
     expect(unchanged.stats.total).toBe(before.stats.total);
@@ -57,7 +60,7 @@ test('a local M3U can be selected, validated and imported without replacing the 
     const boot = await (await request.get('/api/bootstrap')).json();
     expect(boot.stats.total).toBe(1);
     expect(boot.stats.source).toBe(saved);
-    expect(boot.playlists).toContain(before.stats.source);
+    if (before.stats.source) expect(boot.playlists).toContain(before.stats.source);
     expect(boot.status.stream.phase).toBe('idle');
     expect(boot.status.local.phase).toBe('idle');
   } finally {
@@ -70,7 +73,7 @@ test('a local M3U can be selected, validated and imported without replacing the 
         .toBe(false);
     }
     if (saved) {
-      const folder = resolve('runtime/test-3110/data/playlists');
+      const folder = resolve(`runtime/test-${new URL(baseURL!).port}/data/playlists`);
       const file = resolve(folder, saved);
       if (!file.startsWith(folder + sep)) throw new Error('Unsafe test path');
       await rm(file, { force: true });
@@ -81,6 +84,7 @@ test('a local M3U can be selected, validated and imported without replacing the 
 test('a long M3U link downloads on the server and imports automatically, preserving the catalog on failure', async ({
   page,
   request,
+  baseURL,
 }) => {
   await expect
     .poll(async () => (await (await request.get('/api/status')).json()).importing)
@@ -115,7 +119,9 @@ test('a long M3U link downloads on the server and imports automatically, preserv
     await expect(button).toBeDisabled();
     await input.fill(base + '/invalid');
     await button.click();
-    await expect(page.getByRole('status')).toContainText('Se conserva el catálogo anterior');
+    await expect(page.getByRole('status')).toContainText(
+      'E712 · La descarga no contiene una lista M3U válida.',
+    );
     const unchanged = await (await request.get('/api/bootstrap')).json();
     expect(unchanged.stats.source).toBe(before.stats.source);
     expect(unchanged.stats.total).toBe(before.stats.total);
@@ -201,7 +207,9 @@ test('a long M3U link downloads on the server and imports automatically, preserv
       (r) => r.url().endsWith('/api/import') && r.status() === 202,
     );
     await page.getByRole('button', { name: 'Actualizar catálogo', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Actualizando…', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Actualizando catálogo', exact: true }),
+    ).toBeVisible();
     await expect.poll(() => pending !== undefined).toBe(true);
     expect(received.filter((url) => url === query)).toHaveLength(2);
     const updatedName = 'Película nueva tras actualizar el enlace';
@@ -212,7 +220,7 @@ test('a long M3U link downloads on the server and imports automatically, preserv
       .poll(async () => (await (await request.get('/api/status')).json()).importing)
       .toBe(false);
     await expect(page.getByLabel('Archivo de origen')).toHaveValue(saved);
-    const file = resolve('runtime/test-3110/data/playlists', saved);
+    const file = resolve(`runtime/test-${new URL(baseURL!).port}/data/playlists`, saved);
     expect(await readFile(file, 'utf8')).toBe(updatedContent);
     expect(JSON.parse(await readFile(file + '.source.json', 'utf8')).url).toBe(base + query);
     const refreshedBoot = await (await request.get('/api/bootstrap')).json();
@@ -224,7 +232,9 @@ test('a long M3U link downloads on the server and imports automatically, preserv
     await page.getByRole('button', { name: 'Actualizar catálogo', exact: true }).click();
     await expect.poll(() => pending !== undefined).toBe(true);
     pending!.end('<html>Acceso denegado</html>');
-    await expect(page.getByRole('status')).toContainText('Se conserva el catálogo anterior');
+    await expect(page.getByRole('status')).toContainText(
+      'E712 · La descarga no contiene una lista M3U válida.',
+    );
     expect(await readFile(file, 'utf8')).toBe(updatedContent);
     const failedBoot = await (await request.get('/api/bootstrap')).json();
     expect(failedBoot.stats.importedAt).toBe(refreshedBoot.stats.importedAt);
@@ -247,7 +257,7 @@ test('a long M3U link downloads on the server and imports automatically, preserv
         .toBe(false);
     }
     if (saved) {
-      const folder = resolve('runtime/test-3110/data/playlists');
+      const folder = resolve(`runtime/test-${new URL(baseURL!).port}/data/playlists`);
       const file = resolve(folder, saved);
       if (!file.startsWith(folder + sep)) throw new Error('Unsafe test path');
       await rm(file, { force: true });

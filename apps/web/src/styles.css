@@ -2814,3 +2814,22 @@ input {
 .cast-message.failed {
   color: #f0b4a4;
 }
+
+.portal-choices {
+  min-width: 0;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  padding: 12px;
+}
+.playlist-download .portal-choices label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  margin-top: 8px;
+}
+.playlist-download .portal-choices input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}

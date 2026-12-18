@@ -146,3 +146,25 @@ En pruebas, el apagado al cerrar el panel está desactivado por defecto para per
 - **La aplicación se movió o cambió la IP:** cierra la sesión, abre de nuevo y guarda la interfaz correcta en Ajustes. Se recomienda reservar la IP en el router.
 
 El software es gratuito. Los costes del proveedor de contenido, electricidad o conexión son independientes. No se utiliza alojamiento externo.
+
+## API-servidor opcional para listas HTTPS
+
+En **Ajustes**, selecciona una lista guardada o pega el enlace M3U completo. En **API-servidor** escribe la URL HTTPS completa de un servicio de configuración de confianza. Pulsa **Consultar portales** y marca los destinos que autorices a recibir la ruta y los parámetros de tu lista, incluidas sus credenciales. Para una lista nueva pulsa **Descargar e importar**. Para una lista guardada pulsa **Actualizar catálogo**. Para desactivarlo, vacía el campo y actualiza la lista.
+
+Localcast hace un GET a la URL indicada sin añadir los datos de la lista. Ejemplo de respuesta simulada:
+
+```json
+{
+  "status": "success",
+  "urls": {
+    "portal": "https://principal.example:2053",
+    "portal2": "https://reserva.example:2053"
+  }
+}
+```
+
+Se admiten hasta cinco orígenes HTTPS (portal, portal2, portal3, portal4 y portal5), sin rutas ni parámetros, en la raíz o en urls como objeto o texto JSON. No se incluyen licencias ni adaptadores específicos de terceros. La URL de configuración y las preferencias se guardan localmente con el enlace.
+
+Al iniciar o actualizar, Localcast consulta de nuevo la API. Si falla, puede reutilizar la última configuración válida durante siete días. Solo prueba los destinos aprobados en el orden recibido y deja el origen original como respaldo si aún no lo ha probado. Cambia de destino ante fallos de conexión y errores HTTP temporales. Un 401 o 403 detiene los intentos. En este modo se bloquean las redirecciones entre orígenes. Si cambia un dominio, vuelve a consultar y aprobar los portales.
+
+Este ajuste afecta a la descarga del catálogo. La reproducción utiliza los enlaces incluidos en la M3U descargada.
