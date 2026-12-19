@@ -12,5 +12,7 @@ test('catalog page sizes fill every column at narrow, desktop and ultrawide widt
   }
   assert.deepEqual(catalogLayout(824), { columns: 3, pageSize: 36 });
   assert.deepEqual(catalogLayout(1200), { columns: 5, pageSize: 35 });
-  assert.deepEqual(catalogLayout(560, true), { columns: 1, pageSize: 36 });
+  assert.deepEqual(catalogLayout(560, true), { columns: 2, pageSize: 36 });
+  assert.deepEqual(catalogLayout(284, true), { columns: 2, pageSize: 36 });
+  assert.deepEqual(catalogLayout(250, true), { columns: 1, pageSize: 36 });
 });

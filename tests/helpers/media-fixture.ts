@@ -18,6 +18,7 @@ export async function mediaFixture(
     container?: 'matroska' | 'mpegts';
     subtitleInterval?: number;
     secondAudioDuration?: number;
+    movingVideo?: boolean;
   } = {},
 ) {
   const {
@@ -31,6 +32,7 @@ export async function mediaFixture(
     container = 'matroska',
     subtitleInterval = 2,
     secondAudioDuration = duration,
+    movingVideo = false,
   } = options;
   const runtime = resolve('runtime');
   const dir = await mkdtemp(resolve(runtime, 'test-playback-'));
@@ -92,7 +94,7 @@ export async function mediaFixture(
         '-f',
         'lavfi',
         '-i',
-        `color=c=blue:size=${width}x${height}:rate=${fps}:duration=${duration}`,
+        `${movingVideo ? 'testsrc2=' : 'color=c=blue:'}size=${width}x${height}:rate=${fps}:duration=${duration}`,
         '-f',
         'lavfi',
         '-i',

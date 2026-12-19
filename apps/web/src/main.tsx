@@ -7,6 +7,7 @@ import './cinema-shell.css';
 import './catchup.css';
 import './assistant.css';
 import './title-sheet.css';
+import './mobile-management.css';
 const Viewer = lazy(() => import('./Viewer.js').then((module) => ({ default: module.Viewer })));
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

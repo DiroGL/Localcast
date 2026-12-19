@@ -189,6 +189,11 @@ test('timeshift timestamps respect Madrid DST and seeking asks the provider for 
     '/timeshift/private-user/private-password/41/2026-11-02:13-20/157.ts',
   );
   assert.equal(args[args.indexOf('-ss') + 1], '11');
+  assert.ok(
+    args.indexOf('-ss') > args.indexOf('-i'),
+    'trim the residual minute on output, never binary-seek a generated TS',
+  );
+  assert.equal(args[args.indexOf('-seekable') + 1], '0');
   assert.equal(args[args.indexOf('-t') + 1], '2400');
   assert.ok(args.includes('-re'));
   assert.equal(args[args.indexOf('-c:v:0') + 1], 'copy');

@@ -488,3 +488,200 @@ test('local source quality ignores broadcast resolution and waits through a netw
     await fixture.close();
   }
 });
+
+for (const rejection of ['AbortError', 'NotAllowedError']) {
+  test(`play rejection ${rejection} shows a gesture notice only for policy denial`, async ({
+    page,
+    request,
+  }) => {
+    const fixture = await mediaFixture(20, { width: 320, height: 180 });
+    const db = new DatabaseSync(resolve('runtime/test-3110/data/catalog.db'));
+    const id = `play-rejection-${rejection}`;
+    const bootstrap = await (await request.get('/api/bootstrap')).json();
+    const headers = { 'X-Localcast-Token': bootstrap.token };
+    try {
+      db.prepare(
+        'INSERT INTO channels(id,name,group_name,url,kind,category,sort_name) VALUES(?,?,?,?,?,?,?)',
+      ).run(id, id, 'Test', fixture.url, 'vod', 'movies', id);
+      await page.addInitScript((name) => {
+        const original = HTMLMediaElement.prototype.play;
+        (window as any).testPlayRejection = name;
+        (window as any).testPlayAttempts = 0;
+        HTMLMediaElement.prototype.play = function () {
+          (window as any).testPlayAttempts++;
+          const error = (window as any).testPlayRejection;
+          if (error) {
+            this.autoplay = false;
+            this.pause();
+          }
+          return error
+            ? Promise.reject(new DOMException('Synthetic playback rejection', error))
+            : original.call(this);
+        };
+      }, rejection);
+      await request.post('/api/local/start', { headers, data: { id } });
+      await expect
+        .poll(async () => (await (await request.get('/api/status')).json()).local.phase)
+        .toBe('live');
+      await mockCatalogImages(page);
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Abrir reproductor', exact: true }).click();
+      await expect
+        .poll(() => page.evaluate(() => (window as any).testPlayAttempts))
+        .toBeGreaterThan(0);
+      const notice = page.getByText(
+        'Tu navegador necesita una pulsación para reproducir con sonido.',
+        { exact: true },
+      );
+      if (rejection === 'NotAllowedError') await expect(notice).toBeVisible();
+      else await expect(notice).toHaveCount(0);
+      await page.evaluate(() => {
+        (window as any).testPlayRejection = null;
+      });
+    } finally {
+      await request.post('/api/local/stop', { headers });
+      db.prepare('DELETE FROM channels WHERE id=?').run(id);
+      db.close();
+      await fixture.close();
+    }
+  });
+}
+
+test('a loading pause cannot turn into a user pause and block the next generation', async ({
+  page,
+  request,
+}) => {
+  const fixture = await mediaFixture(40, { width: 320, height: 180 });
+  const db = new DatabaseSync(resolve('runtime/test-3110/data/catalog.db'));
+  const id = 'loading-pause-race';
+  const boot = await (await request.get('/api/bootstrap')).json();
+  const headers = { 'X-Localcast-Token': boot.token };
+  const current = async () => (await (await request.get('/api/status')).json()).local;
+  try {
+    db.prepare(
+      'INSERT INTO channels(id,name,group_name,url,kind,category,sort_name) VALUES(?,?,?,?,?,?,?)',
+    ).run(id, id, 'Test', fixture.url, 'vod', 'movies', id);
+    await request.post('/api/local/start', { headers, data: { id } });
+    await expect.poll(async () => (await current()).phase).toBe('live');
+    await mockCatalogImages(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Abrir reproductor', exact: true }).click();
+    const video = page.locator('.local-player-modal video');
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(0.5);
+    await video.evaluate((v: HTMLVideoElement) => v.pause());
+    // A pause from MSE/source replacement has no explicit control command.
+    await expect(video).toHaveJSProperty('paused', true);
+    await page.waitForTimeout(500);
+    expect((await current()).playback.paused).toBe(false);
+    await request.post('/api/local/control', { headers, data: { seek: 25 } });
+    await expect
+      .poll(async () => {
+        const state = await current();
+        return state.phase === 'live' && state.playback.offset === 25;
+      })
+      .toBe(true);
+    await expect(video).toHaveJSProperty('paused', false);
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(0.5);
+    expect((await current()).playback.paused).toBe(false);
+  } finally {
+    await request.post('/api/local/stop', { headers });
+    db.prepare('DELETE FROM channels WHERE id=?').run(id);
+    db.close();
+    await fixture.close();
+  }
+});
+
+test('30-second buttons resume after an interrupted play without a second click', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180000);
+  const fixture = await mediaFixture(100, { width: 320, height: 180 });
+  const db = new DatabaseSync(resolve('runtime/test-3110/data/catalog.db'));
+  const id = 'skip-button-abort';
+  db.prepare('DELETE FROM channels WHERE id=?').run(id);
+  const boot = await (await request.get('/api/bootstrap')).json();
+  const headers = { 'X-Localcast-Token': boot.token };
+  const current = async () => (await (await request.get('/api/status')).json()).local;
+  try {
+    db.prepare(
+      'INSERT INTO channels(id,name,group_name,url,kind,category,sort_name) VALUES(?,?,?,?,?,?,?)',
+    ).run(id, id, 'Test', fixture.url, 'vod', 'movies', id);
+    await page.addInitScript(() => {
+      (window as any).interruptNextPlay = false;
+      const original = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        if ((window as any).interruptNextPlay) {
+          (window as any).interruptNextPlay = false;
+          this.autoplay = false;
+          this.pause();
+          return Promise.reject(
+            new DOMException('Source replacement interrupted playback', 'AbortError'),
+          );
+        }
+        return original.call(this);
+      };
+    });
+    await request.post('/api/local/start', { headers, data: { id } });
+    await expect.poll(async () => (await current()).phase).toBe('live');
+    await mockCatalogImages(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Abrir reproductor', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Ver yo · reproductor local' });
+    const video = dialog.locator('video');
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(0.5);
+    for (const direction of ['Adelantar', 'Retroceder', 'Adelantar', 'Adelantar']) {
+      const generation = (await current()).generation;
+      await page.evaluate(() => {
+        (window as any).interruptNextPlay = true;
+      });
+      await dialog.locator('.managed-player').hover();
+      await dialog
+        .getByRole('button', { name: `${direction} 30 segundos en local`, exact: true })
+        .click();
+      await expect
+        .poll(async () => {
+          const state = await current();
+          return state.phase === 'live' && state.generation !== generation;
+        })
+        .toBe(true);
+      await expect(video).toHaveJSProperty('paused', false);
+      const before = await video.evaluate((v: HTMLVideoElement) => v.currentTime);
+      await expect
+        .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+        .toBeGreaterThan(before + 0.5);
+      expect((await current()).playback.paused).toBe(false);
+    }
+    await dialog.locator('.managed-player').hover();
+    await dialog.getByRole('button', { name: 'Pausar reproducción local' }).click();
+    await expect.poll(async () => (await current()).playback.paused).toBe(true);
+    await expect(video).toHaveJSProperty('paused', true);
+    const pausedGeneration = (await current()).generation;
+    await dialog.locator('.managed-player').hover();
+    await dialog
+      .getByRole('button', { name: 'Retroceder 30 segundos en local', exact: true })
+      .click();
+    await expect
+      .poll(async () => {
+        const state = await current();
+        return state.phase === 'live' && state.generation !== pausedGeneration;
+      })
+      .toBe(true);
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThanOrEqual(2);
+    await expect(video).toHaveJSProperty('paused', true);
+    expect((await current()).playback.paused).toBe(true);
+  } finally {
+    await request.post('/api/local/stop', { headers });
+    db.prepare('DELETE FROM channels WHERE id=?').run(id);
+    db.close();
+    await fixture.close();
+  }
+});

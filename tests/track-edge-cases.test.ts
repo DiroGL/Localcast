@@ -27,6 +27,32 @@ const channel = (url: string) => ({
 });
 
 test(
+  'seeking past an unused audio track starts without waiting for that track',
+  { timeout: 25000 },
+  async () => {
+    const fixture = await mediaFixture(24, { width: 320, height: 180, secondAudioDuration: 4 });
+    const engine = new StreamEngine(resolve('.'), resolve(fixture.dir, 'seek-hls'), true);
+    try {
+      await engine.start(channel(fixture.url), settings);
+      const options = engine.control({ seek: 12 });
+      await engine.stop(true);
+      const started = performance.now();
+      await engine.start(channel(fixture.url), settings, false, options);
+      assert.equal(engine.state.phase, 'live');
+      assert.equal(engine.state.playback!.offset, 12);
+      assert.ok(
+        performance.now() - started < 10000,
+        'an absent alternative must not exhaust the preparation timeout',
+      );
+      assert.ok(engine.state.playback!.encodedUntil > 12);
+    } finally {
+      await engine.stop(true);
+      await fixture.close();
+    }
+  },
+);
+
+test(
   'an unused short audio track must not cap the active audio/video buffer',
   { timeout: 45000 },
   async () => {

@@ -103,6 +103,8 @@ export function buildHlsArgs(options: {
 }): string[] {
   const { channel, demo, probe, settings, variants, encoder, output, sourceQuality } = options;
   const plan = serverPlan(settings.bufferMode);
+  let archiveSeek: number | undefined;
+  let archiveDuration: number | undefined;
   const args = [
     '-hide_banner',
     '-loglevel',
@@ -135,26 +137,6 @@ export function buildHlsArgs(options: {
       : settings.sourceMode === 'auto'
         ? channel!.kind
         : settings.sourceMode;
-    film = mode === 'vod' || (mode !== 'live' && Boolean(probe.duration));
-    // Local VOD may replenish a lost reserve slightly faster than playback.
-    // The engine bounds it against the played position, including after a pause.
-    if (sourceQuality || film) {
-      // -re also paces subtitle lines: reading one that lies ahead stops the video until its
-      // moment, and the pieces then come out in bursts that a television cannot follow.
-      if (!options.enginePaced)
-        args.push(
-          '-re',
-          '-readrate_initial_burst',
-          film
-            ? String(sourceQuality ? localVodBufferSeconds(probe.bitrate, plan) : plan.burst)
-            : '0',
-          '-readrate_catchup',
-          sourceQuality && film ? String(plan.refill) : '1',
-        );
-    }
-    // A live source arrives in real time, so FFmpeg's default 5 s analysis delays the first
-    // segment by that long. Keep ffprobe's size limit so both see the same tracks.
-    else args.push('-analyzeduration', '2000000', '-probesize', '5000000');
     let input = channel!.url;
     let seek = options.offset ?? 0;
     if (channel!.catchup) {
@@ -169,8 +151,39 @@ export function buildHlsArgs(options: {
       input = url.href;
       // Seek at the provider first, so a long jump never downloads all earlier video.
       seek = start - minute;
+      if (!url.pathname.endsWith('.m3u8')) archiveSeek = seek;
+      archiveDuration = archive.end - archive.start - (options.offset ?? 0);
     }
-    if (seek) args.push('-ss', String(seek));
+    film = mode === 'vod' || (mode !== 'live' && Boolean(probe.duration));
+    // Local VOD may replenish a lost reserve slightly faster than playback.
+    // The engine bounds it against the played position, including after a pause.
+    // Archive output trimming must read (and discard) the residual seconds in its
+    // requested minute, so the initial burst covers them and they are not paced.
+    if (sourceQuality || film) {
+      // -re also paces subtitle lines: reading one that lies ahead stops the video until its
+      // moment, and the pieces then come out in bursts that a television cannot follow.
+      if (!options.enginePaced)
+        args.push(
+          '-re',
+          '-readrate_initial_burst',
+          film
+            ? String(
+                (sourceQuality ? localVodBufferSeconds(probe.bitrate, plan) : plan.burst) +
+                  (archiveSeek ?? 0),
+              )
+            : '0',
+          '-readrate_catchup',
+          sourceQuality && film ? String(plan.refill) : '1',
+        );
+      // The engine already has the track inventory from FFprobe: bound this second analysis,
+      // including sparse subtitles.
+      args.push('-analyzeduration', '3000000', '-probesize', '5000000');
+    }
+    // A live source arrives in real time, so FFmpeg's default 5 s analysis delays the first
+    // segment by that long. Keep ffprobe's size limit so both see the same tracks.
+    else args.push('-analyzeduration', '2000000', '-probesize', '5000000');
+    if (seek && archiveSeek === undefined) args.push('-ss', String(seek));
+    if (channel!.catchup && archiveSeek === undefined) args.push('-t', String(archiveDuration));
     args.push(
       ...inputArgs(channel!),
       '-reconnect',
@@ -190,11 +203,6 @@ export function buildHlsArgs(options: {
       '-i',
       input,
     );
-    if (channel!.catchup)
-      args.push(
-        '-t',
-        String(channel!.catchup.end - channel!.catchup.start - (options.offset ?? 0)),
-      );
   }
   const fps = Math.min(60, probe.fps);
   // Above 1080p televisions decode H.264 at 30 fps at most (Fire TV: 4K at 30).
@@ -318,6 +326,8 @@ export function buildHlsArgs(options: {
         `a:${i},agroup:audio,name:audio${track.index},language:${/^[a-zA-Z0-9-]+$/.test(track.language) ? track.language : 'und'}${i === 0 ? ',default:yes' : ''}`,
     ),
   ];
+  if (archiveSeek !== undefined)
+    args.push('-ss', String(archiveSeek), '-t', String(archiveDuration));
   if (sourceQuality)
     args.push(
       '-avoid_negative_ts',
@@ -330,6 +340,10 @@ export function buildHlsArgs(options: {
   args.push(
     '-max_muxing_queue_size',
     '2048',
+    // Do not retain up to ten seconds of usable packets while an alternative
+    // audio rendition is late. Timestamps stay intact; only mux delivery changes.
+    '-max_interleave_delta',
+    sourceQuality ? '1000000' : '10000000',
     '-f',
     'hls',
     '-hls_time',
@@ -358,6 +372,8 @@ export function buildHlsArgs(options: {
   for (const track of probe.subtitleTracks?.filter((track) => track.supported && !track.bitmap) ??
     []) {
     args.push(
+      ...(archiveSeek !== undefined ? ['-ss', String(archiveSeek)] : []),
+      ...(archiveSeek !== undefined ? ['-t', String(archiveDuration)] : []),
       '-avoid_negative_ts',
       'disabled',
       '-map',

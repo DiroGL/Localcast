@@ -4,7 +4,7 @@ const TARGET_PAGE_SIZE = 36;
 
 export function catalogLayout(width: number, mobile = false) {
   const columns = mobile
-    ? 1
+    ? Math.max(1, Math.min(2, Math.floor((width + 10) / 140)))
     : Math.max(
         1,
         Math.min(

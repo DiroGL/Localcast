@@ -61,7 +61,7 @@ export function ChannelCard({
   );
   return (
     <article
-      className={`channel-card ${selected ? 'playing' : ''}`}
+      className={`channel-card ${selected ? 'playing' : ''} ${trackable ? 'has-progress' : ''}`}
       onPointerEnter={() => {
         if (onPrepare) resting.current = setTimeout(onPrepare, 150);
       }}
