@@ -14,6 +14,7 @@ import type {
 import { archiveInput, mediaPaths, probe, type Probe } from './media.js';
 import { makeVariants, sourceVariant, limitedVariant, buildHlsArgs, LOCAL_HEIGHTS } from './hls.js';
 import { capture, redact } from './process.js';
+import { mediaEnv } from './dns-proxy.js';
 import { encoderTakes, pickEncoder } from './encoder-check.js';
 import { EncodingPace, encoderBehind, holdAhead, playbackStalled } from './progress.js';
 import {
@@ -551,6 +552,7 @@ export class StreamEngine extends EventEmitter {
       enginePaced: this.frameRate > 0,
     });
     const paths = mediaPaths(this.root);
+    const env = demo ? undefined : await mediaEnv(inputChannel.url);
     const child = spawn(
       process.platform === 'win32' ? paths.host : paths.ffmpeg,
       process.platform === 'win32' ? [String(process.pid), paths.ffmpeg, ...args] : args,
@@ -558,6 +560,7 @@ export class StreamEngine extends EventEmitter {
         shell: false,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
+        env,
       },
     );
     this.child = child;

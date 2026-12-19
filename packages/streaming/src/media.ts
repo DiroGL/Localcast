@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { cpus } from 'node:os';
 import { capture } from './process.js';
 import type { Encoder, MediaInfo, PrivateChannel, MediaTrack } from '../../shared/src/index.js';
+import { mediaEnv } from './dns-proxy.js';
+import { fetchBypassingDns } from './dns-bypass.js';
 
 export interface Probe {
   width: number;
@@ -83,7 +85,12 @@ export async function inspectMedia(root: string): Promise<MediaInfo> {
   };
 }
 export function inputArgs(channel: PrivateChannel): string[] {
-  const args = ['-protocol_whitelist', 'http,https,tcp,tls,crypto', '-rw_timeout', '12000000'];
+  const args = [
+    '-protocol_whitelist',
+    'http,https,tcp,tls,crypto,httpproxy',
+    '-rw_timeout',
+    '12000000',
+  ];
   // Timeshift is a generated TS response, not necessarily a byte-seekable file.
   // Its duration and requested minute already come from the archive metadata.
   // Seeking to the tail for duration, or binary-searching byte offsets, can hang
@@ -119,7 +126,7 @@ export async function archiveInput(
     if (channel.referer) headers.Referer = channel.referer;
     let hls = false;
     try {
-      const response = await fetch(url, {
+      const response = await fetchBypassingDns(url, {
         headers,
         signal: AbortSignal.any([signal, controller.signal, AbortSignal.timeout(3000)]),
       });
@@ -177,7 +184,7 @@ export async function probe(
         'json',
         channel.url,
       ],
-      { signal, timeout: 18000 },
+      { signal, timeout: 18000, env: await mediaEnv(channel.url) },
     ),
   );
   const video = result.streams?.find((s: { codec_type: string }) => s.codec_type === 'video');

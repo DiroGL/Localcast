@@ -5,6 +5,7 @@ import type {
   PrivateChannel,
 } from '../../../packages/shared/src/index.js';
 import { archiveDate, archiveId } from '../../../packages/shared/src/catchup.js';
+import { fetchBypassingDns } from '../../../packages/streaming/src/dns-bypass.js';
 
 type Provider = { origin: string; username: string; password: string };
 type Source = { channel: PrivateChannel; provider: Provider; streamId: string };
@@ -61,7 +62,10 @@ export class CatchupService {
   private guides = new Map<string, { expires: number; promise: Promise<Json[]> }>();
   constructor(
     private readonly sources: (hideAdult: boolean) => PrivateChannel[],
-    private readonly request: typeof fetch = fetch,
+    private readonly request: typeof fetch = ((
+      input: URL,
+      init: Parameters<typeof fetchBypassingDns>[1],
+    ) => fetchBypassingDns(new URL(String(input)), init)) as unknown as typeof fetch,
     private readonly clock = Date.now,
   ) {}
   clear() {
