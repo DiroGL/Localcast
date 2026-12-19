@@ -3,13 +3,19 @@ import { spawn } from 'node:child_process';
 export function capture(
   command: string,
   args: string[],
-  options: { signal?: AbortSignal; timeout?: number; maxBuffer?: number } = {},
+  options: {
+    signal?: AbortSignal;
+    timeout?: number;
+    maxBuffer?: number;
+    env?: NodeJS.ProcessEnv;
+  } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       windowsHide: true,
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: options.env,
     });
     let stdout = '',
       stderr = '',

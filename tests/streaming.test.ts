@@ -241,6 +241,9 @@ test('only unpaced live inputs shorten the analysis that delays the first segmen
   assert.ok(live.indexOf('-analyzeduration') < live.indexOf('-i'), 'it is an input option');
   assert.equal(live[live.indexOf('-analyzeduration') + 1], '2000000');
   assert.equal(live[live.indexOf('-probesize') + 1], '5000000');
-  assert.equal(build('vod').includes('-analyzeduration'), false);
-  assert.equal(build('live', true).includes('-analyzeduration'), false);
+  // Paced inputs (films and source quality) use the longer bound that also covers sparse subtitles.
+  for (const paced of [build('vod'), build('live', true)]) {
+    assert.equal(paced[paced.indexOf('-analyzeduration') + 1], '3000000');
+    assert.equal(paced[paced.indexOf('-probesize') + 1], '5000000');
+  }
 });
