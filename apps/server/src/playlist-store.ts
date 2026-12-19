@@ -8,7 +8,7 @@ import {
   blockedLocally,
   requestAt,
   resolveOverHttps,
-} from '../../../packages/shared/src/dns-bypass.js';
+} from '../../../packages/streaming/src/dns-bypass.js';
 import { parsePlaylist } from '../../../packages/catalog/src/m3u.js';
 
 export const MAX_PLAYLIST_BYTES = 512 * 1024 * 1024;

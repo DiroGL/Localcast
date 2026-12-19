@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { blockedLocally, isPrivateAddress, resolveOverHttps } from '../../shared/src/dns-bypass.js';
+import { blockedLocally, isPrivateAddress, resolveOverHttps } from './dns-bypass.js';
 
 // FFmpeg resolves names with the system DNS. When that DNS blocks a provider's domain, FFmpeg is
 // pointed at this loopback proxy (http_proxy). It tunnels HTTPS with CONNECT to the address a

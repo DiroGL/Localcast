@@ -4,7 +4,7 @@ import { cpus } from 'node:os';
 import { capture } from './process.js';
 import type { Encoder, MediaInfo, PrivateChannel, MediaTrack } from '../../shared/src/index.js';
 import { mediaEnv } from './dns-proxy.js';
-import { fetchBypassingDns } from '../../shared/src/dns-bypass.js';
+import { fetchBypassingDns } from './dns-bypass.js';
 
 export interface Probe {
   width: number;

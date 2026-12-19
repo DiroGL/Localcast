@@ -5,7 +5,7 @@ import type {
   PrivateChannel,
 } from '../../../packages/shared/src/index.js';
 import { archiveDate, archiveId } from '../../../packages/shared/src/catchup.js';
-import { fetchBypassingDns } from '../../../packages/shared/src/dns-bypass.js';
+import { fetchBypassingDns } from '../../../packages/streaming/src/dns-bypass.js';
 
 type Provider = { origin: string; username: string; password: string };
 type Source = { channel: PrivateChannel; provider: Provider; streamId: string };
