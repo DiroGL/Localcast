@@ -79,16 +79,23 @@ async function fixture(remake = false) {
       });
     const body = JSON.parse(String(init.body));
     requests.push({ url: String(url), body });
-    if (!body.tools)
+    if (!body.tools) {
+      const intent = basicIntent(body.contents[0].parts[0].text);
+      if (intent.action === 'outside') intent.answer = 'Respuesta general simulada.';
       return Response.json({
         candidates: [
           {
             content: {
-              parts: [{ text: JSON.stringify(basicIntent(body.contents[0].parts[0].text)) }],
+              parts: [
+                {
+                  text: JSON.stringify(intent),
+                },
+              ],
             },
           },
         ],
       });
+    }
     return Response.json({
       candidates: [
         {
@@ -359,7 +366,7 @@ test('guide uses cached programming first, then web only on a miss; content ques
   }
 });
 
-test('real Champions schedule questions and typos use web fallback while unrelated shopping is rejected', async () => {
+test('real Champions schedule questions and typos use web fallback while general questions do not trigger media web search', async () => {
   const f = await fixture();
   try {
     await f.connect();
@@ -385,7 +392,7 @@ test('real Champions schedule questions and typos use web fallback while unrelat
       'receta de tortilla',
       'qué tiempo hace en Madrid',
     ]) {
-      assert.match((await f.run(q)).text, /Solo puedo ayudarte/);
+      assert.match((await f.run(q)).text, /Respuesta general simulada/);
     }
     assert.equal(f.requests.filter((r) => r.body.tools).length, before);
   } finally {

@@ -20,3 +20,11 @@ test-results/
 *.zip
 .env*
 !config.example.json
+
+# Tizen build output
+.buildResult/
+.sign/
+*.wgt
+
+# Claves privadas (p. ej. la de depuracion ADB del Fire TV)
+*.pem

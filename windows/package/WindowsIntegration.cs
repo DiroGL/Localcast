@@ -21,6 +21,21 @@ internal static class WindowsIntegration
     public static string UserSid { get { return WindowsIdentity.GetCurrent().User.Value; } }
     public static string MutexName { get { return @"Local\Localcast-" + UserSid; } }
     public static string LauncherName = "Localcast.exe", UninstallerName = "Desinstalar Localcast.exe";
+    // The panel uses 3000; when another program already holds it, 3050. The browser keeps
+    // positions and preferences per address, so each port used leaves a marker in the state
+    // folder for the uninstaller to clean that address too.
+    public static readonly int[] PanelPorts = { 3000, 3050 };
+
+    public static string PanelUrl(int port) { return "http://127.0.0.1:" + port; }
+
+    public static string PortMarker(string state, int port) { return Path.Combine(state, "panel-port-" + port); }
+
+    public static bool PortInUse(int port)
+    {
+        foreach (var listener in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
+            if (listener.Port == port) return true;
+        return false;
+    }
 
     public static bool SamePath(string first, string second)
     {
@@ -126,6 +141,36 @@ internal static class WindowsIntegration
                 if (string.IsNullOrEmpty(location) || !SamePath(location, state)) return;
             }
             Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
+        }
+    }
+
+    // Each build is extracted to its own folder under app\. Once a newer one is installed the
+    // others are only old program files: lists, settings and records live in data\ and runtime\.
+    // A folder a process is still running from is kept and removed on a later start.
+    public static bool HasOtherBuilds(string state, string keep)
+    {
+        string root = Path.Combine(state, "app");
+        if (!Directory.Exists(root)) return false;
+        foreach (string folder in Directory.GetDirectories(root)) if (!SamePath(folder, keep)) return true;
+        return false;
+    }
+
+    public static void RemoveOtherBuilds(string state, string keep)
+    {
+        string root = Path.Combine(state, "app");
+        if (!Inside(keep, root) || !Directory.Exists(root)) return;
+        var running = new System.Collections.Generic.List<string>();
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                try { running.Add(process.MainModule.FileName); } catch { }
+            }
+        }
+        foreach (string folder in Directory.GetDirectories(root))
+        {
+            if (SamePath(folder, keep) || running.Exists(delegate(string file) { return Inside(file, folder); })) continue;
+            try { DeleteTree(folder, root); } catch { }
         }
     }
 

@@ -8,6 +8,7 @@ import type {
 import { describeError } from '../../../../packages/shared/src/errors.js';
 export type Bootstrap = {
   token: string;
+  version?: string;
   status: AppStatus;
   settings: Settings;
   networks: NetworkOption[];

@@ -11,7 +11,9 @@ using System.Windows.Forms;
 internal static class LocalcastUninstaller
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
-    private const string BaseUrl = "http://127.0.0.1:3000";
+    // The panel port being addressed: 3000, or 3050 when another program held 3000.
+    private static int Port = WindowsIntegration.PanelPorts[0];
+    private static string BaseUrl { get { return WindowsIntegration.PanelUrl(Port); } }
     private static string ClosingMarker;
 
     [STAThread]
@@ -104,7 +106,37 @@ internal static class LocalcastUninstaller
         catch { return false; }
     }
 
+    // The port of this installation's running server, or 0.
+    private static int RunningPort(string state)
+    {
+        foreach (int port in WindowsIntegration.PanelPorts)
+        {
+            if (!WindowsIntegration.PortInUse(port)) continue;
+            Port = port;
+            if (OwnedHealth(Health(), state)) return port;
+        }
+        return 0;
+    }
+
+    // The browser keeps data per address: clean 3000 and every other port this installation used,
+    // through the running server first, so that a temporary one never shares its folders with it.
     private static bool CleanBrowser(string state, LocalcastInstallation installation)
+    {
+        var ports = new List<int>();
+        int running = RunningPort(state);
+        if (running != 0) ports.Add(running);
+        foreach (int port in WindowsIntegration.PanelPorts)
+            if (!ports.Contains(port) && (port == WindowsIntegration.PanelPorts[0] || File.Exists(WindowsIntegration.PortMarker(state, port)))) ports.Add(port);
+        bool cleaned = true;
+        foreach (int port in ports)
+        {
+            Port = port;
+            if (!CleanBrowserAt(state, installation)) cleaned = false;
+        }
+        return cleaned;
+    }
+
+    private static bool CleanBrowserAt(string state, LocalcastInstallation installation)
     {
         Process temporary = null;
         using (var job = new OwnedJob())
@@ -112,7 +144,8 @@ internal static class LocalcastUninstaller
             try
             {
                 var health = Health();
-                if (health != null && !OwnedHealth(health, state)) return false;
+                // Another program on the port: its address cannot be cleaned now.
+                if ((health != null || WindowsIntegration.PortInUse(Port)) && !OwnedHealth(health, state)) return false;
                 if (health == null)
                 {
                     var start = new ProcessStartInfo(Path.Combine(installation.application, "bin", "node.exe"), "--disable-warning=ExperimentalWarning \"" + Path.Combine(installation.application, "dist", "apps", "server", "src", "index.js") + "\"");
@@ -122,6 +155,7 @@ internal static class LocalcastUninstaller
                     start.EnvironmentVariables["LOCALCAST_BUILD_ID"] = installation.buildId;
                     start.EnvironmentVariables["LOCALCAST_SESSION_ID"] = Guid.NewGuid().ToString();
                     start.EnvironmentVariables["LOCALCAST_AUTO_EXIT"] = "0";
+                    start.EnvironmentVariables["LOCALCAST_ADMIN_PORT"] = Port.ToString();
                     temporary = Process.Start(start); job.Attach(temporary);
                     DateTime ready = DateTime.UtcNow.AddSeconds(30);
                     do { health = Health(); if (OwnedHealth(health, state)) break; Thread.Sleep(200); } while (!temporary.HasExited && DateTime.UtcNow < ready);
@@ -138,6 +172,8 @@ internal static class LocalcastUninstaller
                     if (Convert.ToString(status["id"]) == id && Convert.ToBoolean(status["done"]))
                     {
                         Post("/api/shutdown", token, new { });
+                        // The next port may need a temporary server on the same folders.
+                        for (DateTime gone = DateTime.UtcNow.AddSeconds(15); Health() != null && DateTime.UtcNow < gone; ) Thread.Sleep(250);
                         return true;
                     }
                     Thread.Sleep(250);
@@ -162,10 +198,14 @@ internal static class LocalcastUninstaller
 
     private static void StopOwnedServers(string state)
     {
-        var health = Health();
-        if (OwnedHealth(health, state))
+        foreach (int port in WindowsIntegration.PanelPorts)
         {
-            try { Post("/api/shutdown", Convert.ToString(Get("/api/bootstrap")["token"]), new { }); } catch { }
+            if (!WindowsIntegration.PortInUse(port)) continue;
+            Port = port;
+            if (OwnedHealth(Health(), state))
+            {
+                try { Post("/api/shutdown", Convert.ToString(Get("/api/bootstrap")["token"]), new { }); } catch { }
+            }
         }
         foreach (var process in Process.GetProcessesByName("node"))
         {

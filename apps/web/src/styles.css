@@ -1072,6 +1072,17 @@ input {
   background: #e2eae2;
   border-radius: 7px;
 }
+/* A channel with no logo: its initials, on a colour that is always the same for that channel. */
+.catalog-image.monogram {
+  background: linear-gradient(145deg, hsl(var(--hue) 32% 30%), hsl(var(--hue) 30% 17%));
+  color: hsl(var(--hue) 55% 84%);
+}
+.catalog-image .monogram-text {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
 .catalog-image.series,
 .catalog-image.movies {
   width: 56px;
@@ -2053,6 +2064,9 @@ input {
     grid-column: 1/-1;
     margin-top: 17px;
   }
+  .cast-box {
+    grid-column: 1/-1;
+  }
   .connection-details {
     padding-bottom: 0;
   }
@@ -2546,6 +2560,32 @@ input {
   color: #fff;
   white-space: nowrap;
 }
+.player-buffer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  white-space: nowrap;
+}
+.player-buffer-track {
+  width: 64px;
+  height: 4px;
+  border-radius: 2px;
+  background: #ffffff47;
+  overflow: hidden;
+}
+.player-buffer-track i {
+  display: block;
+  height: 100%;
+  background: #b5ebc7;
+}
+@media (max-width: 600px) {
+  .player-buffer-track {
+    display: none;
+  }
+}
 .player-seek {
   display: flex;
   gap: 8px;
@@ -2554,7 +2594,46 @@ input {
 .player-seek input {
   width: 100%;
   min-width: 0;
-  accent-color: #b5ebc7;
+  height: 16px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+/* Played in green, loaded ahead in white, the rest faint. */
+.player-seek input::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    #b5ebc7 var(--played),
+    #ffffffd9 var(--played) var(--loaded),
+    #ffffff3d var(--loaded)
+  );
+}
+.player-seek input::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #b5ebc7;
+}
+.player-seek input::-moz-range-track {
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    #b5ebc7 var(--played),
+    #ffffffd9 var(--played) var(--loaded),
+    #ffffff3d var(--loaded)
+  );
+}
+.player-seek input::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: 0;
+  border-radius: 50%;
+  background: #b5ebc7;
 }
 .player-seek button {
   white-space: nowrap;
@@ -2585,7 +2664,12 @@ input {
   border-radius: 50%;
 }
 .managed-player video::cue {
-  background: #000a;
+  color: #fff;
+  background: transparent;
+  text-shadow:
+    0 0 3px #000,
+    0 0 5px #000,
+    1px 1px 2px #000;
 }
 .managed-player:fullscreen {
   background: #000;
@@ -2671,4 +2755,72 @@ input {
   height: 32px;
   color: var(--text-muted, #a1a1aa);
   flex-shrink: 0;
+}
+.cast-box summary {
+  cursor: pointer;
+  padding: 7px 0;
+  font-size: 11px;
+  color: #c2d3c7;
+}
+.cast-box summary > svg {
+  vertical-align: middle;
+  margin: 0 6px 2px 2px;
+}
+.cast-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 0 12px;
+}
+.cast-content > .text-button {
+  justify-self: start;
+}
+.cast-box label {
+  display: grid;
+  gap: 5px;
+  font-size: 10px;
+  color: #9eb7a5;
+}
+.cast-box select,
+.cast-box input {
+  width: 100%;
+  min-width: 0;
+  background: #16231b;
+  color: #d3e2d8;
+  border: 1px solid #2d4435;
+  border-radius: 6px;
+  padding: 9px 10px;
+  font-size: 11px;
+}
+.cast-box label.cast-auto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cast-box label.cast-auto input {
+  width: auto;
+  min-height: 0;
+}
+.cast-session {
+  display: grid;
+  gap: 5px;
+}
+.cast-session > button {
+  justify-self: start;
+}
+.cast-device {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #d6e6dc;
+  overflow-wrap: anywhere;
+}
+.cast-message {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.cast-message.failed {
+  color: #f0b4a4;
 }

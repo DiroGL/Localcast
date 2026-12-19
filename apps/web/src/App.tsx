@@ -48,6 +48,8 @@ import type {
   Channel,
 } from '../../../packages/shared/src/index.js';
 import { get, type Bootstrap } from './lib/api.js';
+import { setAdminToken } from './lib/provider-ratings.js';
+import { UpdateNotice } from './components/UpdateNotice.js';
 import { number, normalize, displayGroup } from './lib/text.js';
 import { Brand } from './components/Brand.js';
 import { CatalogNavigation } from './components/CatalogNavigation.js';
@@ -57,6 +59,7 @@ import { LibraryBrowser, type LibraryLocation } from './components/LibraryBrowse
 import { CATEGORY_LABELS, type Category } from '../../../packages/shared/src/index.js';
 import { SettingsPage } from './components/SettingsPage.js';
 import { PlaybackControls } from './components/PlaybackControls.js';
+import { CastPanel } from './components/CastPanel.js';
 import { ResumeDialog } from './components/ResumeDialog.js';
 import { AssistantPanel } from './components/AssistantPanel.js';
 import {
@@ -85,6 +88,7 @@ export function App() {
   const [libraryRevision, setLibraryRevision] = useState(0);
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null);
   const [fatal, setFatal] = useState('');
+  const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [mobile, setMobile] = useState(false);
@@ -167,8 +171,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    let token = '';
+    let lost = false;
+    let notice: number | undefined;
     get<Bootstrap>('/api/bootstrap')
       .then((result) => {
+        token = result.token;
+        setAdminToken(result.token);
         setBoot(result);
         setStatus(result.status);
         setStats(result.stats);
@@ -187,6 +196,25 @@ export function App() {
         const value = JSON.parse(event.data);
         setStatus(value);
       };
+      // The browser keeps retrying by itself; meanwhile nothing on the panel would work.
+      // A short cut reconnects at once and must not take the panel down with it.
+      events.onerror = () => {
+        lost = true;
+        notice ??= window.setTimeout(() => setOffline(true), 2000);
+      };
+      events.onopen = () => {
+        window.clearTimeout(notice);
+        notice = undefined;
+        if (!lost) return;
+        void get<Bootstrap>('/api/bootstrap')
+          .then((result) => {
+            // A restarted server has another token, and maybe a newer panel.
+            if (result.token !== token) return window.location.reload();
+            lost = false;
+            setOffline(false);
+          })
+          .catch(() => {});
+      };
     };
     connect();
     const leave = () => events.close();
@@ -196,6 +224,7 @@ export function App() {
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', restore);
     return () => {
+      window.clearTimeout(notice);
       events.close();
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', restore);
@@ -336,6 +365,15 @@ export function App() {
           <br />
           Puedes cerrar esta pestaña. Abre Localcast de nuevo cuando quieras volver a usarlo.
         </p>
+      </div>
+    );
+  if (offline)
+    return (
+      <div className="splash" role="alert">
+        <Brand />
+        <LoaderCircle className="spin" size={32} />
+        <h1>Localcast está cerrado.</h1>
+        <p>Vuelve a abrirlo; esta pestaña se reconectará sola.</p>
       </div>
     );
   if (fatal)
@@ -523,7 +561,7 @@ export function App() {
               <Cast size={16} />
               <span>Ver yo: solo aquí. Emitir: compartir en tus redes.</span>
               <span>Al cerrar el último panel, Localcast se apaga en 12 s.</span>
-              <span className="footer-version">LOCALCAST / 1.0</span>
+              <span className="footer-version">LOCALCAST / {boot?.version ?? ''}</span>
             </footer>
           </section>
           <div className="right-column">
@@ -577,6 +615,16 @@ export function App() {
                     onError={(message) => announce(message, true)}
                   />
                 )}
+                {live && status.stream.behind && (
+                  <div className="notice error" role="alert" data-testid="encoder-behind">
+                    <AlertCircle size={16} />
+                    <span>
+                      Este equipo no codifica {status.stream.variants[0]?.name ?? 'esta calidad'} en
+                      tiempo real: los televisores reciben la imagen a tirones. Baja la resolución
+                      máxima en Ajustes o usa un codificador por GPU.
+                    </span>
+                  </div>
+                )}
                 {status.stream.phase === 'error' && (
                   <div className="notice error">
                     <AlertCircle size={16} />
@@ -613,6 +661,12 @@ export function App() {
                     </div>
                   )}
                 </div>
+                <CastPanel
+                  casts={status.casts}
+                  phase={status.stream.phase}
+                  post={post}
+                  onError={(message) => announce(message, true)}
+                />
                 <div className="broadcast-quick-status">
                   <span>
                     <Users size={14} />
@@ -731,6 +785,7 @@ export function App() {
           </div>
         </div>
       </main>
+      {boot && <UpdateNotice token={boot.token} />}
       {toast && (
         <div className={`toast ${toast.error ? 'error' : ''}`} role="status">
           {toast.error ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}

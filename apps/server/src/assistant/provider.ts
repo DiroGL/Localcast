@@ -7,6 +7,7 @@ import type {
   Channel,
   LibraryItem,
   PrivateChannel,
+  TitleDetails,
 } from '../../../../packages/shared/src/index.js';
 import { normalized, type AssistantIntent } from '../../../../packages/shared/src/assistant.js';
 import { limitedJson } from './gemini.js';
@@ -14,7 +15,14 @@ import { archiveId } from '../../../../packages/shared/src/catchup.js';
 import { programmeMatcher } from './programme-search.js';
 
 type Provider = { origin: string; username: string; password: string; id: string };
-type Metadata = { id: string; name: string; rating: string | null; plot: string; genre: string };
+type Metadata = {
+  id: string;
+  name: string;
+  rating: string | null;
+  plot: string;
+  genre: string;
+  cover?: string | null;
+};
 type Programme = {
   channel: string;
   title: string;
@@ -59,6 +67,50 @@ function clean(value: unknown, max = 500) {
         .replace(/https?:\/\/\S+/gi, '[enlace]')
         .slice(0, max)
     : '';
+}
+// A picture's address reaches the panel, so one that carries the account is left out.
+function picture(value: unknown, p: Provider) {
+  const text = Array.isArray(value) ? value[0] : value;
+  if (typeof text !== 'string' || text.length > 1000) return null;
+  try {
+    const url = new URL(text);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    const parts = [
+      ...url.pathname.split('/').map(decodeURIComponent),
+      ...url.searchParams.values(),
+    ];
+    return parts.includes(p.username) || parts.includes(p.password) ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+function list(value: unknown, pattern: RegExp, most: number) {
+  return clean(value, 2000)
+    .split(pattern)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, most);
+}
+function titleDetails(info: Record<string, unknown>, p: Provider): TitleDetails | null {
+  const date = info.releasedate || info.release_date || info.releaseDate || info.year;
+  const clock = /^(\d{1,2}):(\d\d):(\d\d)$/.exec(String(info.duration || ''));
+  const seconds =
+    Number(info.duration_secs) ||
+    (clock ? Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]) : 0);
+  const details: TitleDetails = {
+    plot: clean(info.plot || info.description, 1200).trim(),
+    genres: list(info.genre, /[,/|]/, 4),
+    cast: list(info.cast || info.actors, /,/, 8),
+    director: clean(info.director, 200).trim(),
+    year: /\b(19|20)\d\d\b/.exec(String(date || ''))?.[0] || '',
+    minutes: seconds > 0 ? Math.round(seconds / 60) : 0,
+    rating: providerRating(info),
+    poster: picture(info.cover_big, p) || picture(info.movie_image, p) || picture(info.cover, p),
+    backdrop: picture(info.backdrop_path, p),
+  };
+  return Object.values(details).some((value) => (Array.isArray(value) ? value.length : value))
+    ? details
+    : null;
 }
 function epgText(value: unknown) {
   if (typeof value !== 'string') return '';
@@ -113,6 +165,7 @@ export class ProviderData {
   private queryBudget = { bytes: 0, calls: 0 };
   private refreshBudget = new AsyncLocalStorage<{ bytes: number; calls: number }>();
   private metadataLoads = new Map<string, Promise<any>>();
+  private sheets = new Map<string, { details: TitleDetails | null; updated: number }>();
   withBudget<T>(task: () => Promise<T>) {
     return this.refreshBudget.run({ bytes: 0, calls: 0 }, task);
   }
@@ -138,17 +191,51 @@ export class ProviderData {
       CREATE INDEX IF NOT EXISTS guide_time ON guide(start,end);
       CREATE TABLE IF NOT EXISTS coverage(channel TEXT PRIMARY KEY,updated INTEGER,error INTEGER);
       CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value TEXT);`);
+    // A cache written before posters were kept is asked for again.
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('meta') WHERE name='cover'").get())
+      this.db.exec(
+        "ALTER TABLE meta ADD COLUMN cover TEXT; DELETE FROM state WHERE key LIKE 'meta:%';",
+      );
+  }
+  /**
+   * The provider's list of films or series, ready to be looked up. Reading and comparing
+   * thousands of rows for every card held up the whole server while a page was drawn.
+   */
+  private indexes = new Map<
+    string,
+    { at: number; byId: Map<string, Metadata>; byName: Map<string, Metadata[]> }
+  >();
+  private index(cacheId: string, at: number, rows: Metadata[]) {
+    const byId = new Map<string, Metadata>();
+    const byName = new Map<string, Metadata[]>();
+    for (const row of rows) {
+      byId.set(row.id, row);
+      const key = titleKey(row.name);
+      const named = byName.get(key);
+      if (named) named.push(row);
+      else byName.set(key, [row]);
+    }
+    const index = { at, byId, byName };
+    this.indexes.set(cacheId, index);
+    return index;
   }
   setScope(scope: string, guideScope = scope) {
     if (this.scope === scope) return;
     this.scope = scope;
-    const previous = this.db.prepare("SELECT value FROM state WHERE key='scope'").get()?.value;
+    this.sheets.clear();
+    this.indexes.clear();
     const previousGuide = this.db
       .prepare("SELECT value FROM state WHERE key='guide-scope'")
       .get()?.value;
-    if (previous !== scope)
-      this.db.exec("DELETE FROM meta; DELETE FROM state WHERE key LIKE 'meta:%';");
-    if (previousGuide !== guideScope) this.db.exec('DELETE FROM guide; DELETE FROM coverage;');
+    // Every start-up reimports the list, which gives the catalogue a new revision. What the
+    // provider said about its films and series does not depend on that: it is kept apart by
+    // account and renewed every 24 hours, so it only goes when the list itself is another one.
+    // Wiping it on each import made the next page download the provider's whole list again
+    // and hold the pictures back until it arrived.
+    if (previousGuide !== guideScope)
+      this.db.exec(
+        "DELETE FROM meta; DELETE FROM state WHERE key LIKE 'meta:%'; DELETE FROM guide; DELETE FROM coverage;",
+      );
     this.db.prepare("INSERT OR REPLACE INTO state VALUES('scope',?)").run(scope);
     this.db.prepare("INSERT OR REPLACE INTO state VALUES('guide-scope',?)").run(guideScope);
   }
@@ -469,7 +556,9 @@ export class ProviderData {
               now + (intent.when === 'tomorrow' ? 60 : 36) * 3600,
             ];
     const rows = this.db
-      .prepare(`SELECT * FROM guide WHERE ${catchup ? 'archive=1 AND days>0 AND end<=? AND start>=? - days*86400 AND end-start<=43200' : timeFilter} ORDER BY start ${catchup ? 'DESC' : 'ASC'},channel LIMIT 50000`)
+      .prepare(
+        `SELECT * FROM guide WHERE ${catchup ? 'archive=1 AND days>0 AND end<=? AND start>=? - days*86400 AND end-start<=43200' : timeFilter} ORDER BY start ${catchup ? 'DESC' : 'ASC'},channel LIMIT 50000`,
+      )
       .all(...(catchup ? [now, now] : bounds)) as unknown as Programme[];
     const matches = rows.filter(
       (x) =>
@@ -526,27 +615,67 @@ export class ProviderData {
       updatedAt: this.status(hideAdult).updatedAt,
     };
   }
+  // The account a title comes from; a series answers for it through its first episode.
+  private account(item: LibraryItem, hideAdult: boolean) {
+    const raw =
+      item.itemType === 'series'
+        ? this.catalog.page({ seriesId: item.id, hideAdult, limit: 1 }).items[0]
+        : item;
+    const privateItem = raw && this.catalog.get(raw.id);
+    return privateItem ? providerSource(privateItem.url) : null;
+  }
+  /** Synopsis, data and pictures of one film or series, for its sheet. */
+  async details(
+    item: LibraryItem,
+    hideAdult: boolean,
+    signal: AbortSignal,
+  ): Promise<TitleDetails | null> {
+    const saved = this.sheets.get(item.id);
+    if (saved && saved.updated > this.clock() - 86400000) return saved.details;
+    const p = item.category === 'tv' ? null : this.account(item, hideAdult);
+    if (!p) return null;
+    const series = item.itemType === 'series';
+    // The address of a film carries its number; a series is found by name in the provider's list.
+    const row = series ? await this.metadata(item, hideAdult, signal) : null;
+    const id = series ? row?.id : p.id;
+    if (!id) return null;
+    let info: Record<string, unknown>;
+    try {
+      const answer: any = await this.api(
+        p,
+        series ? 'get_series_info' : 'get_vod_info',
+        { [series ? 'series_id' : 'vod_id']: id },
+        signal,
+      );
+      info = answer?.info && !Array.isArray(answer.info) ? answer.info : {};
+    } catch (error) {
+      if (!row) throw error;
+      signal.throwIfAborted();
+      return titleDetails({ plot: row.plot, genre: row.genre }, p);
+    }
+    signal.throwIfAborted();
+    const details = titleDetails(
+      row ? { ...info, plot: info.plot || row.plot, genre: info.genre || row.genre } : info,
+      p,
+    );
+    if (details && !details.rating) details.rating = row?.rating || null;
+    this.sheets.set(item.id, { details, updated: this.clock() });
+    if (this.sheets.size > 500) this.sheets.delete(this.sheets.keys().next().value!);
+    return details;
+  }
   async metadata(
     item: LibraryItem,
     hideAdult: boolean,
     signal: AbortSignal,
   ): Promise<Metadata | null> {
     if (item.category === 'tv') return null;
-    const raw =
-      item.itemType === 'series'
-        ? this.catalog.page({ seriesId: item.id, hideAdult, limit: 1 }).items[0]
-        : item;
-    const privateItem = raw && this.catalog.get(raw.id);
-    const p = privateItem && providerSource(privateItem.url);
+    const p = this.account(item, hideAdult);
     if (!p) return null;
     // Scope is account-specific through the catalogue fingerprint; no credentials enter the cache.
     const kind = item.category === 'series' ? 'series' : 'movies';
     const cacheId = createHash('sha256')
       .update(`${p.origin}:${p.username}:${p.password}:${kind}`)
       .digest('hex');
-    let rows = this.db
-      .prepare('SELECT id,name,rating,plot,genre FROM meta WHERE scope=? AND kind=? AND updated>?')
-      .all(cacheId, kind, this.clock() - 86400000) as unknown as Metadata[];
     const cachedAt = Number(
       this.db.prepare('SELECT value FROM state WHERE key=?').get(`meta:${cacheId}`)?.value || 0,
     );
@@ -561,7 +690,7 @@ export class ProviderData {
       if (!Array.isArray(data) || data.length > 100000)
         throw new Error('El proveedor no devolvió un catálogo de metadatos válido.');
       signal.throwIfAborted();
-      rows = data
+      const rows: Metadata[] = data
         .filter((x) => x && typeof x === 'object')
         .map((x) => ({
           id: String(x.series_id ?? x.stream_id ?? ''),
@@ -569,14 +698,27 @@ export class ProviderData {
           rating: providerRating(x),
           plot: clean(x.plot, 1000),
           genre: clean(x.genre, 200),
+          cover: picture(x.cover, p),
         }))
         .filter((x) => /^\d+$/.test(x.id));
       this.db.exec('BEGIN');
       try {
         this.db.prepare('DELETE FROM meta WHERE scope=? AND kind=?').run(cacheId, kind);
-        const put = this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?,?,?,?,?,?,?)');
+        const put = this.db.prepare(
+          'INSERT OR REPLACE INTO meta (scope,kind,id,name,rating,plot,genre,updated,cover) VALUES(?,?,?,?,?,?,?,?,?)',
+        );
         for (const r of rows)
-          put.run(cacheId, kind, r.id, r.name, r.rating, r.plot, r.genre, this.clock());
+          put.run(
+            cacheId,
+            kind,
+            r.id,
+            r.name,
+            r.rating,
+            r.plot,
+            r.genre,
+            this.clock(),
+            r.cover ?? null,
+          );
         this.db
           .prepare('INSERT OR REPLACE INTO state VALUES(?,?)')
           .run(`meta:${cacheId}`, String(this.clock()));
@@ -586,8 +728,43 @@ export class ProviderData {
         throw e;
       }
     }
-    if (kind === 'movies') return rows.find((x) => x.id === p.id) || null;
-    const matches = rows.filter((x) => titleKey(x.name) === titleKey(item.name));
+    return this.lookup(cacheId, kind, p, item);
+  }
+  /**
+   * What is already saved of a title, whatever its age, without asking the provider. A card
+   * can then be drawn with its final picture instead of changing it when the answer arrives.
+   */
+  cachedMetadata(item: LibraryItem, hideAdult: boolean): Metadata | null {
+    if (item.category === 'tv') return null;
+    const p = this.account(item, hideAdult);
+    if (!p) return null;
+    const kind = item.category === 'series' ? 'series' : 'movies';
+    const cacheId = createHash('sha256')
+      .update(`${p.origin}:${p.username}:${p.password}:${kind}`)
+      .digest('hex');
+    return this.lookup(cacheId, kind, p, item);
+  }
+  private lookup(
+    cacheId: string,
+    kind: 'series' | 'movies',
+    p: { id: string },
+    item: LibraryItem,
+  ): Metadata | null {
+    const at = Number(
+      this.db.prepare('SELECT value FROM state WHERE key=?').get(`meta:${cacheId}`)?.value || 0,
+    );
+    if (!at) return null;
+    let index = this.indexes.get(cacheId);
+    if (index?.at !== at)
+      index = this.index(
+        cacheId,
+        at,
+        this.db
+          .prepare('SELECT id,name,rating,plot,genre,cover FROM meta WHERE scope=? AND kind=?')
+          .all(cacheId, kind) as unknown as Metadata[],
+      );
+    if (kind === 'movies') return index.byId.get(p.id) || null;
+    const matches = index.byName.get(titleKey(item.name)) ?? [];
     if (matches.length > 1 && item.year) {
       const byYear = matches.filter(
         (x) => Number(/[\[(]((?:19|20)\d{2})[\])]/.exec(x.name)?.[1]) === item.year,

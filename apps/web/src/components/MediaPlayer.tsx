@@ -1,7 +1,12 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { describeError } from '../../../../packages/shared/src/errors.js';
-import { localVodBufferSeconds } from '../../../../packages/shared/src/playback-buffer.js';
+import {
+  hlsBuffering,
+  nextBufferLevel,
+  type Stall,
+} from '../../../../packages/shared/src/playback-buffer.js';
+import { planFor, saveBufferLevel, savedBufferLevel, trackStalls } from '../lib/buffer-level.js';
 import {
   AlertCircle,
   Play,
@@ -17,7 +22,9 @@ import {
 import type { StreamState, PlaybackControl } from '../../../../packages/shared/src/index.js';
 import { PHASE_LABELS } from '../../../../packages/shared/src/index.js';
 import { timeLabel } from './PlaybackControls.js';
+import { BufferMeter, SeekBar } from './BufferMeter.js';
 import { isLocalFormatError } from '../lib/local-compatibility.js';
+import { placeCues } from '../lib/subtitles.js';
 
 export function MediaPlayer({
   stream,
@@ -50,6 +57,22 @@ export function MediaPlayer({
   const frameGeneration = useRef<string | null>(null);
   const recovered = useRef(false);
   const compatibilityAttempt = useRef<string | null>(null);
+  const loweredFor = useRef<string | null>(null);
+  // This device's own margin against a bad connection: which of the server's levels it uses.
+  const bufferState = useRef<{ level: number; changedAt: number } | null>(null);
+  const stalls = useRef<Stall[]>([]);
+  const buffer = () => (bufferState.current ??= savedBufferLevel());
+  const bufferConfig = () => {
+    const current = latest.current.stream;
+    return hlsBuffering(planFor(current?.buffer, buffer().level), {
+      local,
+      seekable: Boolean(current?.playback?.seekable),
+      bitrate: current?.variants[0]?.bitrate,
+    });
+  };
+  const applyBuffer = (hls: Hls) => {
+    Object.assign(hls.config, bufferConfig());
+  };
   const [switchingCompatible, setSwitchingCompatible] = useState(false);
   const [levels, setLevels] = useState<{ height: number; index: number }[]>([]);
   const [quality, setQuality] = useState(-1),
@@ -208,11 +231,8 @@ export function MediaPlayer({
     };
   }, [stream?.generation, stream?.phase, stream?.playback?.paused]);
   const report = (force = false) => {
-    for (const track of Array.from(video.current?.textTracks ?? [])) {
-      for (const cue of Array.from(track.activeCues ?? [])) {
-        if (cue instanceof VTTCue && (cue.line === 'auto' || Number(cue.line) < 0)) cue.line = -4;
-      }
-    }
+    // A browser playing HLS by itself gives no notice of new cues: place them as time passes.
+    if (!player.current && video.current) placeCues(video.current.textTracks);
     const element = video.current,
       state = latest.current.stream;
     if (
@@ -337,6 +357,49 @@ export function MediaPlayer({
       }
     };
     element.addEventListener('error', nativeError);
+    // Ver yo, converting: a stall with nothing prepared ahead means the conversion is too slow.
+    const lowerQuality = () => {
+      const { stream: state, onControl: control } = latest.current;
+      const generation = state?.generation;
+      const playback = state?.playback;
+      if (!local || state?.phase !== 'live' || state.encoder === 'copy') return;
+      if (!generation || !playback || loweredFor.current === generation) return;
+      const height = [1080, 720, 480].find((value) => value < (state.variants[0]?.height ?? 0));
+      if (!height || playback.encodedUntil - playback.position > 6) return;
+      loweredFor.current = generation;
+      void control?.({ maxHeight: height, generation }).catch(() => {});
+    };
+    // A stall on this device moves it up one level, never past what the server allows.
+    const stopTracking = trackStalls(element, (stall) => {
+      const hls = player.current,
+        current = latest.current.stream;
+      if (!hls || current?.phase !== 'live') return;
+      lowerQuality();
+      stalls.current = [...stalls.current, stall].slice(-8);
+      const state = buffer(),
+        now = Date.now(),
+        level = nextBufferLevel({
+          level: state.level,
+          levels: current.buffer?.levels.length ?? 1,
+          stalls: stalls.current,
+          now,
+          changedAt: state.changedAt,
+        });
+      if (level === state.level) return;
+      stalls.current = [];
+      bufferState.current = { level, changedAt: now };
+      saveBufferLevel(level, now);
+      applyBuffer(hls);
+      // A live channel only gains margin by sitting further behind the broadcast.
+      const target = hls.liveSyncPosition;
+      if (
+        !local &&
+        !current.playback?.seekable &&
+        target != null &&
+        element.currentTime > target + 1
+      )
+        element.currentTime = target;
+    });
     const play = () => {
       const current = latest.current;
       if (
@@ -375,7 +438,7 @@ export function MediaPlayer({
         // Match the retained local files so short backward seeks can stay in
         // MSE instead of reopening the source after just two seconds.
         backBufferLength: local ? 8 : 2,
-        liveSyncDurationCount: 2,
+        liveSyncDurationCount: 3,
         // Keep a small delay after a stall instead of skipping forward to recover latency.
         liveMaxLatencyDurationCount: Infinity,
         maxBufferLength: 4,
@@ -388,12 +451,12 @@ export function MediaPlayer({
         setLevels(hls.levels.map((level, index) => ({ height: level.height, index })));
         play();
       });
-      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, applyTracks);
-      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, applyTracks);
-      hls.on(Hls.Events.CUES_PARSED, (_, data) => {
-        for (const cue of data.cues)
-          if (cue instanceof VTTCue && (cue.line === 'auto' || Number(cue.line) < 0)) cue.line = -4;
-      });
+      // hls.js sets its own default track right after announcing the tracks, so the chosen
+      // ones are applied once it has finished.
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => queueMicrotask(applyTracks));
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => queueMicrotask(applyTracks));
+      // The cues of a piece have just been added and none has been drawn yet.
+      hls.on(Hls.Events.SUBTITLE_FRAG_PROCESSED, () => placeCues(element.textTracks));
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) =>
         setHeight(hls.levels[data.level]?.height ?? 0),
       );
@@ -445,6 +508,7 @@ export function MediaPlayer({
       player.current?.destroy();
       player.current = null;
       loadedGeneration.current = null;
+      stopTracking();
       element.removeEventListener('error', nativeError);
       element.removeEventListener('loadeddata', ready);
       element.removeEventListener('canplay', ready);
@@ -494,10 +558,21 @@ export function MediaPlayer({
     frameGeneration.current = null;
     const source = `/${local ? 'local' : 'live'}/${stream.generation}/master.m3u8`;
     if (hls) {
-      const reserve =
-        local && stream.playback?.seekable ? localVodBufferSeconds(stream.variants[0]?.bitrate) : 4;
-      hls.config.maxBufferLength = reserve;
-      hls.config.maxMaxBufferLength = reserve;
+      // A device that has been quiet for a while goes back a level before the next broadcast.
+      const now = Date.now(),
+        state = buffer(),
+        level = nextBufferLevel({
+          level: state.level,
+          levels: stream.buffer?.levels.length ?? 1,
+          stalls: stalls.current,
+          now,
+          changedAt: state.changedAt,
+        });
+      if (level !== state.level) {
+        bufferState.current = { level, changedAt: now };
+        saveBufferLevel(level, now);
+      }
+      applyBuffer(hls);
       hls.config.startPosition = local
         ? Math.max(0, (stream.playback?.position ?? 0) - (stream.playback?.offset ?? 0))
         : -1;
@@ -767,15 +842,15 @@ export function MediaPlayer({
           <div className="player-chrome" aria-hidden={!chromeVisible}>
             {seekable && (
               <div className="player-seek">
-                <input
-                  type="range"
-                  aria-label="Posición local"
-                  min={0}
+                <SeekBar
+                  video={video}
+                  start={(stream?.playback?.offset ?? 0) + timeline.current}
+                  position={position}
+                  value={preview ?? position}
                   max={Math.max(0, (stream?.playback?.duration ?? 0) - 2)}
-                  step={1}
-                  value={Math.floor(preview ?? position)}
                   disabled={controlBusy}
-                  onChange={(event) => setPreview(Number(event.target.value))}
+                  active={chromeVisible}
+                  onSeek={setPreview}
                 />
                 {preview !== null && (
                   <button
@@ -844,6 +919,15 @@ export function MediaPlayer({
                   EN DIRECTO
                 </button>
               )}
+              {!seekable && stream?.buffer?.mode !== 'none' && (
+                <BufferMeter
+                  video={video}
+                  target={() =>
+                    player.current?.config.maxBufferLength ?? bufferConfig().maxBufferLength
+                  }
+                  active={chromeVisible}
+                />
+              )}
               <span className="player-spacer" />
               <div className="player-volume">
                 <button
@@ -889,11 +973,13 @@ export function MediaPlayer({
       <div className="viewer-controls player-details" aria-hidden={!chromeVisible}>
         <span>
           {local
-            ? stream?.playback?.compatible
-              ? 'Modo compatible · resolución fuente · vídeo convertido a H.264'
-              : stream?.encoder === 'copy'
-                ? 'Calidad fuente · solo en este ordenador'
-                : 'Resolución fuente · vídeo procesado'
+            ? stream?.playback?.maxHeight
+              ? 'Calidad reducida para que no se corte · vídeo convertido a H.264'
+              : stream?.playback?.compatible
+                ? 'Modo compatible · resolución fuente · vídeo convertido a H.264'
+                : stream?.encoder === 'copy'
+                  ? 'Calidad fuente · solo en este ordenador'
+                  : 'Resolución fuente · vídeo procesado'
             : live
               ? 'Emisión sincronizada'
               : 'Esperando conexión'}

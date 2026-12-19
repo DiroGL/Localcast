@@ -5,7 +5,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { StreamEngine } from '../packages/streaming/src/engine.js';
 import { mediaFixture } from './helpers/media-fixture.js';
 import { addSubtitleGroups, playlistSegments } from '../packages/streaming/src/playlists.js';
-import { localVodBufferSeconds } from '../packages/shared/src/playback-buffer.js';
+import {
+  localVodBufferSeconds,
+  serverPlan,
+  SHARED_LEAD,
+} from '../packages/shared/src/playback-buffer.js';
 
 test(
   'local and shared VOD pace a short reserve and pause reception without reopening the source',
@@ -46,7 +50,10 @@ test(
         // before FFmpeg acknowledged the immediate startup pause.
         await delay(2200);
         let head = engine.state.playback!.encodedUntil;
-        const reserve = local ? localVodBufferSeconds(engine.state.variants[0].bitrate) : 3;
+        const plan = serverPlan(undefined);
+        const reserve = local
+          ? localVodBufferSeconds(engine.state.variants[0].bitrate, plan)
+          : plan.burst;
         assert.ok(head <= reserve + 4, `only the short startup reserve is prepared: ${head}`);
         await delay(32000);
         assert.deepEqual(ended, [], 'a pause longer than the stall timeout must not stop playback');
@@ -84,13 +91,17 @@ test(
         pause(false);
         await delay(4000);
         assert.ok(engine.state.playback!.encodedUntil > head);
+        // A subtitled film is held by the engine 2 × SHARED_LEAD ahead of the shared position,
+        // which itself stays SHARED_LEAD behind the last piece: on resuming it may refill up to
+        // that reserve, never the whole film.
         assert.ok(
-          engine.state.playback!.encodedUntil - head <= (local ? 8 : 6),
+          engine.state.playback!.encodedUntil - head <= (local ? 8 : 2 * SHARED_LEAD - 2),
           'resume stays paced, allowing local 1.25x refill and segment rounding',
         );
         const segments = playlistSegments(await engine.playlist('480p/index.m3u8'));
         assert.ok(segments.length > 0);
-        if (!local) assert.ok(segments.length <= 6);
+        // That reserve in 2 s pieces, plus the one being played and one of rounding.
+        if (!local) assert.ok(segments.length <= SHARED_LEAD + 2, `${segments.length} pieces`);
         if (!local) assert.ok(engine.state.playback!.position > position);
         assert.equal(engine.state.generation, generation);
         assert.equal(fixture.requests(), requests);

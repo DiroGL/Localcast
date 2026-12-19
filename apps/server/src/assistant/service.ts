@@ -9,7 +9,8 @@ import {
 import {
   asksExternal,
   asksRating,
-  channelWebRequest,
+  catalogOverview,
+  recommends,
   basicIntent,
   normalized,
   question,
@@ -29,11 +30,22 @@ import {
   type CloudProvider,
 } from '../../../../packages/shared/src/assistant-providers.js';
 import { ProviderData } from './provider.js';
+import { Artwork, type ArtworkItem } from './artwork.js';
 import {
   cleanContentTitle,
   explicitTitleYear,
 } from '../../../../packages/shared/src/content-title.js';
 import { identifyContent, preferExactTitle } from './content-resolution.js';
+
+type ArtworkSource = {
+  id: string;
+  name: string;
+  category?: string;
+  group?: string;
+  year?: number | null;
+  logo?: string | null;
+  poster?: string | null;
+};
 
 export class AssistantService {
   private mode: AssistantMode = 'basic';
@@ -49,6 +61,7 @@ export class AssistantService {
   private epoch = 0;
   readonly credentials: CredentialStore;
   readonly provider: ProviderData;
+  private artworkLookup: Artwork;
   private preferences: string;
   constructor(
     private catalog: Catalog,
@@ -58,8 +71,16 @@ export class AssistantService {
     credentials?: CredentialStore,
     provider?: ProviderData,
     private compatible = new CompatibleAssistant(),
+    artwork?: Artwork,
   ) {
     this.preferences = resolve(directory, 'assistant.json');
+    // Pictures looked up on the Internet are off in tests, and LOCALCAST_ARTWORK=0 turns them off.
+    this.artworkLookup =
+      artwork ||
+      new Artwork(resolve(directory, 'artwork.db'), {
+        enabled: process.env.LOCALCAST_TEST !== '1' && process.env.LOCALCAST_ARTWORK !== '0',
+        country: process.env.LOCALCAST_ARTWORK_COUNTRY,
+      });
     this.credentials = credentials || new CredentialStore(directory);
     for (const id of Object.keys(CLOUD_PROVIDERS) as CloudProvider[])
       this.stores.set(
@@ -268,20 +289,72 @@ export class AssistantService {
     try {
       let intent: AssistantIntent;
       const localIntent = basicIntent(text);
-      if (localIntent.action === 'guide' || (channelWebRequest(text) && !asksRating(text)))
+      if (catalogOverview(text)) {
+        const hide = this.hideAdult();
+        const stats = this.catalog.stats(hide);
+        const groups = this.catalog
+          .groups(hide)
+          .filter((group) => !localIntent.category || group.category === localIntent.category)
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 5)
+          .map((g) => `${g.name} (${g.count})`);
+        const { tv, movies, series } = stats.categories;
+        return {
+          text:
+            `Tu catálogo tiene ${tv} ${tv === 1 ? 'canal' : 'canales'}, ${movies} ${movies === 1 ? 'película' : 'películas'} y ${series} ${series === 1 ? 'serie' : 'series'} con ${stats.episodes} ${stats.episodes === 1 ? 'episodio' : 'episodios'}. Favoritos: ${stats.favorites}. Grupos: ${stats.groups}.` +
+            (groups.length
+              ? ' Grupos más grandes' +
+                (localIntent.category ? ' de la categoría consultada' : '') +
+                ': ' +
+                groups.join(', ') +
+                '.'
+              : ''),
+          cards: [],
+        };
+      }
+      try {
+        if (
+          (localIntent.action === 'guide' &&
+            /\b(echan|ponen|emiten|partidos?|catch up|epg|que hay|programacion de|guia de|horario de|a que hora)\b/.test(
+              normalized(text),
+            )) ||
+          (this.mode === 'chrome' && !value.intent)
+        )
+          intent = localIntent;
+        else if (this.mode === 'chrome') intent = validateIntent(value.intent);
+        else if (this.mode === 'gemini') {
+          const key = await this.credentials.get();
+          if (!key) throw new Error('Conecta Gemini o selecciona Búsqueda básica.');
+          intent = await this.cloud(key, combined, (model) =>
+            this.gemini.interpret(key, model, text, combined),
+          );
+        } else if (isCloudProvider(this.mode)) {
+          const key = await this.stores.get(this.mode)!.get();
+          if (!key) throw new Error('Conecta la clave de ese proveedor.');
+          intent = await this.compatible.interpret(this.mode, key, this.model, text, combined);
+        } else intent = localIntent;
+      } catch (error) {
+        combined.throwIfAborted();
+        if (!['count', 'favorites', 'series', 'search', 'guide'].includes(localIntent.action))
+          throw error;
         intent = localIntent;
-      else if (this.mode === 'chrome') intent = validateIntent(value.intent);
-      else if (this.mode === 'gemini') {
-        const key = await this.credentials.get();
-        if (!key) throw new Error('Conecta Gemini o selecciona Búsqueda básica.');
-        intent = await this.cloud(key, combined, (model) =>
-          this.gemini.interpret(key, model, text, combined),
-        );
-      } else if (isCloudProvider(this.mode)) {
-        const key = await this.stores.get(this.mode)!.get();
-        if (!key) throw new Error('Conecta la clave de ese proveedor.');
-        intent = await this.compatible.interpret(this.mode, key, this.model, text, combined);
-      } else intent = basicIntent(text);
+      }
+      if (
+        recommends(text) &&
+        (intent.category ||
+          localIntent.category ||
+          /\b(que puedo ver|que me recomiendas ver|algo para ver|catalogo)\b/.test(
+            normalized(text),
+          )) &&
+        !asksRating(text)
+      ) {
+        intent = {
+          ...intent,
+          action: 'search',
+          category: intent.category || localIntent.category || 'movies',
+          query: intent.query || localIntent.query,
+        };
+      }
       if (intent.action === 'outside' && text.trim().length <= 200) {
         const exact = this.catalog.library({
           query: cleanContentTitle(text),
@@ -295,15 +368,13 @@ export class AssistantService {
       // An explicit external score request must not be downgraded to a provider score.
       if (asksExternal(text) && localIntent.action === 'external')
         intent = { ...intent, action: 'external', query: intent.query || localIntent.query };
-      if (intent.action === 'external' && !asksExternal(text))
-        intent = { ...intent, action: 'outside' };
-      if (intent.action === 'rating' && !asksRating(text))
-        intent = { ...intent, action: 'outside' };
+      if (intent.action === 'external' && !asksExternal(text)) intent = localIntent;
+      if (intent.action === 'rating' && !asksRating(text)) intent = localIntent;
       // The interpreter classifies semantic media questions. Do not override it with
       // a vocabulary allowlist: valid titles, teams and phrasings are open-ended.
       // Guide/media questions can be identified semantically by any configured
       // interpreter; they do not need the exact words "Internet" or "programación".
-      if (intent.action === 'outside' && localIntent.action === 'content_info')
+      if (intent.action === 'outside' && !intent.answer?.trim() && localIntent.action !== 'outside')
         intent = localIntent;
       if (
         /^(esa|esta|la serie|la pelicula|ella|ese|este|la segunda temporada)$/i.test(
@@ -345,12 +416,16 @@ export class AssistantService {
   ): Promise<AssistantReply> {
     if (intent.action === 'outside')
       return {
-        text: 'Solo puedo ayudarte con el catálogo, la programación y el uso de Localcast.',
+        text:
+          intent.answer?.trim() ||
+          (this.mode === 'basic' || this.mode === 'chrome'
+            ? 'Para preguntas generales, activa la IA de Chrome o conecta un proveedor en Configurar asistente. La búsqueda básica consulta tu catálogo.'
+            : 'El modelo no ha devuelto una respuesta. Prueba otra conexión en Configurar asistente.'),
         cards: [],
       };
     if (intent.action === 'help')
       return {
-        text: 'Busca títulos, consulta temporadas, favoritos o programación. Ver yo reproduce en este equipo; Emitir comparte con tu red. Las valoraciones solo se consultan cuando las pides.',
+        text: 'Prueba «Analiza mi catálogo», «Busca Matrix» o «Qué ponen en La 1». Con una IA activa puedes preguntar sobre cualquier tema. Ver yo reproduce en este equipo y Emitir comparte con tu red.',
         cards: [],
       };
     if (intent.action === 'guide') {
@@ -372,8 +447,41 @@ export class AssistantService {
           : 'No aparece en la guía disponible. Actualízala por canal o selecciona Gemini para buscar en Internet; puede faltar cobertura o programación actual/futura.',
       };
     }
-    if (intent.action === 'content_info')
-      return this.contentWebSearch(original, 'info', intent.when, signal);
+    if (intent.action === 'content_info') {
+      const match =
+        intent.query &&
+        preferExactTitle(this.catalog, {
+          query: intent.query,
+          hideAdult: this.hideAdult(),
+          category: intent.category || undefined,
+          combineFilters: true,
+          page,
+          limit: 5,
+        });
+      const cards = match ? match.items.map((item) => ({ item })) : [];
+      const wantsWeb = /\b(internet|web|google|plataforma|estreno|horario)\b/.test(
+        normalized(original),
+      );
+      const local = cards.length
+        ? `En tu catálogo: ${cards.map((c) => c.item.name).join(', ')}.`
+        : '';
+      if (
+        !wantsWeb &&
+        (intent.answer?.trim() || (local && /\bdonde (puedo )?ver\b/.test(normalized(original))))
+      )
+        return {
+          text: [local, intent.answer?.trim()].filter(Boolean).join(' '),
+          cards,
+          total: (match && match.total) || undefined,
+        };
+      const web = await this.contentWebSearch(original, 'info', intent.when, signal);
+      return {
+        ...web,
+        text: [local, web.text].filter(Boolean).join(' '),
+        cards,
+        total: (match && match.total) || undefined,
+      };
+    }
     if (intent.action === 'channel_info' || intent.action === 'web_guide') {
       const resolved = identifyContent(this.catalog, {
         query: intent.query,
@@ -442,22 +550,27 @@ export class AssistantService {
       query,
       category: intent.category || (intent.action === 'series' ? 'series' : undefined),
       hideAdult: this.hideAdult(),
-      favorites: intent.action === 'favorites',
+      sort: recommends(original) ? 'year' : undefined,
+      favorites:
+        intent.action === 'favorites' ||
+        (intent.action === 'count' && /\bfavorit[oa]s?\b/.test(normalized(original))),
       combineFilters: true,
       year: yearMatch ? Number(yearMatch[0]) : undefined,
       page,
       limit: 5,
     };
+    const recommendation = recommends(original) && intent.action === 'search';
     const broadSearch =
       intent.action === 'search' &&
       /^(?:busca(?:me|r)?|muestrame|muestra)\b/.test(normalized(original)) &&
       cleanContentTitle(original) === original.trim();
-    const library = broadSearch
-      ? this.catalog.library(lookup)
-      : preferExactTitle(this.catalog, lookup);
+    const library =
+      broadSearch || recommendation
+        ? this.catalog.library(lookup)
+        : preferExactTitle(this.catalog, lookup);
     if (intent.action === 'count')
       return {
-        text: `${library.total} contenidos en tu catálogo para esa consulta. Las series se cuentan como títulos, no como episodios.`,
+        text: `Hay ${library.total} ${library.total === 1 ? 'resultado' : 'resultados'} en tu catálogo. Las series se cuentan por título.`,
         cards: [],
         total: library.total,
       };
@@ -469,6 +582,12 @@ export class AssistantService {
         text: 'No encuentro coincidencias en tu catálogo. Prueba el título o el nombre del canal.',
         cards: [],
         total: 0,
+      };
+    if (recommendation)
+      return {
+        text: `Encontré ${library.total} ${library.total === 1 ? 'opción' : 'opciones'} en tu catálogo. ${library.items.map((i) => i.name).join(', ')}.`,
+        cards,
+        total: library.total,
       };
     if (intent.action === 'series') {
       const resolved = identifyContent(this.catalog, {
@@ -642,6 +761,79 @@ export class AssistantService {
       }
     );
   }
+  /**
+   * The provider's own poster of each series, from what is already saved. Nothing is asked of
+   * the provider, so a page of the catalogue comes with the picture it will end up showing.
+   */
+  cachedPosters(items: { id: string; itemType?: string }[]) {
+    const posters: Record<string, string> = Object.create(null);
+    try {
+      this.sync();
+      for (const item of items) {
+        if (item.itemType !== 'series') continue;
+        const series = this.catalog.series(item.id, this.hideAdult());
+        const cover = series && this.provider.cachedMetadata(series, this.hideAdult())?.cover;
+        if (cover) posters[item.id] = cover;
+      }
+    } catch {
+      /* The pictures of the catalogue are an extra: whatever fails, the page still comes. */
+    }
+    return posters;
+  }
+  private artworkItems(items: ArtworkSource[]) {
+    return items.flatMap((item): ArtworkItem[] => {
+      // Only what has no picture, and nothing adult is ever sent to the Internet.
+      if (
+        !['tv', 'movies', 'series'].includes(String(item.category)) ||
+        item.logo ||
+        adultLabel(item.name + ' ' + (item.group ?? ''))
+      )
+        return [];
+      return [
+        {
+          id: item.id,
+          name: item.name,
+          group: item.group,
+          year: item.year,
+          category: item.category as ArtworkItem['category'],
+        },
+      ];
+    });
+  }
+  /**
+   * What is already known of the cards that came without a picture: the one found on the
+   * Internet, or an empty text when there is none to be had.
+   */
+  cachedArtwork(items: ArtworkSource[]) {
+    try {
+      return this.artworkLookup.known(this.artworkItems(items.filter((item) => !item.poster)));
+    } catch {
+      return Object.create(null) as Record<string, string>;
+    }
+  }
+  /**
+   * Looks up, away from the page, the pictures of cards that have none. The page asks once its
+   * cards are shown, so it never waits for this.
+   */
+  async artwork(value: Record<string, unknown>, signal: AbortSignal) {
+    if (
+      !Array.isArray(value.ids) ||
+      value.ids.length > 24 ||
+      value.ids.some((id) => typeof id !== 'string' || id.length > 160)
+    )
+      throw new Error('Consulta de imágenes no válida.');
+    this.sync();
+    const found = (value.ids as string[]).flatMap((id) => {
+      const raw = this.catalog.series(id, this.hideAdult()) || this.catalog.get(id);
+      return raw ? [raw] : [];
+    });
+    const items = this.artworkItems(found.filter((raw) => !raw.logo));
+    const posters = await this.artworkLookup.resolve(
+      items,
+      AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+    );
+    return { posters };
+  }
   async ratings(value: Record<string, unknown>, signal: AbortSignal) {
     if (
       !Array.isArray(value.ids) ||
@@ -658,6 +850,7 @@ export class AssistantService {
     try {
       return await this.provider.withBudget(async () => {
         const ratings: Record<string, string | null> = Object.create(null);
+        const posters: Record<string, string> = Object.create(null);
         for (const id of new Set(value.ids as string[])) {
           combined.throwIfAborted();
           const series = this.catalog.series(id, this.hideAdult());
@@ -671,8 +864,9 @@ export class AssistantService {
             continue;
           const item = series || { ...channel!, itemType: 'channel' as const };
           try {
-            ratings[id] =
-              (await this.provider.metadata(item, this.hideAdult(), combined))?.rating || null;
+            const meta = await this.provider.metadata(item, this.hideAdult(), combined);
+            ratings[id] = meta?.rating || null;
+            if (series && meta?.cover) posters[id] = meta.cover;
           } catch {
             combined.throwIfAborted();
             ratings[id] = null;
@@ -680,8 +874,38 @@ export class AssistantService {
         }
         if (epoch !== this.epoch || revision !== this.revision())
           throw new Error('La biblioteca ha cambiado.');
-        return { ratings };
+        return { ratings, posters };
       });
+    } finally {
+      this.active.delete(controller);
+    }
+  }
+  async details(value: Record<string, unknown>, signal: AbortSignal) {
+    const id = value.id;
+    if (typeof id !== 'string' || id.length > 160) throw new Error('Consulta de ficha no válida.');
+    this.sync();
+    const epoch = this.epoch;
+    const revision = this.revision();
+    const series = this.catalog.series(id, this.hideAdult());
+    const channel = series ? null : this.catalog.get(id);
+    const raw = series || channel;
+    if (
+      !raw ||
+      raw.category === 'tv' ||
+      (this.hideAdult() && adultLabel(raw.name + ' ' + raw.group))
+    )
+      return { details: null };
+    const item = series || { ...channel!, itemType: 'channel' as const };
+    const controller = new AbortController();
+    this.active.add(controller);
+    const combined = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(30000)]);
+    try {
+      const details = await this.provider.withBudget(() =>
+        this.provider.details(item, this.hideAdult(), combined),
+      );
+      if (epoch !== this.epoch || revision !== this.revision())
+        throw new Error('La biblioteca ha cambiado.');
+      return { details };
     } finally {
       this.active.delete(controller);
     }
@@ -710,6 +934,7 @@ export class AssistantService {
       if (this.stopped) throw new Error('El asistente no está disponible.');
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
+    signal.throwIfAborted();
     if (this.mutation || this.stopped) throw new Error('El asistente no está disponible.');
     if (revision !== this.revision()) throw new Error('La biblioteca ha cambiado.');
     if (typeof query !== 'string' || query.length > 100)
@@ -735,5 +960,6 @@ export class AssistantService {
     this.invalidate();
     while (this.active.size || this.mutation) await new Promise((r) => setTimeout(r, 20));
     this.provider.close();
+    this.artworkLookup.close();
   }
 }

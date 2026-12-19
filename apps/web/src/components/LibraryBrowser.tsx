@@ -30,15 +30,28 @@ import { number, folderLabel } from '../lib/text.js';
 import { CatalogImage } from './CatalogImage.js';
 import { TvGuideBrowser } from './TvGuideBrowser.js';
 import { preloadTvGuide, checkTvGuideUpdates, useTvGuideSnapshot } from '../lib/tv-guide-cache.js';
-import { useProviderRatings } from '../lib/provider-ratings.js';
+import { providerPoster, useProviderRatings } from '../lib/provider-ratings.js';
+import { useArtwork } from '../lib/artwork.js';
+import { keepPicture, thumbnailUrl } from '../lib/images.js';
 import { ChannelCard } from './ChannelCard.js';
 import { useCatalogLayout } from '../lib/use-catalog-layout.js';
+import { TitleBackdrop, TitleDialog, TitleSheet } from './TitleSheet.js';
+import { prefetchTitleDetails, useTitleDetails } from '../lib/title-details.js';
 
 export interface LibraryLocation {
   category: Category;
   group: string;
   seriesId?: string;
   season?: number;
+}
+// What was already on screen, so going back to it does not wait for the server. It is asked
+// for again all the same, and the keys carry the revision of the catalogue they came from.
+const KEPT = 60;
+const kept = new Map<string, LibraryPage | SeriesDetail>();
+function keep(key: string, value: LibraryPage | SeriesDetail) {
+  kept.delete(key);
+  kept.set(key, value);
+  if (kept.size > KEPT) kept.delete(kept.keys().next().value!);
 }
 function seasonLabel(number: number) {
   return number === -1 ? 'Sin temporada' : number === 0 ? 'Especiales' : `Temporada ${number}`;
@@ -85,12 +98,19 @@ export function LibraryBrowser(props: Props) {
   const guideSnapshot = useTvGuideSnapshot();
   const guideChannels =
     guideSnapshot.data?.channels.filter((c) => c.programmes > 0).map((c) => c.id) || [];
+  // The whole guide is some 17 MB that the server prepares in one go, holding every other
+  // request meanwhile. Only where it is used, and once the catalogue is already on screen.
+  const guideWanted = (location.category === 'tv' || favorites) && !props.importing;
+  const catalogueShown = data !== null;
   useEffect(() => {
-    if (props.importing) return;
-    void preloadTvGuide(revision);
+    if (!guideWanted || !catalogueShown) return;
+    const first = setTimeout(() => void preloadTvGuide(revision), 400);
     const timer = setInterval(() => void checkTvGuideUpdates(revision), 60000);
-    return () => clearInterval(timer);
-  }, [revision, props.importing]);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [revision, guideWanted, catalogueShown]);
   useEffect(() => {
     setGuideSelection(null);
   }, [location.category, favorites]);
@@ -141,10 +161,15 @@ export function LibraryBrowser(props: Props) {
       setSeries(null);
       return;
     }
-    setSeries((current) => (current?.id === location.seriesId ? current : null));
+    const key = `${revision}:series:${location.seriesId}`;
+    const saved = kept.get(key) as SeriesDetail | undefined;
+    setSeries((current) => saved ?? (current?.id === location.seriesId ? current : null));
     const abort = new AbortController();
     get<SeriesDetail>(`/api/series/${location.seriesId}`, abort.signal)
-      .then(setSeries)
+      .then((result) => {
+        keep(key, result);
+        setSeries(result);
+      })
       .catch((error) => {
         if (error.name !== 'AbortError') setError(error.message);
       });
@@ -161,9 +186,12 @@ export function LibraryBrowser(props: Props) {
       sort,
       props.assistantResults,
     ]);
-    if (previousRequest.current !== requestKey) setData(null);
+    const changed = previousRequest.current !== requestKey;
     previousRequest.current = requestKey;
-    if (seasonsView || !pageSize) return;
+    if (seasonsView || !pageSize) {
+      if (changed) setData(null);
+      return;
+    }
     const abort = new AbortController();
     const params = new URLSearchParams({
       q: search,
@@ -176,6 +204,8 @@ export function LibraryBrowser(props: Props) {
     if (location.group) params.set('group', location.group);
     if (location.seriesId) params.set('series', location.seriesId);
     if (location.season !== undefined) params.set('season', String(location.season));
+    const path = episodesView ? '/api/catalog' : '/api/library';
+    const key = `${revision}:${path}?${params}`;
     if (props.assistantResults) {
       const items = props.assistantResults.reply.cards.map((c) =>
         'itemType' in c.item ? c.item : { ...c.item, itemType: 'channel' as const },
@@ -183,23 +213,25 @@ export function LibraryBrowser(props: Props) {
       setData({ items, total: items.length, page: 1, pages: 1, globalSearch: true });
       return () => abort.abort();
     }
-    const path = episodesView ? '/api/catalog' : '/api/library';
+    if (changed) setData((kept.get(key) as LibraryPage | undefined) ?? null);
     get<LibraryPage | CatalogPage>(`${path}?${params}`, abort.signal)
       .then((result) => {
         if (result.page > result.pages) {
           setPage(result.pages);
           return;
         }
-        if (episodesView)
-          setData({
-            ...result,
-            items: (result as CatalogPage).items.map((item) => ({
-              ...item,
-              itemType: 'channel' as const,
-            })),
-            globalSearch: false,
-          });
-        else setData(result as LibraryPage);
+        const shown: LibraryPage = episodesView
+          ? {
+              ...result,
+              items: (result as CatalogPage).items.map((item) => ({
+                ...item,
+                itemType: 'channel' as const,
+              })),
+              globalSearch: false,
+            }
+          : (result as LibraryPage);
+        keep(key, shown);
+        setData(shown);
       })
       .catch((error) => {
         if (error.name !== 'AbortError') setError(error.message);
@@ -226,6 +258,33 @@ export function LibraryBrowser(props: Props) {
     revision,
     props.importing,
   );
+  // Pictures from the Internet for the cards whose list brings none, asked for in the background.
+  const artwork = useArtwork(data?.items || [], revision, props.importing);
+  const sheetSeries = (seasonsView || episodesView) && series?.id === location.seriesId && series;
+  const seriesSheet = useTitleDetails(
+    sheetSeries ? sheetSeries.id : null,
+    revision,
+    props.importing,
+  );
+  const [film, setFilm] = useState<{ channel: Channel; playable: boolean } | null>(null);
+  useEffect(() => setFilm(null), [location.category, location.group, location.seriesId, favorites]);
+  // The star of the open sheet follows the catalogue.
+  const openFilm =
+    film &&
+    ((data?.items.find((item) => item.id === film.channel.id) as Channel | undefined) ??
+      film.channel);
+  const shownFilm = openFilm && {
+    ...openFilm,
+    poster: openFilm.poster ?? artwork(openFilm.id),
+  };
+  // The sheet of a series shows the very picture of the card that opened it.
+  const seriesPicture = sheetSeries
+    ? keepPicture(revision + ':' + sheetSeries.id, sheetSeries.poster, sheetSeries.logo)
+    : undefined;
+  const seriesImage =
+    sheetSeries && seriesPicture
+      ? thumbnailUrl(seriesPicture, seriesPicture === sheetSeries.logo ? 'series' : 'movies')
+      : null;
   const title = global
     ? props.assistantResults
       ? 'Resultados del asistente'
@@ -267,11 +326,57 @@ export function LibraryBrowser(props: Props) {
       {guideSelection !== null && (
         <TvGuideBrowser channel={guideSelection} onClose={() => setGuideSelection(null)} />
       )}
-      <div className="page-heading library-hero">
-        <div>
-          <h1>{title}</h1>
-          <p>{subtitle}</p>
-        </div>
+      {film && shownFilm && (
+        <TitleDialog
+          channel={shownFilm}
+          revision={revision}
+          importing={props.importing}
+          rating={providerRatings[shownFilm.id]}
+          disabled={props.disabled || !film.playable || shownFilm.id === props.selectedId}
+          localDisabled={props.localDisabled || !film.playable}
+          onWatch={() => props.onWatch(shownFilm)}
+          onEmit={() => props.onEmit(shownFilm)}
+          onFavorite={() => {
+            props.onFavorite(shownFilm);
+            setFilm({
+              ...film,
+              channel: { ...shownFilm, favorite: !shownFilm.favorite },
+            });
+          }}
+          onClose={() => setFilm(null)}
+        />
+      )}
+      <div className={`page-heading library-hero ${sheetSeries ? 'title-hero' : ''}`}>
+        {sheetSeries ? (
+          <>
+            <TitleBackdrop
+              details={seriesSheet.details}
+              picture={seriesImage}
+              loading={seriesSheet.loading}
+            />
+            <TitleSheet
+              key={sheetSeries.id}
+              heading={<h1>{title}</h1>}
+              picture={seriesImage}
+              year={sheetSeries.year}
+              facts={[
+                episodesView
+                  ? seasonLabel(location.season!)
+                  : sheetSeries.seasonCount === 1
+                    ? '1 temporada'
+                    : `${sheetSeries.seasonCount} temporadas`,
+              ]}
+              details={seriesSheet.details}
+              loading={seriesSheet.loading}
+              compact={episodesView}
+            />
+          </>
+        ) : (
+          <div>
+            <h1>{title}</h1>
+            <p>{subtitle}</p>
+          </div>
+        )}
         <div className="heading-actions">
           {props.importing && (
             <span
@@ -554,7 +659,20 @@ export function LibraryBrowser(props: Props) {
                     <SeriesCollection
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       series={item}
+                      picture={keepPicture(
+                        revision + ':' + item.id,
+                        item.poster,
+                        item.logo,
+                        providerPoster(item.id, revision),
+                        artwork(item.id),
+                      )}
+                      settled={
+                        Boolean(item.noPicture) || props.importing || artwork.settled(item.id)
+                      }
                       providerRating={providerRatings[item.id]}
+                      onPrepare={() => {
+                        if (!props.importing) prefetchTitleDetails(item.id, revision);
+                      }}
                       onFavorite={() => props.onFavorite(item)}
                       onOpen={() =>
                         onNavigate({
@@ -572,6 +690,17 @@ export function LibraryBrowser(props: Props) {
                       }
                       key={props.assistantResults ? item.id + ':' + index : item.id}
                       channel={item}
+                      poster={item.poster ?? artwork(item.id)}
+                      artworkSettled={
+                        Boolean(item.logo || item.poster || item.noPicture) ||
+                        props.importing ||
+                        artwork.settled(item.id)
+                      }
+                      onPrepare={
+                        item.category === 'movies' && !item.catchup && !props.importing
+                          ? () => prefetchTitleDetails(item.id, revision)
+                          : undefined
+                      }
                       providerRating={providerRatings[item.id]}
                       onGuide={
                         item.category === 'tv' && !item.catchup && guideChannels.includes(item.id)
@@ -587,6 +716,16 @@ export function LibraryBrowser(props: Props) {
                       localDisabled={
                         props.localDisabled ||
                         props.assistantResults?.reply.cards[index]?.playable === false
+                      }
+                      onDetails={
+                        item.category === 'movies' && !item.catchup
+                          ? () =>
+                              setFilm({
+                                channel: item,
+                                playable:
+                                  props.assistantResults?.reply.cards[index]?.playable !== false,
+                              })
+                          : undefined
                       }
                       onWatch={() => props.onWatch(item)}
                       onEmit={() => props.onEmit(item)}
@@ -632,20 +771,41 @@ export function LibraryBrowser(props: Props) {
 }
 function SeriesCollection({
   series,
+  picture,
+  settled,
   providerRating,
   onOpen,
+  onPrepare,
   onFavorite,
 }: {
   series: SeriesCard;
+  picture?: string;
+  /** False while its picture is still being looked for. */
+  settled: boolean;
   providerRating?: string | null;
   onOpen: () => void;
+  onPrepare: () => void;
   onFavorite: () => void;
 }) {
   return (
-    <article className="channel-card collection-card">
+    <article
+      className="channel-card collection-card"
+      onPointerEnter={onPrepare}
+      onFocus={onPrepare}
+    >
       <div className="card-top">
-        <CatalogImage url={series.logo} name={series.name} category="series" />
+        <CatalogImage
+          url={picture}
+          name={series.name}
+          category="series"
+          upright={picture !== series.logo}
+          settled={settled}
+        />
         <span className="collection-badge">SERIE</span>
+        {/* The picture is most of the card, so it opens the series too. */}
+        <button className="card-details-open" onClick={onOpen} tabIndex={-1} aria-hidden="true">
+          <span>Ver temporadas</span>
+        </button>
         <button
           className={`favorite-button ${series.favorite ? 'is-favorite' : ''}`}
           onClick={onFavorite}

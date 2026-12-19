@@ -77,3 +77,33 @@ npm run test:browser
 Las pruebas del navegador crean su propia base de datos y ajustes dentro de `runtime/test-3110/`, fuerzan la escucha a loopback y no utilizan el auxiliar real. No cambian los favoritos ni los ajustes de uso normal. El supervisor multimedia y el puente de canalización se comprueban con procesos creados exclusivamente por las pruebas.
 
 Para probar el conjunto real, abre `Iniciar.cmd`, acepta UAC, guarda una interfaz Privada en Ajustes y utiliza primero **Emitir prueba**. Comparte el enlace que aparezca y, al terminar, comprueba que el panel confirme la retirada de la regla. Para cerrar toda la sesión, utiliza el botón de encendido del panel.
+
+## Pruebas de rendimiento del margen de reproducción
+
+Miden el visor real (la página `/ver` con su hls.js) con la carta de ajuste, cortando la conexión del navegador y limitando su red y su procesador mediante el protocolo de depuración de Chrome. No usan la red real ni fuentes del proveedor.
+
+```powershell
+npm run build
+npx playwright test tests/browser/buffer-profiles.spec.ts
+npx playwright test tests/browser/buffer-qualities.spec.ts
+npx playwright test tests/browser/buffer-resilience.spec.ts
+npx playwright test tests/browser/buffer-max.spec.ts
+```
+
+| Prueba                                | Qué comprueba                                                                                                                                                                                             | Tiempo aproximado |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `buffer-profiles` por perfil          | Arranque, margen en reposo, MB descargados en 20 s y bloqueos con cortes de 3, 7 y 12 s en Corto, Normal y Largo                                                                                          | 8 min             |
+| `buffer-profiles` automático          | Un dispositivo que se para sube de nivel y el mismo corte le afecta menos o nada                                                                                                                          | 2,5 min           |
+| `buffer-profiles` muchos dispositivos | Con 6 dispositivos el servidor deja de ofrecer el nivel Largo y todos siguen reproduciendo                                                                                                                | 1 min             |
+| `buffer-qualities`                    | 360p, 480p y 720p, con un dispositivo sin límites y otro mínimo (2,5 Mbit/s, 150 ms de retraso, procesador ×4), margen Corto y Largo                                                                      | 13 min            |
+| `buffer-max`                          | Con una película y el perfil Máximo: se cargan unos 60 s, un corte de 40 s no para la imagen, quien entra tarde ve el mismo momento y los televisores con reproductor propio no van un minuto por delante | 3 min             |
+
+La colocación de los subtítulos se comprueba aparte con `npx playwright test tests/browser/subtitles.spec.ts` y `tests/subtitle-position.test.ts`.
+
+Los resultados quedan en `artifacts/buffer-perf.json` y `artifacts/buffer-quality-perf.json`, y las cifras medidas están en [BUFFER.md](BUFFER.md) y [RENDIMIENTO.md](RENDIMIENTO.md). Las comprobaciones del motor (reserva local acotada, nada se llena en pausa, plan del servidor) están en `tests/buffer.test.ts`, `tests/buffer-refill.test.ts` y `tests/playback-buffer.test.ts`; la lógica de nivel del visor, en `tests/viewer-buffer.test.ts`.
+
+**No cubierto:** televisores reales (AVPlay de Samsung, webOS de LG), Chromecast y Fire TV, que conservan sus parámetros y se comprueban en el dispositivo. La carta de ajuste es 720p, así que 1080p no se ha medido; el margen depende del tamaño de los fragmentos, no de la resolución, pero a 1080p cada segundo pesa unos 5,5 Mbit/s en lugar de 3.
+
+### Fallos conocidos que no son de esta función
+
+Fallan también sin los cambios del margen: la prueba unitaria `assistant-concurrency` y, en navegador, `adult-content`, `app` (favoritos), `catalog-grid`, `library`, `performance` (dos), asistente con Gemini, `emission-permission`, `live-continuity`, `local-compatibility` (error de red) y `playlist-upload` (dos). Se anotan aquí para no confundirlos con regresiones.

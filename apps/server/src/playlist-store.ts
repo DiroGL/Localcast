@@ -2,7 +2,13 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, rename, open, readFile, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import http from 'node:http';
+import https from 'node:https';
 import { parsePlaylist } from '../../../packages/catalog/src/m3u.js';
 
 export const MAX_PLAYLIST_BYTES = 512 * 1024 * 1024;
@@ -22,6 +28,74 @@ function downloadUrl(value: string) {
   if (url.username || url.password)
     throw new Error('Utiliza un enlace sin usuario ni contraseña delante del servidor.');
   return url;
+}
+
+class TemporaryDownloadError extends Error {}
+
+const LOCAL_ADDRESS = /^(127\.|0\.0\.0\.0$)|^::1?$/;
+const PRIVATE_ADDRESS =
+  /^(127\.|10\.|0\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+
+// Some networks answer 127.0.0.1 for a provider's domain at DNS level. Only in that case,
+// ask a public DNS-over-HTTPS resolver (by IP, so it needs no DNS) and connect to the real address.
+async function blockedLocally(host: string) {
+  if (isIP(host)) return false;
+  const addresses = await lookup(host, { all: true }).catch(() => []);
+  return addresses.length > 0 && addresses.every((a) => LOCAL_ADDRESS.test(a.address));
+}
+
+async function resolveOverHttps(host: string, signal: AbortSignal) {
+  for (const server of ['1.1.1.1', '8.8.8.8']) {
+    try {
+      const reply = await fetch(
+        `https://${server}/dns-query?name=${encodeURIComponent(host)}&type=A`,
+        {
+          headers: { accept: 'application/dns-json' },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        },
+      );
+      if (!reply.ok) continue;
+      const body = (await reply.json()) as { Answer?: { type: number; data: string }[] };
+      const address = body.Answer?.find(
+        (a) => a.type === 1 && isIP(a.data) === 4 && !PRIVATE_ADDRESS.test(a.data),
+      )?.data;
+      if (address) return address;
+    } catch {
+      // try the next resolver
+    }
+  }
+  return null;
+}
+
+function requestAt(url: URL, address: string, signal: AbortSignal) {
+  return new Promise<Response>((resolveResponse, reject) => {
+    const transport = url.protocol === 'https:' ? https : http;
+    const request = transport.request(
+      url,
+      {
+        method: 'GET',
+        signal,
+        // Same client identity as the regular download: providers behind Cloudflare reject requests without it.
+        headers: { 'user-agent': 'node', accept: '*/*' },
+        // Connect to the resolved address; TLS keeps validating the certificate for the real host name.
+        lookup: (_host: string, options: { all?: boolean }, callback: Function) =>
+          options.all ? callback(null, [{ address, family: 4 }]) : callback(null, address, 4),
+      },
+      (incoming) => {
+        const headers = new Headers();
+        for (let i = 0; i < incoming.rawHeaders.length; i += 2)
+          headers.append(incoming.rawHeaders[i], incoming.rawHeaders[i + 1]);
+        resolveResponse(
+          new Response(Readable.toWeb(incoming) as ReadableStream, {
+            status: incoming.statusCode ?? 502,
+            headers,
+          }),
+        );
+      },
+    );
+    request.once('error', reject);
+    request.end();
+  });
 }
 
 export class PlaylistStore {
@@ -88,7 +162,14 @@ export class PlaylistStore {
 
   async refresh(filename: string, cancellation?: AbortSignal) {
     const link = await this.source(filename);
-    return link === null ? filename : this.fetchPlaylist(link, cancellation, filename);
+    if (link === null) return filename;
+    try {
+      return await this.fetchPlaylist(link, cancellation, filename);
+    } catch (error) {
+      if (!(error instanceof TemporaryDownloadError) || cancellation?.aborted) throw error;
+      await delay(1200, undefined, { signal: cancellation });
+      return this.fetchPlaylist(link, cancellation, filename);
+    }
   }
 
   private async fetchPlaylist(link: string, cancellation?: AbortSignal, filename?: string) {
@@ -100,18 +181,31 @@ export class PlaylistStore {
       timeout,
       ...(cancellation ? [cancellation] : []),
     ]);
+    let blockedByDns = false;
     const connectionError = () =>
-      new Error(
+      new (timeout.aborted || cancellation?.aborted || blockedByDns
+        ? Error
+        : TemporaryDownloadError)(
         timeout.aborted
           ? 'La descarga ha superado los 5 minutos. Vuelve a intentarlo.'
           : cancellation?.aborted
             ? 'Se ha cancelado la descarga de la lista.'
-            : 'No se pudo descargar la lista. Comprueba el enlace y la conexión.',
+            : blockedByDns
+              ? 'Tu DNS devuelve una dirección local para el servidor de la lista: está bloqueado y no se pudo resolver por otra vía. Cambia el DNS del equipo (p. ej. 1.1.1.1) y vuelve a intentarlo.'
+              : 'No se pudo descargar la lista. Comprueba el enlace y la conexión.',
       );
     try {
       for (let redirects = 0; ; redirects++) {
-        const response = await fetch(url, { redirect: 'manual', signal }).catch(() => {
+        const response = await fetch(url, { redirect: 'manual', signal }).catch(async () => {
           // Provider URLs may contain credentials: never return fetch errors or the URL.
+          if (!signal.aborted && (await blockedLocally(url.hostname))) {
+            const address = await resolveOverHttps(url.hostname, signal);
+            if (address)
+              return requestAt(url, address, signal).catch(() => {
+                throw connectionError();
+              });
+            blockedByDns = true;
+          }
           throw connectionError();
         });
         if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -128,8 +222,13 @@ export class PlaylistStore {
           url = downloadUrl(next);
           continue;
         }
-        if (!response.ok)
-          throw new Error(`No se pudo descargar la lista (HTTP ${response.status}).`);
+        if (!response.ok) {
+          await response.body?.cancel();
+          const Failure = [408, 500, 502, 503, 504].includes(response.status)
+            ? TemporaryDownloadError
+            : Error;
+          throw new Failure(`No se pudo descargar la lista (HTTP ${response.status}).`);
+        }
         if (Number(response.headers.get('content-length') ?? 0) > MAX_PLAYLIST_BYTES)
           throw new Error('La lista supera el máximo de 512 MB.');
         if (!response.body) throw new Error('El servidor ha devuelto una lista vacía.');
@@ -166,7 +265,7 @@ export class PlaylistStore {
   private async receive(source: AsyncIterable<Uint8Array>, filename: string) {
     await mkdir(this.uploadedRoot, { recursive: true });
     const destination = this.uploadedPath(filename);
-    const temporary = destination + '.tmp';
+    const temporary = destination + '.' + randomUUID() + '.tmp';
     try {
       async function* bounded() {
         let bytes = 0;
@@ -196,7 +295,19 @@ export class PlaylistStore {
           'La lista no contiene entradas HTTP/HTTPS válidas. Se conserva el catálogo anterior.',
         );
       // Publish only after a complete upload and validation; partial files never appear in the UI.
-      await rename(temporary, destination);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await rename(temporary, destination);
+          break;
+        } catch (error) {
+          if (
+            attempt >= 4 ||
+            !['EPERM', 'EBUSY'].includes((error as NodeJS.ErrnoException).code || '')
+          )
+            throw error;
+          await delay(100 * (attempt + 1));
+        }
+      }
       return filename;
     } finally {
       await rm(temporary, { force: true });

@@ -51,6 +51,33 @@
   border-radius: 0;
   background: transparent;
 }
+/* A picture comes in whole, once loaded: never half drawn and never over its stand-in. */
+.catalog-image img {
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.catalog-image img.ready {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .catalog-image img {
+    transition: none;
+  }
+}
+.catalog-grid .catalog-image.monogram {
+  background: radial-gradient(
+    ellipse at 70% 15%,
+    hsl(var(--hue) 30% 36%),
+    hsl(var(--hue) 28% 22%) 55%,
+    hsl(var(--hue) 26% 13%)
+  );
+  color: hsl(var(--hue) 55% 86%);
+}
+.catalog-grid .catalog-image .monogram-text {
+  /* The title sits over the lower part of the picture: the initials go in the free upper part. */
+  margin-bottom: 64px;
+  font-size: 46px;
+}
 .catalog-grid .catalog-image.tv img {
   object-fit: contain;
   padding: 50px 36px 70px;

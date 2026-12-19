@@ -120,7 +120,13 @@ async function fixture() {
       ]);
     if (action === 'get_series')
       return Response.json([
-        { series_id: 99, name: 'Mi serie (2020)', rating: '8', rating_5based: '4' },
+        {
+          series_id: 99,
+          name: 'Mi serie (2020)',
+          rating: '8',
+          rating_5based: '4',
+          cover: 'https://images.test/mi-serie.jpg',
+        },
       ]);
     if (action === 'info')
       return Response.json({
@@ -253,13 +259,15 @@ test('basic search/count/series/favorites are local, filtered and do not expose 
     const movie = f.catalog.library({ query: 'Matrix', hideAdult: true }).items[0];
     f.catalog.favorite(movie.id, true);
     assert.equal((await f.run('Mis favoritos')).total, 1);
+    assert.equal((await f.run('¿Cuántas películas favoritas tengo?')).total, 1);
+    assert.equal((await f.run('¿Qué puedo ver?')).total, 2);
     assert.equal((await f.run('Canales de deportes')).total, 1);
     assert.equal((await f.run('Películas de 1999')).total, 1);
     const reply = await f.run('Busca Matrix');
     assert.doesNotMatch(JSON.stringify(reply), /private-user|private-password|https:/);
     assert.deepEqual(f.requests, []);
     assert.deepEqual(f.geminiRequests, []);
-    assert.match((await f.run('Dime la capital de Francia')).text, /Solo puedo/);
+    assert.match((await f.run('Dime la capital de Francia')).text, /Para preguntas generales/);
   } finally {
     await f.close();
   }
@@ -333,11 +341,11 @@ test('Gemini key connection is protected and model output cannot authorise web o
     assert.doesNotMatch(await readFile(resolve(f.directory, 'gemini.dpapi'), 'utf8'), /test_key/);
     f.override({ action: 'external', query: 'Matrix', category: 'movies', when: 'now' });
     const before = f.geminiRequests.length;
-    assert.match((await f.run('Busca Matrix')).text, /Solo puedo/);
+    assert.equal((await f.run('Busca Matrix')).total, 1);
     assert.equal(f.geminiRequests.length, before + 1);
     assert.equal(f.requests.length, 0);
     f.override({ action: 'rating', query: 'Matrix', category: 'movies', when: 'now' });
-    assert.match((await f.run('Busca Matrix')).text, /Solo puedo/);
+    assert.equal((await f.run('Busca Matrix')).total, 1);
     assert.equal(f.requests.length, 0);
     await f.service.disconnect();
     assert.equal(await f.credentials.get(), null);
@@ -746,6 +754,8 @@ test('provider ratings load in batches by default, use persistent metadata cache
     for (const result of [first, second]) {
       assert.equal(result.ratings[matrix.id], '4.35/5 · Proveedor');
       assert.equal(result.ratings[series.id], '4/5 · Proveedor');
+      // The card of a series shows the same poster as its sheet.
+      assert.deepEqual({ ...result.posters }, { [series.id]: 'https://images.test/mi-serie.jpg' });
       assert.equal(result.ratings[missing.id], null);
       assert.equal(result.ratings[tv.id], undefined);
       assert.equal(result.ratings[adult.id], undefined);
@@ -763,6 +773,46 @@ test('provider ratings load in batches by default, use persistent metadata cache
       f.service.ratings({ ids: Array(101).fill(matrix.id) }, new AbortController().signal),
       /no válida/,
     );
+  } finally {
+    await f.close();
+  }
+});
+test('overview, recommendations and general answers keep catalogue data local', async () => {
+  const f = await fixture();
+  try {
+    const overview = await f.run('Analiza mi catálogo');
+    assert.match(overview.text, /2 canales, 2 películas y 1 serie con 2 episodios/);
+    assert.doesNotMatch(overview.text, /XXX|private/);
+    assert.equal(
+      (await f.run('Recomiéndame películas de 1999')).cards[0].item.name,
+      'Matrix (1999)',
+    );
+    assert.equal((await f.run('¿Dónde puedo ver Matrix?')).cards.length, 1);
+    await f.service.connect(
+      { key: 'synthetic-key-more-than-twenty-characters' },
+      new AbortController().signal,
+    );
+    const count = f.geminiRequests.length;
+    await f.run('Resumen de mi biblioteca');
+    assert.equal(f.geminiRequests.length, count);
+    f.override({ action: 'outside', category: '', query: '', when: 'now', answer: 'París.' });
+    assert.equal((await f.run('¿Cuál es la capital de Francia?')).text, 'París.');
+    assert.doesNotMatch(
+      JSON.stringify(f.geminiRequests.at(-1)),
+      /private-user|Matrix secreta|Sin nota/,
+    );
+    assert.equal((await f.run('Matrix')).total, 1);
+    f.override({
+      action: 'content_info',
+      category: 'movies',
+      query: 'Matrix',
+      when: 'now',
+      answer: 'Neo descubre una simulación.',
+    });
+    const movie = await f.run('¿De qué trata Matrix?');
+    assert.equal(movie.cards.length, 1);
+    assert.match(movie.text, /Neo descubre/);
+    assert.equal(f.requests.length, 0);
   } finally {
     await f.close();
   }

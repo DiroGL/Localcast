@@ -27,9 +27,9 @@ La segunda opción presupone que las dependencias npm ya están instaladas. El m
 El destino previsto es Windows 10/11 x64 con .NET Framework y un navegador predeterminado. El destinatario no necesita Node, npm, FFmpeg, el proyecto ni herramientas de desarrollo.
 
 1. Abre `Localcast.exe` normalmente. Una ventana muestra la operación actual y una barra de progreso: extracción y comprobación con porcentaje, y barra animada mientras guarda la instalación o inicia el servidor. Se oculta al abrir el navegador. Los componentes están incluidos en el EXE; este arranque no necesita descargarlos.
-2. Se comprueba y extrae el contenido bajo `%LOCALAPPDATA%\Localcast\app\<compilación>`. Los archivos correctos se reutilizan en aperturas posteriores.
+2. Se comprueba y extrae el contenido bajo `%LOCALAPPDATA%\Localcast\app\<compilación>`. Los archivos correctos se reutilizan en aperturas posteriores. Mientras comprueba o extrae, la ventana indica también el tiempo que falta. Una vez instalada, se eliminan las carpetas `app\` de las compilaciones anteriores (solo componentes: `data\` y `runtime\` no se tocan); una que siga en uso se conserva y se quita en la siguiente apertura.
    También se guarda una copia estable en `%LOCALAPPDATA%\Localcast\Localcast.exe` y se crea `Desinstalar Localcast.exe` en esa misma carpeta. Los accesos **Localcast** y **Desinstalar Localcast** aparecen en el menú Inicio del usuario; Localcast se registra en **Aplicaciones instaladas** de Windows mediante una entrada propia en HKCU. No se necesita administrador para estos accesos ni para ese registro.
-3. El servidor arranca con permisos normales y el navegador abre `http://127.0.0.1:3000`.
+3. El servidor arranca con permisos normales y el navegador abre `http://127.0.0.1:3000`. Si otro programa ocupa el 3000, se usa el `3050`; si ocupan los dos, se avisa sin arrancar.
 4. Importa una lista desde **Ajustes → Seleccionar archivo M3U**.
 5. **Emitir** solicita UAC para el auxiliar, igual que en el proyecto. La regla y su registro se identifican por la carpeta estable de datos, para poder limpiar reglas de versiones anteriores.
 6. Cerrar el último panel inicia el apagado tras 12 segundos. El lanzador termina con el servidor y supervisa exclusivamente sus procesos; el navegador habitual queda fuera de esa supervisión.
@@ -46,9 +46,9 @@ Los datos quedan separados de cada compilación:
   runtime\             Registros y vídeo temporal
 ```
 
-Posiciones y vistos conservan el almacenamiento del navegador para `http://127.0.0.1:3000`. No se copian automáticamente los datos de desarrollo del proyecto a este perfil independiente. El EXE distribuido empieza sin listas, credenciales, catálogo, registros ni configuración personal.
+Posiciones y vistos conservan el almacenamiento del navegador para `http://127.0.0.1:3000`. El navegador los guarda por dirección: lo guardado mientras el panel estaba en el `3050` no aparece en el `3000`, y al revés. Cada puerto distinto del 3000 que se haya usado deja un archivo `panel-port-<puerto>` en `%LOCALAPPDATA%\Localcast` para que el desinstalador limpie también esa dirección. No se copian automáticamente los datos de desarrollo del proyecto a este perfil independiente. El EXE distribuido empieza sin listas, credenciales, catálogo, registros ni configuración personal.
 
-Si ya hay otra compilación de Localcast utilizando el puerto 3000, se indica que debe cerrarse antes de abrir la nueva; no se interrumpe una emisión existente. Abrir otra vez el mismo EXE reutiliza la sesión de su misma compilación.
+Si ya hay otra compilación de Localcast utilizando el puerto 3000 o el 3050, se indica que debe cerrarse antes de abrir la nueva; no se interrumpe una emisión existente. Abrir otra vez el mismo EXE reutiliza la sesión de su misma compilación.
 
 ## Desinstalar
 
@@ -66,7 +66,7 @@ El archivo original que se descargó o copió para instalar puede permanecer en 
 
 1. Guarda los cambios y, si quieres cambiar la versión visible, actualiza `version` en `package.json` y su lockfile.
 2. Ejecuta **Crear-EXE.cmd** de nuevo.
-3. Comparte el nuevo **release/Localcast.exe**.
+3. Comparte el nuevo **release/Localcast.exe**, o publícalo como Release de GitHub para que las copias instaladas lo ofrezcan al iniciarse: consulta [Actualizaciones desde GitHub](ACTUALIZACIONES.md).
 
 El identificador de compilación depende del contenido, del lanzador y de las herramientas incluidas: un cambio de código genera una compilación nueva aunque no se cambie el número de versión. La nueva compilación reutiliza la carpeta de datos y conserva las versiones extraídas anteriores; nunca borra el catálogo al actualizar.
 

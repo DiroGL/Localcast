@@ -60,7 +60,7 @@ export class ChromeAssistant {
     const copy = await this.session.clone();
     try {
       const output = await copy.prompt(text, { responseConstraint: INTENT_SCHEMA, signal });
-      if (output.length > 4096) throw new Error();
+      if (output.length > 8192) throw new Error();
       return validateIntent(JSON.parse(output));
     } catch (e) {
       if (signal.aborted) throw e;

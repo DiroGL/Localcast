@@ -2,9 +2,36 @@
 
 Para generar un único ejecutable que puedas compartir, abre **Crear-EXE.cmd**. El resultado es **release/Localcast.exe**: extrae sus componentes, abre el navegador y conserva los datos entre versiones. Consulta [cómo generar y actualizar el ejecutable](docs/EMPAQUETADO.md).
 
+Al iniciarse, la copia instalada comprueba si hay una Release más nueva en GitHub y, si la hay, lo avisa en el panel y la descarga cuando tú lo pidas. Consulta [Actualizaciones desde GitHub](docs/ACTUALIZACIONES.md).
+
 Al ejecutarlo se crea una copia instalada para tu usuario, con accesos **Localcast** y **Desinstalar Localcast** en el menú Inicio y una entrada en **Aplicaciones instaladas** de Windows. El desinstalador pide confirmación antes de borrar listas y ajustes, limpia únicamente los archivos y reglas propios e intenta retirar los datos de Localcast del navegador predeterminado.
 
 Emisor de vídeo para Windows, para tu LAN y redes VPN como Hamachi. Admite perfiles Público, Privado y Dominio. Lee tu M3U y permite elegir qué ven todos los dispositivos, con calidad automática o manual. Puedes **Ver yo** en un reproductor privado o **Emitir** para los espectadores. La emisión por sí sola no muestra vídeo ni reproduce sonido en el ordenador servidor.
+
+## Novedades de esta rama (`feature/firetv-deteccion`)
+
+**Televisores**
+
+- Detección en la red de Chromecast y Fire TV, también cuando cambian de dirección.
+- La misma emisión puede verse en varios televisores a la vez; cada uno se añade y se detiene por separado, y al pulsar **Emitir** se envía a los que usaste.
+- El Chromecast deja de pararse en títulos con subtítulos: sus listas van sin la marca de fecha que lo detenía, y la emisión guarda 60 segundos de margen en lugar de 12.
+- Si un Chromecast se sigue parando, se le baja la calidad solo, sin tocar la emisión de los demás.
+- Un televisor que no responde se avisa y no recibe nada; un Fire TV en reposo no se enciende.
+
+**Catálogo**
+
+- TV, películas, series y temporadas se abren sin esperas.
+- Ficha de películas y series con sinopsis, reparto, carátula e imágenes del proveedor.
+- La tarjeta de una serie muestra la misma carátula que su ficha y se abre pulsando en cualquier punto de ella.
+- Las carátulas cargan antes y cada tarjeta y ficha muestra una sola imagen, la definitiva, sin cambiar una por otra.
+
+**Reproducción y panel**
+
+- Los subtítulos siguen el reloj del vídeo, se muestran completos y aparecen directamente en su sitio, en blanco con sombra y sin caja negra.
+- Los directos arrancan antes, y un título que termina ya no se confunde con un corte.
+- La barra del reproductor muestra **Búfer N s**: lo que ya hay cargado por delante.
+- Un panel abierto avisa si Localcast se ha cerrado y se recupera al reiniciarlo.
+- **Margen de reproducción** en Ajustes (Automático, Corto, Normal, Largo o Máximo): colchón de seguridad contra una conexión mala. En Automático cada dispositivo empieza como antes y sube de nivel solo si se corta; con muchos dispositivos no pasa del nivel Normal. **Máximo** carga hasta 60 s en películas y series y solo se elige a mano. Sigue sin haber precarga prolongada y nada se llena durante una pausa. Consulta [el margen de reproducción y sus mediciones](docs/BUFFER.md).
 
 ## Primer uso
 
@@ -24,17 +51,30 @@ La opción **Descargar e importar** acepta enlaces HTTP/HTTPS de hasta 65.536 ca
 
 No necesitas cambiar el perfil de Windows a Privado. La regla de emisión funciona en todos los perfiles, sin alterar el perfil de ninguna interfaz.
 
-Si la lista activa tiene un enlace guardado, Localcast la descarga y actualiza **una vez al arrancar la aplicación**. Abrir otra pestaña o recargar el navegador no inicia otra descarga. Si falla, puedes seguir usando el catálogo guardado y reintentar con **Actualizar catálogo**. Las demás listas guardadas no se descargan al iniciar.
+Si la lista activa tiene un enlace guardado, Localcast la descarga y actualiza **al arrancar la aplicación**. Si la conexión se interrumpe o el servidor devuelve un fallo temporal, reintenta una vez. Abrir otra pestaña o recargar el navegador no inicia otra descarga. Si falla, puedes seguir usando el catálogo guardado y reintentar con **Actualizar catálogo**. Las demás listas guardadas no se descargan al iniciar.
 
 ## Permisos y red
 
-El panel siempre está disponible en `127.0.0.1:3000`. Al emitir también abre el **TCP 3000** de gestión en las interfaces LAN privadas seleccionadas, limitado a su subred y excluyendo interfaces identificadas como Hamachi/VPN. Puedes desactivarlo en **Ajustes → Gestión desde la red local** y pulsar **Guardar** antes de emitir. El acceso de espectadores utiliza el **TCP 3001** en cada IPv4 seleccionada. Ambos accesos de red se cierran al detener la emisión. Basta el aviso de permisos de Windows; no hay una confirmación adicional dentro de la aplicación. El puerto 3000 sirve para administrar; para ver se utiliza `/ver` en el puerto 3001.
+El panel está disponible en `127.0.0.1:3000`; si otro programa ya ocupa ese puerto, Localcast utiliza el `3050` y abre el navegador ahí. Al emitir también abre ese mismo puerto **TCP** de gestión en las interfaces LAN privadas seleccionadas, limitado a su subred y excluyendo interfaces identificadas como Hamachi/VPN. Puedes desactivarlo en **Ajustes → Gestión desde la red local** y pulsar **Guardar** antes de emitir. El acceso de espectadores utiliza el **TCP 3001** en cada IPv4 seleccionada. Ambos accesos de red se cierran al detener la emisión. Basta el aviso de permisos de Windows; no hay una confirmación adicional dentro de la aplicación. El puerto del panel (3000 o 3050) sirve para administrar; para ver se utiliza `/ver` en el puerto 3001.
 
 Node.js, FFmpeg y el navegador funcionan con permisos normales. Al pulsar **Emitir** o **Emitir prueba**, se solicita UAC si el auxiliar aún no está conectado. El auxiliar PowerShell elevado gestiona su propia regla temporal para el puerto 3001, con perfil **Any**, limitada a las direcciones, interfaces y subredes seleccionadas y al ejecutable de Node.js. La regla se retira al finalizar. El auxiliar permanece disponible hasta cerrar la aplicación para no repetir UAC entre emisiones, con el puerto cerrado cuando no se emite. No se instala como servicio permanente, no se guardan contraseñas de Windows y no se abren puertos en el router.
 
 Si rechazas UAC, el catálogo y **Ver yo** siguen funcionando; **Emitir** permite volver a solicitar permiso. Si detienes la preparación mientras aparece el aviso, aceptarlo después no inicia ninguna emisión. Las reglas de otras aplicaciones se conservan. Además del firewall, cada servidor comprueba la dirección del espectador y solo admite conexiones de la subred de su interfaz. Así una autorización general preexistente de Node.js no amplía el contenido a otras redes.
 
 El auxiliar retira su regla al detener, terminar el contenido, salir o detectar que el servidor murió. También limpia el antiguo bloqueo de perfiles públicos si existe de una versión anterior. Si desaparece el auxiliar, el servidor cierra el acceso y detiene la señal. Un cierre forzado del auxiliar o un apagón puede dejar reglas pendientes: el siguiente arranque autorizado las comprueba y retira.
+
+## Chromecast y Fire TV
+
+En **Tu emisión**, despliega **Chromecast / Fire TV**: los aparatos se buscan solos al abrirlo. Elige uno (o escribe su IP) y pulsa **Enviar al televisor** mientras emites. El envío sigue los cambios de contenido y de audio, y termina al detener la emisión. No necesita reglas de firewall adicionales.
+
+- **Chromecast:** no hay que configurar nada.
+- **Fire TV:** activa la **Depuración ADB** en las opciones para desarrolladores, acepta el aviso del televisor la primera vez e instala **VLC** (sin él se usa el navegador Silk).
+
+Un Chromecast no informa de si la pantalla está apagada: si sigue alimentado, recibe la emisión. Consulta [uso, seguridad y límites](docs/CHROMECAST.md) y [los códigos de aviso](docs/ERRORES.md).
+
+## Televisores Samsung
+
+`tv/tizen/` contiene una app para instalar en tu televisor que abre el visor al empezar la emisión. Incluye un catálogo de TV y películas del proveedor con reproductor propio (la versión 1.6.0 aún sin probar en un aparato); en un modelo de 2015 se ha confirmado que el vídeo se ve: consulta [instalación y estado](docs/SAMSUNG.md).
 
 ## Hamachi
 
@@ -62,9 +102,9 @@ FFmpeg se ejecuta dentro de un trabajo de Windows supervisado por un pequeño ej
 
 ## Organización y desarrollo
 
-El **Asistente**, debajo de **Tu emisión**, busca títulos, cuenta contenidos y consulta series/favoritos sin configuración. Su engranaje permite activar la IA local de Chrome si es compatible o conectar una clave propia de Gemini. La guía se guarda localmente y se actualiza en segundo plano cuando supera una hora o al pulsar Actualizar; abrir la guía solo lee la copia local. Las valoraciones se consultan solo al pedirlas; las búsquedas de notas en Google también requieren una petición explícita y Gemini conectado. Consulta [configuración, ejemplos y límites](docs/ASISTENTE.md).
+El **Asistente**, debajo de **Tu emisión**, busca títulos, resume el catálogo y consulta series y favoritos sin configuración. Prueba «Analiza mi catálogo» o «Recomiéndame películas de acción». Para preguntas generales, activa la IA de Chrome o elige un proveedor conectado. Su engranaje permite activar la IA local de Chrome si es compatible o conectar una clave propia de Gemini. La guía se guarda localmente y se actualiza en segundo plano cuando supera una hora o al pulsar Actualizar; abrir la guía solo lee la copia local. Las valoraciones se consultan solo al pedirlas; las búsquedas de notas en Google también requieren una petición explícita y Gemini conectado. Consulta [configuración, ejemplos y límites](docs/ASISTENTE.md).
 
-Para continuar el trabajo con otro agente, empieza por [el contexto resumido del proyecto](docs/CONTEXTO_AGENTE.md).
+Para continuar el trabajo con otro agente, empieza por [el contexto resumido del proyecto](docs/CONTEXTO_AGENTE.md). Todos los documentos están ordenados por tema en [el índice de la documentación](docs/README.md).
 
 Consulta [la biblioteca y su búsqueda global](docs/BIBLIOTECA.md), [la estructura](docs/ESTRUCTURA.md), [el plan](PLAN_IMPLEMENTACION.md) y [la validación](docs/VALIDACION.md).
 
@@ -99,7 +139,7 @@ En pruebas, el apagado al cerrar el panel está desactivado por defecto para per
 - **Hamachi no aparece:** actívalo antes de emitir y recarga el panel. En Ajustes selecciona Todas mis redes o la interfaz Hamachi.
 - **Puerto 3001 cerrado:** es normal cuando no hay emisión. Selecciona contenido o usa Emitir prueba y espera a que el panel muestre los enlaces.
 - **Perfil Público:** está admitido. No se necesita cambiar el perfil de la red.
-- **No se abre el panel:** comprueba `runtime/logs/server-error.log` y que el puerto 3000 esté libre.
+- **No se abre el panel:** comprueba `runtime/logs/server-error.log` y que el puerto 3000 o el 3050 esté libre. Si otro programa ocupa el 3000, el panel se abre en el 3050; si ocupan los dos, Localcast lo indica.
 - **No se puede emitir:** comprueba que las herramientas aparezcan disponibles, que la fuente funcione y que la configuración del proveedor permita recibirla.
 - **Codificación por debajo de 1× o cortes:** reduce la resolución máxima o utiliza Automático. La CPU/GPU debe producir vídeo a velocidad de reproducción.
 - **Otros dispositivos no conectan:** comprueba que usen el enlace correcto de LAN o Hamachi, que Hamachi esté en línea y que no sea una Wi-Fi de invitados con aislamiento entre clientes. Una regla explícita de bloqueo de Windows o del antivirus puede impedir la conexión incluso con una autorización de Localcast.

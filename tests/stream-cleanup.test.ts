@@ -43,10 +43,7 @@ test(
       const active = (await readdir(folder)).find(
         (name) => name.endsWith('.vtt.tmp') && !retained.has(name),
       );
-      assert.ok(
-        active,
-        'the FFmpeg segment writer must still have an unlisted subtitle fragment open',
-      );
+      assert.ok(active, 'FFmpeg must still be writing a subtitle file that no playlist lists');
       const file = resolve(folder, active);
       const old = new Date(Date.now() - 60000);
       await utimes(file, old, old);
@@ -60,7 +57,7 @@ test(
       );
       assert.ok(
         (await stat(file)).isFile(),
-        'a subtitle fragment still being written must be preserved',
+        'a subtitle file still being written must be preserved',
       );
     } finally {
       await engine.stop();

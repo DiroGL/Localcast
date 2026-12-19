@@ -25,6 +25,27 @@ export function playlistSegments(text: string): PlaylistSegment[] {
   return segments;
 }
 
+/**
+ * The list without as many of its last whole pieces as fit in `seconds`, always keeping one. A
+ * shortened list has not ended: the rest appears as the broadcast reaches it.
+ */
+export function withoutTail(text: string, seconds: number) {
+  const segments = playlistSegments(text);
+  let drop = 0;
+  let dropped = 0;
+  while (drop < segments.length - 1) {
+    const next = segments[segments.length - 1 - drop].duration;
+    if (dropped + next > seconds) break;
+    dropped += next;
+    drop++;
+  }
+  if (!drop) return text;
+  const last = segments[segments.length - 1 - drop].uri;
+  const lines = text.split('\n');
+  const kept = lines.slice(0, lines.findIndex((line) => line.trimEnd() === last) + 1);
+  return `${kept.join('\n')}\n`;
+}
+
 export function addProgramDateTime(text: string, start: number) {
   let position = start;
   return text
@@ -62,6 +83,30 @@ export function retimeWebVtt(text: string, shift: number) {
     })
     .join('\n\n');
 }
+
+/** A subtitle list with the same pieces, numbering and durations as the video it goes with. */
+export function subtitlePlaylist(video: string) {
+  return video
+    .replace(/^#EXT-X-MAP:.*\r?\n/m, '')
+    .replace(/^(segment_\d+)\.(?:ts|m4s)$/gm, '$1.vtt');
+}
+
+/** The cues shown between two moments of a WebVTT file that FFmpeg may still be writing. */
+export function sliceWebVtt(text: string, from: number, to: number, header = '') {
+  const timing = /^([\d:.]+) --> ([\d:.]+)/m;
+  const seconds = (value: string) =>
+    value.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  const cues = text
+    .replace(/\r/g, '')
+    .split(/\n{2,}/)
+    .filter((block) => {
+      const match = timing.exec(block);
+      return match && seconds(match[1]) < to && seconds(match[2]) > from;
+    })
+    .map((block) => `${block.trimEnd()}\n`);
+  return `WEBVTT\n${header}\n${cues.join('\n')}`;
+}
+
 export function addSubtitleGroups(master: string, tracks: MediaTrack[]) {
   const text = tracks.filter((track) => track.supported && !track.bitmap);
   if (!text.length) return master;

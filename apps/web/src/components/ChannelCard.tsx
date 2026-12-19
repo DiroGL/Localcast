@@ -1,4 +1,14 @@
-import { Star, MonitorPlay, Cast, Signal, CheckCircle2, Clock3, CalendarDays } from 'lucide-react';
+import {
+  Star,
+  MonitorPlay,
+  Cast,
+  Signal,
+  CheckCircle2,
+  Clock3,
+  CalendarDays,
+  Info,
+} from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import type { Channel } from '../../../../packages/shared/src/index.js';
 import { displayGroup } from '../lib/text.js';
 import { CatalogImage } from './CatalogImage.js';
@@ -7,9 +17,13 @@ import { canSaveProgress, toggleWatched, type PlaybackMode } from '../lib/playba
 import { timeLabel } from './PlaybackControls.js';
 export function ChannelCard({
   onGuide,
+  onDetails,
+  onPrepare,
   detail,
   providerRating,
   channel,
+  poster,
+  artworkSettled,
   selected,
   live,
   disabled,
@@ -19,9 +33,16 @@ export function ChannelCard({
   onFavorite,
 }: {
   onGuide?: () => void;
+  onDetails?: () => void;
+  /** Called when the pointer rests on the card, to have its sheet ready before it is opened. */
+  onPrepare?: () => void;
   detail?: string;
   providerRating?: string | null;
   channel: Channel;
+  /** A picture found on the Internet, for when the list brings none. */
+  poster?: string | null;
+  /** False while that picture is still being looked for. */
+  artworkSettled?: boolean;
   selected: boolean;
   live: boolean;
   disabled: boolean;
@@ -31,6 +52,9 @@ export function ChannelCard({
   onFavorite: () => void;
 }) {
   const progress = usePlaybackProgress(channel.id);
+  // A pointer crossing the grid asks for nothing: only one that stops on a card.
+  const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(resting.current), []);
   const trackable = canSaveProgress(channel);
   const savedModes = (['local', 'stream'] as PlaybackMode[]).filter(
     (mode) => progress[mode].seconds > 0 || progress[mode].watched,
@@ -38,9 +62,32 @@ export function ChannelCard({
   return (
     <article
       className={`channel-card ${selected ? 'playing' : ''} ${trackable ? 'has-progress' : ''}`}
+      onPointerEnter={() => {
+        if (onPrepare) resting.current = setTimeout(onPrepare, 150);
+      }}
+      onPointerLeave={() => clearTimeout(resting.current)}
+      onFocus={onPrepare}
     >
       <div className="card-top">
-        <CatalogImage url={channel.logo} name={channel.name} category={channel.category} />
+        <CatalogImage
+          url={channel.logo || poster}
+          name={channel.name}
+          category={channel.category}
+          settled={artworkSettled}
+        />
+        {onDetails && (
+          <button
+            className="card-details-open"
+            onClick={onDetails}
+            title="Ver ficha"
+            aria-label={`Ver ficha de ${channel.name}`}
+          >
+            <span>
+              <Info size={15} aria-hidden="true" />
+              Ver ficha
+            </span>
+          </button>
+        )}
         {onGuide && (
           <button
             className="favorite-button channel-guide-button"

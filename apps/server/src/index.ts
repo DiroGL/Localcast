@@ -1,3 +1,4 @@
+import { describeError } from '../../../packages/shared/src/errors.js';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { writeFile, stat, rm } from 'node:fs/promises';
@@ -11,6 +12,7 @@ import {
   type CatalogQuery,
 } from '../../../packages/catalog/src/index.js';
 import { inspectMedia } from '../../../packages/streaming/src/media.js';
+import { checkEncoding } from '../../../packages/streaming/src/encoder-check.js';
 import { StreamEngine } from '../../../packages/streaming/src/engine.js';
 import { LegacyHls } from '../../../packages/streaming/src/legacy-hls.js';
 import { redact } from '../../../packages/streaming/src/process.js';
@@ -21,7 +23,14 @@ import type {
   NetworkOption,
   ViewerLink,
   PlaybackControl,
+  StreamState,
 } from '../../../packages/shared/src/index.js';
+import { EMIT_HEIGHTS } from '../../../packages/shared/src/index.js';
+import {
+  BUFFER_MODES,
+  bufferSetting,
+  serverPlan,
+} from '../../../packages/shared/src/playback-buffer.js';
 import {
   selectedNetworks,
   peerInNetwork,
@@ -53,6 +62,14 @@ import { PanelLifecycle } from './panel-lifecycle.js';
 import { PlaylistStore, MAX_PLAYLIST_BYTES } from './playlist-store.js';
 import { CatchupService } from './catchup.js';
 import { AssistantService } from './assistant/service.js';
+import { Updater, runningVersion } from './updater.js';
+import { CastGroup, CastService, castBaseUrl } from './cast/service.js';
+import { CastClient } from './cast/client.js';
+import { castAccess } from './cast/http.js';
+import { castMasterPlaylist, castMediaPlaylist } from './cast/playlist.js';
+import { findTelevisions } from './cast/discovery.js';
+import { FireTvClient } from './cast/firetv.js';
+import { loadAdbKey } from './cast/adb.js';
 
 const session = process.env.LOCALCAST_SESSION_ID || randomUUID();
 const catalog = new Catalog(DB);
@@ -71,14 +88,27 @@ const legacyHls = new LegacyHls(
   `http://127.0.0.1:${ADMIN_PORT}`,
   () => engine.state,
   RUNTIME,
+  () => serverPlan(settings.bufferMode).legacyPieces,
 );
 engine.on('before-stop', () => legacyHls.stop());
 const firewall = new FirewallBridge(session, TEST_MODE, (signal) =>
-  launchFirewallHelper(ROOT, session, signal, dirname(DATA)),
+  launchFirewallHelper(ROOT, session, signal, dirname(DATA), ADMIN_PORT),
 );
 let settings = loadSettings();
 const assistant = new AssistantService(catalog, DATA, () => settings.hideAdult);
 const assistantReady = assistant.initialize();
+// Only an installed build looks for updates, and only once, when it starts.
+const updater = new Updater({
+  current: runningVersion(ROOT),
+  enabled:
+    !TEST_MODE && Boolean(process.env.LOCALCAST_BUILD_ID) && process.env.LOCALCAST_UPDATE !== '0',
+  folder: resolve(RUNTIME, 'updates'),
+  busy: () =>
+    ![engine.state.phase, localEngine.state.phase].every((phase) =>
+      ['idle', 'error'].includes(phase),
+    ) || casts.states.some((cast) => !['idle', 'error'].includes(cast.phase)),
+  shutdown: () => void shutdown(),
+});
 let media: MediaInfo = {
   available: false,
   ffmpeg: false,
@@ -103,18 +133,25 @@ let importing = false,
 let viewerUrl: string | null = null;
 let viewerUrls: ViewerLink[] = [];
 let browserCleanup: { id: string; done: boolean } | null = null;
+let encoderCheck: Promise<unknown> | null = null;
 
+/** The margins every player uses, from the one setting; the cap depends on how many are watching. */
+function withBuffer(state: StreamState, devices = viewerEvents.size): StreamState {
+  return { ...state, buffer: bufferSetting(settings.bufferMode, devices) };
+}
 function publicStatus() {
-  return { stream: engine.state, viewers: viewerEvents.size };
+  return { stream: withBuffer(engine.state), viewers: viewerEvents.size };
 }
 function status(): AppStatus {
   return {
-    stream: engine.state,
-    local: localEngine.state,
+    stream: withBuffer(engine.state),
+    // Ver yo plays on this computer's own panel: one device, whoever else is watching a broadcast.
+    local: withBuffer(localEngine.state, 1),
     firewall: firewall.state,
     viewers: viewerEvents.size,
     viewerUrl,
     viewerUrls,
+    casts: casts.states,
     importing: importing || uploading,
     importError,
     testMode: TEST_MODE,
@@ -184,7 +221,9 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
       res.end();
       return;
     }
-    if (req.method !== 'GET') {
+    const access = castAccess((peer) => casts.allows(peer), req, res, url.pathname);
+    if (access === 'handled') return;
+    if (req.method !== 'GET' && access !== 'cast') {
       json(res, { error: 'Método no permitido.' }, 405);
       return;
     }
@@ -237,7 +276,7 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
     } else if (url.pathname === '/view-api/status') json(res, publicStatus());
     else if (url.pathname === '/view-api/events') sse(req, res, viewerEvents, publicStatus());
     else if (
-      /^\/live\/[0-9a-f-]{36}\/(master\.m3u8|(?:\d+p|audio\d+|sub\d+)\/[a-zA-Z0-9_-]+\.(?:m3u8|ts|vtt))$/.test(
+      /^\/live\/[0-9a-f-]{36}\/(master\.m3u8|cast\.m3u8|(?:\d+p|audio\d+|sub\d+)\/[a-zA-Z0-9_-]+\.(?:m3u8|ts|vtt))$/.test(
         url.pathname,
       )
     ) {
@@ -246,10 +285,30 @@ async function viewerHandler(req: IncomingMessage, res: ServerResponse) {
         json(res, { error: 'La emisión ha cambiado.' }, 410);
         return;
       }
+      const name = url.pathname.split('/').slice(3).join('/');
+      if (name === 'cast.m3u8' && access !== 'cast') {
+        json(res, { error: 'Recurso no encontrado.' }, 404);
+        return;
+      }
       if (url.pathname.endsWith('.m3u8')) {
-        const text = await engine.playlist(url.pathname.split('/').slice(3).join('/'));
+        const text =
+          name === 'cast.m3u8'
+            ? castMasterPlaylist(await engine.playlist('master.m3u8'), {
+                maxHeight: casts.maxHeight(req.socket.remoteAddress),
+                audio: engine.state.playback?.audio ?? null,
+              })
+            : access === 'cast'
+              ? castMediaPlaylist(await engine.ownPaceList(name))
+              : await engine.playlist(name);
         res.writeHead(200, {
           'Content-Type': 'application/vnd.apple.mpegurl',
+          'Cache-Control': 'no-store',
+        });
+        res.end(text);
+      } else if (name.endsWith('.vtt')) {
+        const text = await engine.subtitleSegment(name);
+        res.writeHead(200, {
+          'Content-Type': 'text/vtt; charset=utf-8',
           'Cache-Control': 'no-store',
         });
         res.end(text);
@@ -378,7 +437,37 @@ const coordinator = new Coordinator(
   closeViewers,
   TEST_MODE,
 );
-coordinator.on('state', broadcast);
+const casts = new CastGroup(
+  () =>
+    new CastService(
+      () => ({
+        active: coordinator.active,
+        phase: engine.state.phase,
+        generation: engine.state.generation,
+        audio: engine.state.playback?.audio ?? null,
+        title: engine.state.channel?.name ?? 'Localcast',
+        height: engine.state.variants[0]?.height,
+        baseUrl: (address) =>
+          castBaseUrl(
+            address,
+            (TEST_MODE
+              ? loopbackNetworks(process.env.LOCALCAST_TEST_INTERFACES)
+              : networks()
+            ).filter((network) => viewerServers.has(network.address)),
+            VIEWER_PORT,
+          ),
+      }),
+      async (address, device) =>
+        device.kind === 'firetv'
+          ? new FireTvClient(address, loadAdbKey(resolve(DATA, 'adb-key.pem')))
+          : CastClient.connect(address),
+    ),
+);
+casts.on('state', broadcast);
+coordinator.on('state', () => {
+  casts.sync();
+  broadcast();
+});
 const localCoordinator = new Coordinator(
   localEngine,
   firewall,
@@ -434,14 +523,14 @@ async function initializeCatalog() {
     if (!filename) return;
 
     let refreshed = false;
-    let refreshFailed = false;
+    let refreshError = '';
     try {
       if ((await playlistStore.source(filename)) !== null) {
         await playlistStore.refresh(filename, startupCancellation.signal);
         refreshed = true;
       }
-    } catch {
-      refreshFailed = true;
+    } catch (error) {
+      refreshError = describeError(error);
     }
     if (shuttingDown) return;
     const file = await stat(playlistStore.path(filename));
@@ -451,9 +540,8 @@ async function initializeCatalog() {
       catalog.getMeta('fingerprint') !== `${file.size}:${file.mtimeMs}`
     )
       await importCatalog(filename);
-    if (refreshFailed)
-      importError =
-        'No se pudo actualizar la lista al iniciar. Puedes usar el catálogo guardado y reintentar en Actualizar catálogo.';
+    if (refreshError)
+      importError = `No se pudo actualizar la lista al iniciar. ${refreshError} Puedes usar el catálogo guardado y reintentar en Actualizar catálogo.`;
   } catch {
     if (!shuttingDown)
       importError = 'No se pudo preparar la lista al iniciar. Se conserva el catálogo guardado.';
@@ -506,7 +594,9 @@ function validateSettings(value: Record<string, unknown>): Settings {
     maxHeight: Number(value.maxHeight),
     sourceMode: value.sourceMode as Settings['sourceMode'],
     preset: value.preset as Settings['preset'],
+    bufferMode: value.bufferMode as Settings['bufferMode'],
   };
+  if (!BUFFER_MODES.includes(current.bufferMode)) throw new Error('Margen de búfer no válido.');
   if (typeof current.hideAdult !== 'boolean') throw new Error('Opción de contenido +18 no válida.');
   if (typeof current.managementLan !== 'boolean')
     throw new Error('Opción de gestión LAN no válida.');
@@ -518,7 +608,7 @@ function validateSettings(value: Record<string, unknown>): Settings {
     throw new Error('La interfaz seleccionada no está disponible.');
   if (!['auto', 'libx264', 'h264_nvenc', 'h264_qsv', 'h264_amf'].includes(current.encoder))
     throw new Error('Codificador no válido.');
-  if (![360, 480, 720, 1080].includes(current.maxHeight)) throw new Error('Resolución no válida.');
+  if (!EMIT_HEIGHTS.includes(current.maxHeight)) throw new Error('Resolución no válida.');
   if (!['auto', 'live', 'vod'].includes(current.sourceMode))
     throw new Error('Tipo de fuente no válido.');
   if (!['balanced', 'quality'].includes(current.preset))
@@ -575,6 +665,10 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         if (path === '/api/assistant/settings') result = await assistant.settings(input);
         else if (path === '/api/assistant/ratings')
           result = await assistant.ratings(input, cancellation.signal);
+        else if (path === '/api/assistant/details')
+          result = await assistant.details(input, cancellation.signal);
+        else if (path === '/api/assistant/artwork')
+          result = await assistant.artwork(input, cancellation.signal);
         else if (path === '/api/assistant/providers/connect')
           result = await assistant.connectProvider(input, cancellation.signal);
         else if (path === '/api/assistant/providers/disconnect')
@@ -626,7 +720,8 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           return;
         }
         if (path.endsWith('.m3u8')) {
-          const playlist = await engine.playlist(path.split('/').slice(3).join('/'));
+          // Read by the output for basic televisions, whose players keep their own pace.
+          const playlist = await engine.ownPaceList(path.split('/').slice(3).join('/'));
           res.writeHead(200, {
             'Content-Type': 'application/vnd.apple.mpegurl',
             'Cache-Control': 'no-store',
@@ -658,7 +753,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           });
           res.end(data);
         } else if (path.endsWith('.vtt')) {
-          const text = await localEngine.localSubtitle(path.split('/').slice(3).join('/'));
+          const text = await localEngine.subtitleSegment(path.split('/').slice(3).join('/'));
           res.writeHead(200, {
             'Content-Type': 'text/vtt; charset=utf-8',
             'Cache-Control': 'no-store',
@@ -668,6 +763,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       } else if (path === '/api/bootstrap')
         json(res, {
           token,
+          version: updater.state().current,
           status: status(),
           settings,
           networks: networks(),
@@ -676,6 +772,7 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
           playlists: await listPlaylists(),
         });
       else if (path === '/api/status') json(res, status());
+      else if (path === '/api/update') json(res, updater.state());
       else if (path === '/api/playlists/source')
         json(res, { url: await playlistStore.source(url.searchParams.get('filename') ?? '') });
       else if (path === '/api/uninstall/status')
@@ -694,9 +791,31 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         json(res, await catchup.channels(settings.hideAdult));
       } else if (path === '/api/catchup/guide')
         json(res, await catchup.guide(url.searchParams.get('channel') ?? '', settings.hideAdult));
-      else if (path === '/api/library') json(res, catalog.library(catalogQuery));
-      else if (/^\/api\/series\/[a-f0-9]{24}$/.test(path)) {
-        const detail = catalog.series(path.split('/')[3], settings.hideAdult);
+      else if (path === '/api/library') {
+        const library = catalog.library(catalogQuery);
+        // The final picture of each series goes with its card, so it is not swapped later,
+        // also while the list is being refreshed: what is saved does not depend on it.
+        const posters = assistant.cachedPosters(library.items);
+        // Cards that came without a picture get the one already found on the Internet; what is
+        // still missing is asked for by the page once its cards are shown.
+        const found = assistant.cachedArtwork(
+          library.items.filter((item) => !(item.itemType === 'series' && posters[item.id])),
+        );
+        json(res, {
+          ...library,
+          items: library.items.map((item) => {
+            const poster = (item.itemType === 'series' && posters[item.id]) || found[item.id];
+            if (poster) return { ...item, poster };
+            // Looked for already: the card draws its own at once and nothing is asked again.
+            return found[item.id] === '' ? { ...item, noPicture: true } : item;
+          }),
+        });
+      } else if (/^\/api\/series\/[a-f0-9]{24}$/.test(path)) {
+        const found = catalog.series(path.split('/')[3], settings.hideAdult);
+        const poster = found
+          ? assistant.cachedPosters([found])[found.id] || assistant.cachedArtwork([found])[found.id]
+          : '';
+        const detail = found && poster ? { ...found, poster } : found;
         json(res, detail ?? { error: 'Serie no encontrada.' }, detail ? 200 : 404);
       } else if (path === '/api/catalog') {
         json(res, catalog.page(catalogQuery));
@@ -786,6 +905,24 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
       settings = next;
       assistant.invalidate();
       json(res, settings);
+    } else if (path === '/api/encoder/check') {
+      // Ajustes asks whether this computer keeps real time at a resolution above 1080p.
+      const next = validateSettings({ ...settings, ...input });
+      if (!media.available)
+        throw new Error('Faltan las herramientas multimedia. Ejecuta Preparar.cmd.');
+      if (
+        encoderCheck ||
+        !['idle', 'error'].includes(engine.state.phase) ||
+        localCoordinator.active
+      )
+        throw new Error('Detén la emisión y la reproducción local para medir el codificador.');
+      const running = checkEncoding(ROOT, next, next.maxHeight, resolve(RUNTIME, 'encoder-check'));
+      encoderCheck = running;
+      try {
+        json(res, await running);
+      } finally {
+        encoderCheck = null;
+      }
     } else if (['/api/start', '/api/demo', '/api/local/start', '/api/local/demo'].includes(path)) {
       if (!media.available)
         throw new Error('Faltan las herramientas multimedia. Ejecuta Preparar.cmd.');
@@ -834,9 +971,33 @@ async function adminHandler(req: IncomingMessage, res: ServerResponse) {
         input.paused as boolean,
       );
       json(res, { ok: true });
+    } else if (path === '/api/cast/discover') {
+      // Test mode never sends traffic outside loopback.
+      const interfaces = TEST_MODE ? [] : networks().filter(managementNetwork);
+      json(res, { devices: await findTelevisions(interfaces.map((network) => network.address)) });
+    } else if (path === '/api/cast/start') {
+      casts.start(
+        {
+          address: String(input.address ?? '').trim(),
+          name: String(input.name || 'Chromecast').slice(0, 80),
+          ...(input.kind === 'firetv' ? { kind: 'firetv' as const } : {}),
+        },
+        input.quality === undefined ? undefined : Number(input.quality),
+      );
+      json(res, { ok: true }, 202);
+    } else if (path === '/api/cast/stop') {
+      await casts.stop(typeof input.address === 'string' ? input.address : undefined);
+      json(res, status());
     } else if (path === '/api/stop') {
       await coordinator.stop();
       json(res, status());
+    } else if (path === '/api/update/download') {
+      // The panel follows the progress by asking for /api/update.
+      void updater.download().catch(() => {});
+      json(res, updater.state(), 202);
+    } else if (path === '/api/update/install') {
+      await updater.install();
+      json(res, updater.state());
     } else if (path === '/api/shutdown') {
       json(res, { ok: true });
       setTimeout(() => void shutdown(), 100);
@@ -897,6 +1058,8 @@ console.log(
     ? 'Modo de prueba: espectadores solo en loopback; firewall sin cambios.'
     : 'Panel local preparado. No se recibe ninguna fuente hasta que selecciones emitir.',
 );
+// A while after start-up, so that the catalogue is not kept waiting for it.
+setTimeout(() => void updater.check(), 8000).unref();
 const guideMaintenance = setInterval(() => void maintainGuide(), 60000);
 guideMaintenance.unref();
 const heartbeat = setInterval(() => {
@@ -914,6 +1077,7 @@ async function shutdown() {
   await assistant.close();
   await initialization;
   if (worker) await worker.terminate();
+  await casts.close();
   await coordinator.stop();
   await legacyHls.close();
   await localCoordinator.stop();

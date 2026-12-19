@@ -19,6 +19,8 @@ import type {
 } from '../../shared/src/index.js';
 
 export const LIBRARY_VERSION = '2';
+// Change it whenever adultLabel does, so stored rows are classified again.
+const ADULT_RULES = '1';
 export interface CatalogQuery {
   exactTitle?: string;
   searchExpression?: string;
@@ -52,7 +54,11 @@ export function adultLabel(value: string): boolean {
     normalized,
   );
 }
-const VISIBLE = 'is_adult(c.name,c.group_name)=0';
+// Classified once, when a row is stored: asking for it on every read made each section wait.
+const VISIBLE = 'c.adult=0';
+// Whether a row of `series s` has something to show, looked up in its own episodes.
+const hasEpisodes = (hideAdult?: boolean) =>
+  `EXISTS (SELECT 1 FROM channels c WHERE c.series_id=s.id AND ${hideAdult ? VISIBLE : '1'})`;
 function paging(options: CatalogQuery) {
   const limit = Number.isFinite(options.limit)
     ? Math.min(100, Math.max(1, Math.floor(options.limit!)))
@@ -161,6 +167,7 @@ export class Catalog {
       release_year: 'INTEGER',
       source_order: 'INTEGER NOT NULL DEFAULT 0',
       sort_name: "TEXT NOT NULL DEFAULT ''",
+      adult: 'INTEGER',
     };
     for (const [name, type] of Object.entries(additions))
       if (!columns.has(name)) this.db.exec(`ALTER TABLE channels ADD COLUMN ${name} ${type}`);
@@ -168,12 +175,15 @@ export class Catalog {
       CREATE INDEX IF NOT EXISTS channels_group ON channels(group_name,name);
       CREATE INDEX IF NOT EXISTS channels_category_sort ON channels(category,sort_name,id);
       CREATE INDEX IF NOT EXISTS channels_series_episode ON channels(series_id,season,episode);
+      CREATE INDEX IF NOT EXISTS channels_sections ON channels(category,group_name,adult,series_id,id);
+      CREATE INDEX IF NOT EXISTS channels_seasons ON channels(series_id,season,adult);
       CREATE TABLE IF NOT EXISTS series (id TEXT PRIMARY KEY,name TEXT NOT NULL,group_name TEXT NOT NULL,logo TEXT,release_year INTEGER,sort_name TEXT NOT NULL,source_order INTEGER NOT NULL,episode_count INTEGER NOT NULL,season_count INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS series_sort ON series(sort_name,id);
     `);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.migrateSeriesFavorites();
+      this.classifyAdult();
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -185,6 +195,16 @@ export class Catalog {
       INSERT OR IGNORE INTO favorites(id) SELECT DISTINCT c.series_id FROM channels c JOIN favorites f ON c.id=f.id WHERE c.series_id IS NOT NULL;
       DELETE FROM favorites WHERE id IN (SELECT id FROM channels WHERE series_id IS NOT NULL);
     `);
+  }
+  private classifyAdult() {
+    const outdated = this.getMeta('adultRules') !== ADULT_RULES;
+    this.db.exec(
+      `UPDATE channels SET adult=is_adult(name,group_name) WHERE ${outdated ? '1' : 'adult IS NULL'}`,
+    );
+    if (outdated)
+      this.db
+        .prepare("INSERT OR REPLACE INTO metadata(key,value) VALUES('adultRules',?)")
+        .run(ADULT_RULES);
   }
   close() {
     this.db.close();
@@ -206,11 +226,8 @@ export class Catalog {
         .map((row) => [String(row.category), Number(row.n)]),
     );
     const seriesCount = Number(
-      (
-        this.db
-          .prepare(`SELECT count(DISTINCT c.series_id) AS n FROM channels c WHERE ${visible}`)
-          .get() as { n: number }
-      ).n,
+      this.db.prepare(`SELECT count(*) AS n FROM series s WHERE ${hasEpisodes(hideAdult)}`).get()!
+        .n,
     );
     return {
       total: Object.values(counts).reduce((a, b) => a + b, 0),
@@ -223,18 +240,15 @@ export class Catalog {
           }
         ).n,
       ),
+      // Starting from the few favourites, instead of looking for them among every entry.
       favorites: Number(
-        (
-          this.db
-            .prepare(
-              `SELECT count(*) AS n FROM (
-            SELECT DISTINCT COALESCE(c.series_id,c.id) FROM channels c ${FAVORITE_JOIN} WHERE f.id IS NOT NULL AND ${visible}
-          )`,
-            )
-            .get() as {
-            n: number;
-          }
-        ).n,
+        this.db
+          .prepare(
+            `SELECT count(*) AS n FROM favorites f WHERE
+              EXISTS (SELECT 1 FROM channels c WHERE c.id=f.id AND c.series_id IS NULL AND ${visible})
+              OR EXISTS (SELECT 1 FROM channels c WHERE c.series_id=f.id AND ${visible})`,
+          )
+          .get()!.n,
       ),
       importedAt: this.getMeta('importedAt'),
       source: this.getMeta('source'),
@@ -303,10 +317,22 @@ export class Catalog {
         args.push(...match.args);
       }
       if (!category || category === 'series') {
+        // Only a search or a filter on episodes needs to go through all of them.
+        const everySeries =
+          !match.globalSearch &&
+          !input.group &&
+          !input.favorites &&
+          !input.seriesId &&
+          !input.exactTitle &&
+          !Number.isInteger(input.year) &&
+          !Number.isInteger(input.season);
+        const wanted = everySeries
+          ? hasEpisodes(input.hideAdult)
+          : `s.id IN(SELECT c.series_id FROM channels c ${FAVORITE_JOIN} WHERE ${match.where} AND c.category='series')`;
         branches.push(
-          `SELECT 'series' AS itemType,s.id,s.name,s.group_name AS 'group','vod' AS kind,s.logo,'series' AS category,s.id AS seriesId,s.name AS seriesName,NULL AS season,NULL AS episode,NULL AS episodeTitle,s.release_year AS year,(sf.id IS NOT NULL) AS favorite,s.sort_name,s.source_order,s.episode_count AS episodeCount,s.season_count AS seasonCount,${rank} AS search_rank FROM series s LEFT JOIN favorites sf ON s.id=sf.id WHERE s.id IN(SELECT c.series_id FROM channels c ${FAVORITE_JOIN} WHERE ${match.where} AND c.category='series')`,
+          `SELECT 'series' AS itemType,s.id,s.name,s.group_name AS 'group','vod' AS kind,s.logo,'series' AS category,s.id AS seriesId,s.name AS seriesName,NULL AS season,NULL AS episode,NULL AS episodeTitle,s.release_year AS year,(sf.id IS NOT NULL) AS favorite,s.sort_name,s.source_order,s.episode_count AS episodeCount,s.season_count AS seasonCount,${rank} AS search_rank FROM series s LEFT JOIN favorites sf ON s.id=sf.id WHERE ${wanted}`,
         );
-        args.push(...match.args);
+        if (!everySeries) args.push(...match.args);
       }
     };
     add(options, 0);
@@ -353,7 +379,7 @@ export class Catalog {
   series(id: string, hideAdult = false): SeriesDetail | null {
     const row = this.db
       .prepare(
-        `SELECT 'series' AS itemType,s.id,s.name,s.group_name AS 'group','series' AS category,s.logo,s.release_year AS year,s.episode_count AS episodeCount,s.season_count AS seasonCount,(f.id IS NOT NULL) AS favorite FROM series s LEFT JOIN favorites f ON s.id=f.id WHERE s.id=? AND s.id IN (SELECT c.series_id FROM channels c WHERE ${hideAdult ? VISIBLE : '1'})`,
+        `SELECT 'series' AS itemType,s.id,s.name,s.group_name AS 'group','series' AS category,s.logo,s.release_year AS year,s.episode_count AS episodeCount,s.season_count AS seasonCount,(f.id IS NOT NULL) AS favorite FROM series s LEFT JOIN favorites f ON s.id=f.id WHERE s.id=? AND ${hasEpisodes(hideAdult)}`,
       )
       .get(id);
     if (!row) return null;
@@ -404,7 +430,7 @@ export class Catalog {
       invalid = 0;
     this.db.exec('BEGIN IMMEDIATE; CREATE TEMP TABLE stage AS SELECT * FROM channels WHERE 0;');
     const insert = this.db.prepare(
-      'INSERT INTO stage(id,name,group_name,url,kind,user_agent,referer,logo,category,series_id,series_name,season,episode,episode_title,release_year,source_order,sort_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO stage(id,name,group_name,url,kind,user_agent,referer,logo,category,series_id,series_name,season,episode,episode_title,release_year,source_order,sort_name,adult) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     );
     try {
       for await (const entry of parsePlaylist(path)) {
@@ -430,6 +456,7 @@ export class Catalog {
           entry.year ?? null,
           valid,
           sortKey(entry.name),
+          Number(adultLabel(entry.name) || adultLabel(entry.group)),
         );
         valid++;
       }
@@ -456,6 +483,7 @@ export class Catalog {
         'release_year',
         'source_order',
         'sort_name',
+        'adult',
       ];
       this.db.exec('CREATE INDEX stage_id ON stage(id)');
       const differences = columns

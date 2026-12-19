@@ -39,7 +39,34 @@ import {
   Download,
 } from 'lucide-react';
 import type { MediaInfo, AppStatus, Settings } from '../../../../packages/shared/src/index.js';
+import { EMIT_HEIGHTS, heightLabel } from '../../../../packages/shared/src/index.js';
 import { get, type Bootstrap } from '../lib/api.js';
+type EncodingResult = { encoder: string; speed: number; realtime: boolean; unsupported?: boolean };
+const ENCODER_NAMES: Record<string, string> = {
+  libx264: 'el procesador',
+  h264_nvenc: 'NVIDIA NVENC',
+  h264_qsv: 'Intel Quick Sync',
+  h264_amf: 'AMD AMF',
+};
+/** What Ajustes says about the encoder at a resolution above 1080p. */
+function encodingNote(
+  encoding: { key: string; result?: EncodingResult; error?: string } | null,
+  key: string,
+) {
+  const note =
+    'Solo se emite a esta resolución si la fuente la tiene (nunca se amplía). Los televisores la reciben a 30 imágenes por segundo como máximo.';
+  if (!encoding || encoding.key !== key) return note;
+  if (encoding.error) return `${note} No se pudo medir el codificador: ${encoding.error}`;
+  const result = encoding.result;
+  if (!result) return `${note} Midiendo si este equipo llega a tiempo real…`;
+  const name = ENCODER_NAMES[result.encoder] ?? result.encoder;
+  if (result.unsupported)
+    return `⚠ ${name} no admite esta resolución: la emisión se quedará en 1080p.`;
+  const speed = result.speed.toLocaleString('es-ES', { maximumFractionDigits: 2 });
+  return result.realtime
+    ? `${note} Este equipo la prepara a ${speed}× con ${name}: llega a tiempo real.`
+    : `⚠ Este equipo solo la prepara a ${speed}× con ${name}: no llega a tiempo real con margen y la emisión irá a tirones. Elige 1080p${result.encoder === 'libx264' ? ' o un codificador por GPU' : ''}.`;
+}
 export function SettingsPage({
   boot,
   media,
@@ -62,9 +89,16 @@ export function SettingsPage({
   onUploaded: (playlists: string[]) => void;
 }) {
   const [values, setValues] = useState(boot.settings);
+  /** Ajustes measures the encoder when a resolution above 1080p is chosen. */
+  const [encoding, setEncoding] = useState<{
+    key: string;
+    result?: EncodingResult;
+    error?: string;
+  } | null>(null);
   const [file, setFile] = useState(boot.stats.source ?? boot.playlists[0] ?? '');
   const [saving, setSaving] = useState(false);
   const [savingAdult, setSavingAdult] = useState(false);
+  const [savingBuffer, setSavingBuffer] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [link, setLink] = useState('');
@@ -159,6 +193,26 @@ export function SettingsPage({
   const active =
     !['idle', 'error'].includes(status.stream.phase) ||
     !['idle', 'error'].includes(status.local.phase);
+  useEffect(() => {
+    const key = `${values.maxHeight}:${values.encoder}`;
+    if (values.maxHeight <= 1080 || active || encoding?.key === key) return;
+    let current = true;
+    setEncoding({ key });
+    const timer = setTimeout(() => {
+      post<EncodingResult>('/api/encoder/check', {
+        maxHeight: values.maxHeight,
+        encoder: values.encoder,
+      })
+        .then((result) => current && setEncoding({ key, result }))
+        .catch((error: Error) => current && setEncoding({ key, error: error.message }));
+    }, 400);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+    // Only a new resolution or encoder is measured again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [values.maxHeight, values.encoder, active]);
   const save = async () => {
     setSaving(true);
     try {
@@ -182,6 +236,21 @@ export function SettingsPage({
       onError((e as Error).message);
     } finally {
       setSavingAdult(false);
+    }
+  };
+  const changeBuffer = async (bufferMode: Settings['bufferMode']) => {
+    setSavingBuffer(true);
+    const previous = values.bufferMode;
+    setValues((current) => ({ ...current, bufferMode }));
+    try {
+      const saved = await post<Settings>('/api/settings', { bufferMode });
+      setValues((current) => ({ ...current, bufferMode: saved.bufferMode }));
+      onSaved(saved);
+    } catch (e) {
+      setValues((current) => ({ ...current, bufferMode: previous }));
+      onError((e as Error).message);
+    } finally {
+      setSavingBuffer(false);
     }
   };
   const reimport = async () => {
@@ -220,7 +289,7 @@ export function SettingsPage({
               setValues((current) => ({ ...current, managementLan: e.target.checked }))
             }
           />
-          Abrir el puerto 3000 de gestión en la LAN al emitir
+          Abrir el puerto {window.location.port || '3000'} de gestión en la LAN al emitir
         </label>
         <p className="field-note">
           Se cierra al detener la emisión. Solo permite equipos de la misma subred local; excluye
@@ -250,6 +319,44 @@ export function SettingsPage({
         <p className="field-note" id="adult-content-note">
           Oculta los títulos y las carpetas marcados como +18, XXX o adultos, también en búsquedas y
           favoritos. Se guarda automáticamente. Desactívalo para volver a mostrarlos.
+        </p>
+      </section>
+      <section className="settings-section">
+        <div className="section-title">
+          <Signal size={19} />
+          <div>
+            <h2>Margen de reproducción</h2>
+            <p>Cuánto colchón guardan los reproductores frente a una conexión irregular.</p>
+          </div>
+        </div>
+        <label>
+          Margen
+          <select
+            value={values.bufferMode}
+            disabled={savingBuffer || saving}
+            onChange={(e) => void changeBuffer(e.target.value as Settings['bufferMode'])}
+            aria-describedby="buffer-mode-note"
+          >
+            <option value="auto">Automático · sube solo si el dispositivo se corta</option>
+            <option value="none">Sin búfer · lo mínimo que permite HLS</option>
+            <option value="short">Corto · menos retraso</option>
+            <option value="balanced">Normal · algo de colchón</option>
+            <option value="long">Largo · para conexiones inestables</option>
+            <option value="max">Máximo · 60 s en películas y series</option>
+          </select>
+          {savingBuffer && <LoaderCircle size={16} className="spin" />}
+        </label>
+        <p className="field-note" id="buffer-mode-note">
+          Un margen mayor aguanta cortes de la conexión o del proveedor, pero la imagen llega con
+          más retraso y cada dispositivo descarga algo más. En Automático cada dispositivo empieza
+          con el margen corto y sube un nivel solo si se corta; con varios dispositivos a la vez no
+          pasa del nivel normal. Máximo solo se elige a mano: carga hasta 60 s en películas y series
+          (menos en Ver yo con archivos muy pesados). En los canales en directo, en Chromecast, en
+          Fire TV con VLC, en la app de Samsung y en televisores antiguos funciona como Largo. Sin
+          búfer es lo contrario: cada reproductor guarda solo una pieza (unos 2 s), el servidor no
+          se adelanta a la reproducción y se oculta el medidor; es para cuando el colchón da
+          tirones, pero cualquier corte de la conexión se nota al instante. Se guarda
+          automáticamente; una emisión en marcha usa el cambio al iniciar la siguiente.
         </p>
       </section>
       <section className="settings-section">
@@ -408,12 +515,24 @@ export function SettingsPage({
                 value={values.maxHeight}
                 onChange={(e) => setValues({ ...values, maxHeight: Number(e.target.value) })}
               >
-                {[360, 480, 720, 1080].map((h) => (
+                {EMIT_HEIGHTS.map((h) => (
                   <option key={h} value={h}>
-                    {h}p{h === 720 ? ' · Equilibrada' : h === 1080 ? ' · Mayor exigencia' : ''}
+                    {heightLabel(h)}
+                    {h === 720
+                      ? ' · Equilibrada'
+                      : h === 1080
+                        ? ' · Mayor exigencia'
+                        : h > 1080
+                          ? ' · Solo si la fuente la tiene'
+                          : ''}
                   </option>
                 ))}
               </select>
+              {values.maxHeight > 1080 && (
+                <span className="field-note" role="status" data-testid="encoder-check">
+                  {encodingNote(encoding, `${values.maxHeight}:${values.encoder}`)}
+                </span>
+              )}
             </label>
             <label>
               Codificador
@@ -472,7 +591,7 @@ export function SettingsPage({
           <button
             className="primary"
             onClick={() => void save()}
-            disabled={saving || savingAdult || active}
+            disabled={saving || savingAdult || savingBuffer || active}
           >
             {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}Guardar
             ajustes

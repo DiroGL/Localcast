@@ -55,10 +55,13 @@ test('background guide refresh never blocks repeated chat queries and releases i
     await started;
     assert.equal((await ask()).total, 1);
     assert.equal((await ask()).total, 1);
-    await assert.rejects(
-      service.refreshGuide('', service.revision(), cancellation.signal),
-      /ya se está actualizando/,
-    );
+    // A manual refresh queues behind maintenance and can be cancelled independently.
+    const manual = new AbortController();
+    const queued = service.refreshGuide('', service.revision(), manual.signal);
+    assert.equal((await ask()).total, 1);
+    manual.abort();
+    await assert.rejects(queued, { name: 'AbortError' });
+    assert.equal(provider.guideProgress.running, true);
     cancellation.abort();
     await rejected;
     assert.equal(provider.guideProgress.running, false);

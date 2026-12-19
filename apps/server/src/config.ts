@@ -78,6 +78,7 @@ export function loadSettings(): Settings {
     maxHeight: 720,
     sourceMode: 'auto',
     preset: 'balanced',
+    bufferMode: 'auto',
   };
   try {
     return { ...defaults, ...JSON.parse(readFileSync(resolve(DATA, 'settings.json'), 'utf8')) };

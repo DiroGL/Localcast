@@ -3,6 +3,19 @@
   "printWidth": 100,
   "trailingComma": "all",
   "overrides": [
-    { "files": "apps/web/public/viewer/viewer.js", "options": { "trailingComma": "es5" } }
+    {
+      "files": [
+        "apps/web/public/viewer/viewer.js",
+        "tv/tizen/app.js",
+        "tv/tizen/catalog.js",
+        "tv/tizen/browse.js",
+        "tv/tizen/player.js",
+        "tv/tizen/guide.js",
+        "tv/tizen/grid.js",
+        "tv/tizen/search.js",
+        "tv/tizen/sheet.js"
+      ],
+      "options": { "trailingComma": "es5" }
+    }
   ]
 }

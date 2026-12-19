@@ -2,7 +2,9 @@
     [Parameter(Mandatory = $true)][ValidateRange(1, 2147483647)][int]$OwnerPid,
     [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-fA-F-]{36}$')][string]$SessionId,
     [Parameter(Mandatory = $true)][ValidatePattern('^S-1-(\d+-)+\d+$')][string]$OwnerSid,
-    [string]$StateRoot
+    [string]$StateRoot,
+    # Panel port opened for LAN management: 3000, or 3050 when another program held 3000.
+    [ValidateSet(3000, 3050)][int]$ManagementPort = 3000
 )
 $ErrorActionPreference = 'Stop'
 $rootPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -122,7 +124,7 @@ function Open-EmissionRule([string]$address, [bool]$managementLan = $false) {
             if ($lan.Count -gt 0) {
                 $lanAddresses = (@($lan | ForEach-Object { $_.address }) -join ',')
                 $lanSubnets = (@($lan | ForEach-Object { $_.subnet }) -join ',')
-                Invoke-FirewallCommand @('advfirewall','firewall','add','rule',('name=' + $managementRuleName),'dir=in','action=allow','enable=yes','profile=any','protocol=TCP','localport=3000',('localip=' + $lanAddresses),('remoteip=' + $lanSubnets),('program=' + $nodePath),'edge=no')
+                Invoke-FirewallCommand @('advfirewall','firewall','add','rule',('name=' + $managementRuleName),'dir=in','action=allow','enable=yes','profile=any','protocol=TCP',('localport=' + $ManagementPort),('localip=' + $lanAddresses),('remoteip=' + $lanSubnets),('program=' + $nodePath),'edge=no')
                 if (-not (Get-OwnRule $managementRuleName 'ActiveStore')) { throw 'La regla de gestión no está activa.' }
             }
         }
